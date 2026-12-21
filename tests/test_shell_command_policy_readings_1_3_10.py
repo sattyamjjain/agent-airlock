@@ -483,3 +483,28 @@ class TestAnInterpreterNamedByPath:
     )
     def test_what_python_would_run_is_allowed(self, command: str) -> None:
         assert OPEN.decide(command).verdict == "allow", command
+
+
+class TestAFreeThreadedPython:
+    """A free-threaded Python's name (``python3.13t``, ``python3t``) is read as the Python
+    it builds: where its module writes, and in its words' readings."""
+
+    @pytest.mark.parametrize(
+        ("command", "rule"),
+        [
+            ("python3.13t -m venv .git/hooks", "redirect .git/hooks/*"),
+            ("python3t -m venv .git/hooks", "redirect .git/hooks/*"),
+            ("python3.13t $NOPE -m venv .git/hooks", "redirect .git/hooks/*"),
+            ("/usr/bin/python3.13t $NOPE -m venv .git/hooks", "redirect .git/hooks/*"),
+            ("./venv/bin/python3.13t -m zipfile -e a.zip .git/hooks", "redirect .git/hooks/*"),
+            ("python3.13t $NOPE -c 1", "unanalyzable"),
+        ],
+    )
+    def test_it_is_read_as_python(self, command: str, rule: str) -> None:
+        _denied(command, rule, [ALLOW, OPEN])
+
+    @pytest.mark.parametrize(
+        "command", ["python3.13t -m pytest $ARGS", "pythont -m venv .git/hooks", "tt -m venv x"]
+    )
+    def test_another_name_or_a_harmless_module_is_allowed(self, command: str) -> None:
+        assert OPEN.decide(command).verdict == "allow", command

@@ -5421,13 +5421,23 @@ def _wrapper(program: str) -> _Wrapper | None:
     return _WRAPPERS.get(stem if stem is not None else program)
 
 
+def _free_threaded(name: str) -> str | None:
+    """(1.3.10) The Python a free-threaded build's name is without its ``t``
+    (``python3.13t``, ``python3t``), or None."""
+    if name[-1:] == "t" and name[-2:-1].isdigit() and _is_python(name[:-1]):
+        return name[:-1]
+    return None
+
+
 def _named_interpreter(word: str) -> _Interpreter | None:
     """(1.3.10) The interpreter a program word names by a path :func:`_program` keeps
-    whole (``./venv/bin/python``), read by its file's name; None for any other word. Only
-    an interpreter's readings use it (:meth:`_Walk.command`): the word stays no wrapper, so
-    a rule for ``python`` admits no such path and its commands are judged as before."""
+    whole (``./venv/bin/python``), read by its file's name, or by a free-threaded Python's
+    name (``python3.13t``); None for any other word. Only an interpreter's readings use it
+    (:meth:`_Walk.command`): the word stays no wrapper, so a rule for ``python`` admits no
+    such program and its commands are judged as before."""
     _directory, slash, name = word.rpartition("/")
-    reader = _wrapper(name) if slash and name else None
+    plain = _free_threaded(name)
+    reader = _wrapper(plain or name) if (slash and name) or plain else None
     return reader if isinstance(reader, _Interpreter) else None
 
 
@@ -13022,7 +13032,8 @@ def _python_module_writes(argv: list[str], extended: bool) -> list[_Destination]
     options read with :data:`_PYTHON_GRAMMAR`; and, where xargs or find adds words to a
     module that writes, an undecided target. Python is no :data:`_WRITERS` program: that
     would hold every ``$`` word of ``python3 x.py $X``."""
-    if not argv or not _is_python(_writer_name(argv[0])):
+    name = _writer_name(argv[0]) if argv else ""
+    if not _is_python(name) and _free_threaded(name) is None:  # (1.3.10) `python3.13t`
         return []
     args = argv[1:]
     index = 0
