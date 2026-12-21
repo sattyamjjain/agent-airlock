@@ -875,6 +875,7 @@ SUBMODULES: Final[dict[str, Submodule]] = {
     "agent_airlock.integrations.haystack": Submodule("provisional", _ADAPTER),
     "agent_airlock.integrations.langchain": Submodule("provisional", _ADAPTER),
     "agent_airlock.integrations.langgraph": Submodule("provisional", _ADAPTER),
+    "agent_airlock.integrations.litellm_guardrail": Submodule("provisional", _ADAPTER),
     "agent_airlock.integrations.llamaindex": Submodule("provisional", _ADAPTER),
     "agent_airlock.integrations.microsoft_agent_framework": Submodule("provisional", _ADAPTER),
     "agent_airlock.integrations.openai_agents": Submodule("provisional", _ADAPTER),

@@ -1043,6 +1043,7 @@ The submodules README, `docs/` and `examples/` import from, and a few more. A st
 | `agent_airlock.integrations.haystack` | provisional | a framework adapter; it follows the framework's own API |  |
 | `agent_airlock.integrations.langchain` | provisional | a framework adapter; it follows the framework's own API |  |
 | `agent_airlock.integrations.langgraph` | provisional | a framework adapter; it follows the framework's own API |  |
+| `agent_airlock.integrations.litellm_guardrail` | provisional | a framework adapter; it follows the framework's own API |  |
 | `agent_airlock.integrations.llamaindex` | provisional | a framework adapter; it follows the framework's own API |  |
 | `agent_airlock.integrations.microsoft_agent_framework` | provisional | a framework adapter; it follows the framework's own API |  |
 | `agent_airlock.integrations.openai_agents` | provisional | a framework adapter; it follows the framework's own API |  |
