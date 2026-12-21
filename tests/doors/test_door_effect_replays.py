@@ -90,10 +90,30 @@ class TestWhoseCallIdItIs:
         assert store.get(runs_scoped("alice", "s1", "c1")) is not None
 
 
-def runs_scoped(principal: str, session: str | None, call_id: str) -> str:
-    import json
+class TestTheRecordsKey:
+    """A door keeps a call's record under ``door:``, the SHA-256 of its principal and
+    session, a colon and the ``tool_call_id`` as sent: one fixed-length scope, and the id
+    never escaped, so the key costs the id's own length and no more."""
 
-    return json.dumps([runs.effect_scope(principal, session), call_id])
+    def test_the_scope_has_one_length_whatever_it_names(self) -> None:
+        long_pair = runs.effect_scope("p" * 256, "\U0001f600" * 256)
+        assert len(long_pair) == len(runs.effect_scope(None, None)) == 69
+        assert long_pair.startswith("door:")
+
+    def test_no_two_pairs_share_a_scope(self) -> None:
+        pairs = [("a:b", "c"), ("a", "b:c"), ("a", None), (None, "a"), ("a", "null")]
+        assert len({runs.effect_scope(*pair) for pair in pairs}) == len(pairs)
+
+    def test_the_id_is_kept_as_sent(self, tmp_path: Path) -> None:
+        store = SQLiteEffectStore(tmp_path / "effects.db")
+        policy = SecurityPolicy(allowed_tools=["*"], effect_guard=EffectGuard(store=store))
+        call_id = "\U0001f600" * 3 + '"\\'
+        assert _says(_engine(tmp_path, policy), call_id) == "allow"
+        assert store.get(f"{runs.effect_scope('alice', 's1')}:{call_id}") is not None
+
+
+def runs_scoped(principal: str, session: str | None, call_id: str) -> str:
+    return f"{runs.effect_scope(principal, session)}:{call_id}"
 
 
 def _verdict(engine: DecisionEngine, call_id: str, tool: str = "send_email") -> Any:

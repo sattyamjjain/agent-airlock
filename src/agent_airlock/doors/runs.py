@@ -58,6 +58,7 @@ gives a record back, for a call that did not run.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 import time
@@ -120,8 +121,12 @@ def holds_refusals(run: AirlockContext[Any]) -> bool:
 
 def effect_scope(principal: str | None, session_id: str | None) -> str:
     """The scope a door keeps a call's effect record under: its principal and session, so
-    one principal's ``tool_call_id`` never names another's call, nor another session's."""
-    return json.dumps(["door-effect", principal, session_id])
+    one principal's ``tool_call_id`` never names another's call, nor another session's.
+    ``door:`` and the SHA-256 of the pair, 69 characters whatever the pair holds: the record
+    is kept under the scope, a colon and the ``tool_call_id`` as sent (``core._admit_effect``),
+    which reads one way since the scope's length is fixed."""
+    pair = json.dumps([principal, session_id]).encode("ascii")
+    return "door:" + hashlib.sha256(pair).hexdigest()
 
 
 def guard_key(principal: str | None, session_id: str | None) -> str:

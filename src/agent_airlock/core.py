@@ -54,7 +54,6 @@ import copy
 import dataclasses
 import functools
 import inspect
-import json
 import numbers
 import re
 import threading
@@ -5264,7 +5263,7 @@ class Airlock:
                 return self._effect_refused(
                     func_name, "the effect guard already holds a call under this tool_call_id"
                 )
-            call_id = json.dumps([scope, call_id])
+            call_id = f"{scope}:{call_id}"  # the id as sent, after a fixed-length scope
         try:
             ticket = guard.admit(
                 tool_name=func_name,
