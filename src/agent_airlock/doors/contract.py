@@ -11,8 +11,8 @@ they check a Python tool:
   object as they are sent on, :meth:`ToolContract.admits`), string ``minLength`` /
   ``maxLength`` / ``pattern`` (since 1.3.10 a pattern the contract enforces is also read
   as ECMA-262 reads it, :mod:`._ecma_pattern`, and one it cannot read so is refused,
-  whatever ``strict`` says; an in-process framework adapter's contract, built from the
-  schema pydantic generated for a Python tool, reads it as pydantic does only), numeric
+  whatever ``strict`` says; an in-process framework adapter's contract reads it as
+  pydantic does only, as in 1.3.9, a Python tool's schema and an MCP server's alike), numeric
   ``minimum`` / ``maximum`` / ``exclusiveMinimum`` / ``exclusiveMaximum``, array
   ``items`` / ``minItems`` / ``maxItems``, nested objects with ``properties`` /
   ``required`` / ``additionalProperties`` (a generated pydantic model),
@@ -182,7 +182,7 @@ class _Builder:
     models: int = 0
     resolving: set[str] = field(default_factory=set)
     #: Read a ``pattern`` as ECMA-262 does too (1.3.10); False reads it as pydantic does
-    #: only, as 1.3.9 did (an in-process adapter's schema, which pydantic generated).
+    #: only, as 1.3.9 did (an in-process adapter's contract).
     ecma_patterns: bool = True
 
     def annotation(self, schema: Any, where: str, depth: int = 0) -> Any:  # noqa: PLR0911

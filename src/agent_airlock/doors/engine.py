@@ -571,8 +571,9 @@ class DecisionEngine:
         self._strict = strict_contracts
         # 1.3.10: a contract reads a schema's ``pattern`` as ECMA-262 does too, since a
         # door's schema comes from a client. An in-process adapter (``ToolCallGate``) sets
-        # this False before its first check: its tool's schema is what pydantic generated
-        # from the tool's annotations, and the tool validates with pydantic's reading.
+        # this False before its first check, as 1.3.9 read every pattern: a Python tool's
+        # schema is what pydantic generated from its annotations (an MCP server's schema
+        # such an adapter hands on is read the same way; ECMA-262 for those is for 1.4.0).
         self._ecma_patterns = True
         self._keep_audit_path = keep_audit_path
         self._defer_to_host = defer_to_host

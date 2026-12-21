@@ -113,9 +113,11 @@ class ToolCallGate:
             # A call answered ask is checked again on resume, not run as asked.
             rechecks_asked_calls=True,
         )
-        # A Python tool's schema is what pydantic generated from its annotations, and the
-        # tool validates its arguments with pydantic's reading of a ``pattern``: the
-        # contract reads it that way only, as in 1.3.9, not also as ECMA-262 (1.3.10).
+        # The contract reads a ``pattern`` as pydantic does only, as in 1.3.9, not also as
+        # ECMA-262 (1.3.10). A Python tool's schema is what pydantic generated from its
+        # annotations, and the tool validates with pydantic's reading. An MCP server's own
+        # schema handed on by Strands' hooks, Agno's MCP toolkit or Haystack's MCPTool is
+        # read the same way, as in 1.3.9; reading those as ECMA-262 is for 1.4.0.
         self.engine._ecma_patterns = False
 
     @property
