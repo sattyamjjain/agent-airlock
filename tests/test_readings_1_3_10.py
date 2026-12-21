@@ -1254,6 +1254,42 @@ class TestAFileThatIsNotRegular:
         with pytest.raises(PolicyFileError, match="not a regular file"):
             load_policy_file(path)
 
+    def test_one_swapped_in_after_the_stat(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The load's stat sees the regular file; a FIFO takes its place before the read,
+        which opens without blocking and refuses it."""
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        real = Path.stat
+        armed = [True]
+
+        def stat_then_swap(self: Path, **kwargs: Any) -> os.stat_result:
+            info = real(self, **kwargs)
+            if self == path and armed[0]:
+                armed[0] = False
+                path.unlink()
+                os.mkfifo(path, 0o600)
+            return info
+
+        monkeypatch.setattr(Path, "stat", stat_then_swap)
+        out: list[str] = []
+
+        def load() -> None:
+            try:
+                load_policy_file(path)
+            except PolicyFileError as exc:
+                out.append(str(exc))
+
+        thread = threading.Thread(target=load, daemon=True)
+        thread.start()
+        thread.join(3.0)
+        if thread.is_alive():  # free the reader stuck in open()
+            with contextlib.suppress(OSError):
+                os.close(os.open(path, os.O_WRONLY | os.O_NONBLOCK))
+            thread.join(3.0)
+        assert len(out) == 1 and "not a regular file" in out[0]
+
 
 class TestAModeChangeAlone:
     """The stamp holds the file's mode: a chmod with the bytes and times unchanged is a
@@ -1625,10 +1661,8 @@ class TestAFileRewrittenBeforeEveryCheck:
         events: list[str] = []
 
         class _Recorder:
-            def _record(self, event: str, **_: Any) -> None:
-                events.append(event)
-
-            debug = info = warning = error = _record
+            def __getattr__(self, level: str) -> Callable[..., None]:
+                return lambda event, **_: events.append(f"{level}:{event}")
 
         monkeypatch.setattr(policy_file, "logger", _Recorder())
         path = tmp_path / "policy.toml"
@@ -1637,12 +1671,12 @@ class TestAFileRewrittenBeforeEveryCheck:
         for text in (TIGHT, TIGHT.replace("deploy", "deplo2"), TIGHT.replace("deploy", "deplo3")):
             _write(path, text, settled=False)
             files()
-        assert events.count("policy_file_change_pending") == 1
+        assert events.count("warning:policy_file_change_pending") == 1
         files()  # the same bytes as the check before: loaded
-        assert events.count("policy_file_reloaded") == 1
+        assert events.count("info:policy_file_reloaded") == 1
         _write(path, TIGHT, settled=False)
         files()
-        assert events.count("policy_file_change_pending") == 2
+        assert events.count("warning:policy_file_change_pending") == 2
 
 
 class _Edited:
