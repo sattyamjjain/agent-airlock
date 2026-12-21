@@ -112,6 +112,17 @@ def _client_session(data: Mapping[str, Any]) -> str | None:
     return None
 
 
+def _call_metadata(data: Mapping[str, Any]) -> dict[str, Any]:
+    """The metadata a call is checked with, and the guardrail's own refusals halted under:
+    the key's user and team ids LiteLLM authenticated, and the MCP server."""
+    metadata = {
+        "litellm_user_id": data.get("user_api_key_user_id"),
+        "litellm_team_id": data.get("user_api_key_team_id"),
+        "mcp_server": data.get("mcp_server_name"),
+    }
+    return {name: value for name, value in metadata.items() if value}
+
+
 def _key_session(data: Mapping[str, Any]) -> tuple[str | None, str | None]:
     """The tenant a call is kept under (its virtual key's hash, ``litellm-key:<32>``) and the
     session its request names, either None: each key's runs, bounds, guard keys and effect
@@ -260,7 +271,9 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
         # A call every argument of which the checks would strip is decided, not undecided:
         # halted as arguments the schema refuses, so only irreversible_tools halts on it.
         halts_as = "validation_error" if rule_id == _ALL_STRIPPED else refused.block_reason
-        self.airlock_engine.halt_on_refusal(name, halts_as, session_id=session, tenant=tenant)
+        self.airlock_engine.halt_on_refusal(
+            name, halts_as, session_id=session, tenant=tenant, metadata=_call_metadata(data)
+        )
 
     def _verdict(self, data: Mapping[str, Any]) -> Any:
         name = data.get("mcp_tool_name")
@@ -273,12 +286,7 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
             raise ValueError("the arguments are not an object")
         if not isinstance(schema, Mapping):
             raise ValueError("LiteLLM passed no input schema for the tool")
-        metadata = {
-            "litellm_user_id": data.get("user_api_key_user_id"),
-            "litellm_team_id": data.get("user_api_key_team_id"),
-            "mcp_server": data.get("mcp_server_name"),
-        }
-        context: dict[str, Any] = {"metadata": {k: v for k, v in metadata.items() if v}}
+        context: dict[str, Any] = {"metadata": _call_metadata(data)}
         tenant, session = _key_session(data)
         if session is not None:
             context["session_id"] = session

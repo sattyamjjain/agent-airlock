@@ -1105,6 +1105,8 @@ class DecisionEngine:
         session_id: str | None = None,
         run: AirlockContext[Any] | None = None,
         tenant: str | None = None,
+        metadata: Mapping[str, Any] | None = None,
+        ambient: AirlockContext[Any] | None = None,
     ) -> None:
         """Halt the run ``principal`` (else the engine's agent) and ``session_id`` name when
         the policy's ``RunGuard`` says a refusal of ``tool`` with ``block_reason`` halts it:
@@ -1113,19 +1115,17 @@ class DecisionEngine:
         the host's context an in-process adapter's call is decided in as its run
         (``ToolCallGate.host_run``), is halted in place of the engine's own. A call that
         names no session and has no such run belongs to no run, so nothing is halted.
+        The resolver is asked in the context ``check()`` decides a call in: ``metadata``,
+        the request's, and ``ambient`` (else ``run``), the host's context (``_call_context``).
         Never raises. A session the request schema would refuse (over 256 characters)
         names no run: nothing is made or held for it."""
         session_id = _readable_session(session_id)
         if run is None and session_id is None:
             return
         try:
-            call: AirlockContext[Any] = AirlockContext(
-                agent_id=principal or self.agent_id,
-                roles=list(self.agent_roles),
-                session_id=session_id,
+            call = self._call_context(
+                principal, session_id, metadata, ambient if ambient is not None else run
             )
-            if run is not None:
-                inherit_identity_from(call, run)
             halt = refusal_halt_reason(self._ask(call).policy, tool, block_reason)
             if halt is None:
                 return
@@ -1246,11 +1246,24 @@ class DecisionEngine:
         metadata = dict(request.context.metadata)
         if request.context.tool_call_id is not None:
             metadata["tool_call_id"] = request.context.tool_call_id
+        return self._call_context(principal, request.context.session_id, metadata, ambient)
+
+    def _call_context(
+        self,
+        principal: str | None,
+        session_id: str | None,
+        metadata: Mapping[str, Any] | None,
+        ambient: AirlockContext[Any] | None,
+    ) -> AirlockContext[Any]:
+        """The door's identity, the session and metadata, and with an in-process
+        ``ambient`` context what ``@Airlock`` takes from one and its metadata under the
+        door's: the one rule ``check()`` and ``halt_on_refusal`` build a call's context by,
+        so a resolver answers a halt as it answered the call."""
         call: AirlockContext[Any] = AirlockContext(
             agent_id=principal or self.agent_id,
             roles=list(self.agent_roles),
-            session_id=request.context.session_id,
-            metadata=metadata,
+            session_id=session_id,
+            metadata=dict(metadata or {}),
         )
         if ambient is not None:
             inherit_identity_from(call, ambient)

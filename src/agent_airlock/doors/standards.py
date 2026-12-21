@@ -120,12 +120,14 @@ def _refusal(
     hints: list[str] | None = None,
     session_id: Any = None,
     halts_as: str | None = None,
+    metadata: Mapping[str, Any] | None = None,
 ) -> Verdict:
     """A refusal the engine did not decide, audited as the engine's are, that halts the
     call's run (the principal's and ``session_id``'s) when the policy's ``RunGuard`` says
-    so, as the engine does for its own (``halt_on_refusal``). ``halts_as`` is the block
-    reason a refusal that decides the call halts with, where its record says
-    ``policy_indeterminate``. Never raises."""
+    so, as the engine does for its own (``halt_on_refusal``), asking the resolver with the
+    ``metadata`` the call is checked with. ``halts_as`` is the block reason a refusal that
+    decides the call halts with, where its record says ``policy_indeterminate``. Never
+    raises."""
     config = engine.config
     try:
         AuditLogger(
@@ -142,7 +144,11 @@ def _refusal(
     except Exception as exc:  # noqa: BLE001 - the refusal stands without its record
         logger.error("door_standard_unaudited", tool=tool, error_type=type(exc).__name__)
     engine.halt_on_refusal(
-        tool, halts_as or block_reason, principal=principal, session_id=_session(session_id)
+        tool,
+        halts_as or block_reason,
+        principal=principal,
+        session_id=_session(session_id),
+        metadata=metadata,
     )
     return Verdict(
         request_id="standard",
@@ -188,6 +194,7 @@ def _decide(
                 block_reason="validation_error",
                 hints=["The operator can review it with: airlock hook pins list"],
                 session_id=session_id,
+                metadata=metadata,
             )
         return _engine_check(
             engine, host, tool, schema, arguments, principal, session_id, tool_call_id, metadata
@@ -205,6 +212,7 @@ def _decide(
             "standard_check_failed",
             principal,
             session_id=session_id,
+            metadata=metadata,
         )
 
 
@@ -295,13 +303,15 @@ def _authzen_one(
         if not isinstance(context, Mapping):
             raise _BadRequest("context must be an object")
         tool = _checked_name(resource["id"], "resource.id")
+        subject_metadata = {"authzen_subject": {"type": subject.get("type"), "id": subject["id"]}}
+        definite = {**_definite(context), "metadata": subject_metadata}
         if action["name"] != "tools/call":
             text = "AIRLOCK_BLOCK: Airlock decides the tools/call action only"
-            _refusal(engine, tool, text, "authzen_action", principal, **_definite(context))
+            _refusal(engine, tool, text, "authzen_action", principal, **definite)
             return {"decision": False, "context": {"reason": text}}
         if resource["type"] != "tool":
             text = "AIRLOCK_BLOCK: the resource type must be tool"
-            _refusal(engine, tool, text, "authzen_resource_type", principal, **_definite(context))
+            _refusal(engine, tool, text, "authzen_resource_type", principal, **definite)
             return {"decision": False, "context": {"reason": text}}
         arguments = context.get("arguments", {})
         if not isinstance(arguments, Mapping):
@@ -319,7 +329,7 @@ def _authzen_one(
             principal=principal,
             session_id=context.get("session_id"),
             tool_call_id=context.get("tool_call_id"),
-            metadata={"authzen_subject": {"type": subject.get("type"), "id": subject["id"]}},
+            metadata=subject_metadata,
         )
     except _BadRequest as exc:
         logger.warning("door_standard_bad_request", standard="authzen", error=str(exc))

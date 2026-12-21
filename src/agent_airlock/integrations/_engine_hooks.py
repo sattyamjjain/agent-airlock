@@ -281,6 +281,7 @@ class ToolCallGate:
                 principal=agent,
                 session_id=session_id,
                 run=self.host_run(),
+                ambient=get_current_context(),  # its metadata, as check() read it
             )
 
     def sanitized(

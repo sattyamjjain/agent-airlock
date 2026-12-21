@@ -660,7 +660,7 @@ def hook_verdict(
         schema, _ = PinStore(engine.state_dir).admit(key, call.arguments)
         if schema is None:
             refused = _pin_refusal(call, adapter.name)
-            _refused(engine, call, refused, principal)
+            _refused(engine, adapter.name, call, refused, principal)
             logger.warning("door_hook_decided", host=adapter.name, tool=call.tool,
                            decision="deny", rule_id=refused.rule_id)  # fmt: skip
             return refused
@@ -668,7 +668,7 @@ def hook_verdict(
     checked = _checked_arguments(call, schema, anchor=engine.checks_paths())
     if isinstance(checked, str):
         refused = _ANCHOR_REFUSALS[checked](call)
-        _refused(engine, call, refused, principal)
+        _refused(engine, adapter.name, call, refused, principal)
         logger.warning("door_hook_decided", host=adapter.name, tool=call.tool,
                        decision="deny", rule_id=refused.rule_id)  # fmt: skip
         return refused
@@ -683,7 +683,7 @@ def hook_verdict(
             "context": {
                 "session_id": call.session_id,
                 "tool_call_id": call.tool_call_id,
-                "metadata": {"door": adapter.name, "cwd": call.cwd},
+                "metadata": _hook_metadata(adapter.name, call),
             },
         }
     )
@@ -699,7 +699,7 @@ def hook_verdict(
                     principal=principal or engine.agent_id,
                     session_id=call.session_id,
                 )
-            _refused(engine, call, door, principal)
+            _refused(engine, adapter.name, call, door, principal)
             logger.warning("door_hook_decided", host=adapter.name, tool=call.tool,
                            decision="deny", rule_id=door.rule_id)  # fmt: skip
             return door
@@ -731,14 +731,26 @@ def hook_verdict(
 _HALTS_AS = {"door_derived_argument": "validation_error"}
 
 
+def _hook_metadata(door: str, call: HookCall) -> dict[str, Any]:
+    """The metadata a hook door's call is decided with, and its own refusals halted under."""
+    return {"door": door, "cwd": call.cwd}
+
+
 def _refused(
-    engine: DecisionEngine, call: HookCall, refused: Verdict, principal: str | None
+    engine: DecisionEngine, door: str, call: HookCall, refused: Verdict, principal: str | None
 ) -> None:
     """Audit a refusal the door made itself and halt the call's run when the policy's
-    ``RunGuard`` says so, as the engine does for its own (``halt_on_refusal``)."""
+    ``RunGuard`` says so, as the engine does for its own (``halt_on_refusal``), asking the
+    resolver with the metadata ``check()`` reads."""
     engine.audit_refusal(call.tool, refused, principal=principal)
     halts_as = _HALTS_AS.get(refused.rule_id or "", refused.block_reason)
-    engine.halt_on_refusal(call.tool, halts_as, principal=principal, session_id=call.session_id)
+    engine.halt_on_refusal(
+        call.tool,
+        halts_as,
+        principal=principal,
+        session_id=call.session_id,
+        metadata=_hook_metadata(door, call),
+    )
 
 
 def decide_hook(
@@ -772,5 +784,5 @@ def decide_hook(
             "door_hook_failed", host=adapter.name, error_type=type(exc).__name__, error=str(exc)
         )
         text = "AIRLOCK_BLOCK: Airlock could not check this call, so it is refused."
-        _refused(engine, call, _door_refusal(text, "door_hook_failed"), principal)
+        _refused(engine, adapter.name, call, _door_refusal(text, "door_hook_failed"), principal)
         return adapter.deny(text)

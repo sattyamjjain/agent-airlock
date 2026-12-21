@@ -463,3 +463,134 @@ class TestARefusalBeforeCheck:
         assert len(engine._runs) == 0
         engine.halt_on_refusal("http_post", "validation_error", session_id="s1")
         assert _says(engine, "read", READ, {"x": "v"}) == "run_halted"
+
+
+def _by_metadata(name: str, value: str, halting: SecurityPolicy) -> Any:
+    """A resolver that answers ``halting`` only when the call's metadata carries ``name``
+    set to ``value``, as a resolver keyed on a tenant's tag does."""
+    from agent_airlock.context import get_current_context
+
+    def resolve(context: Any = None) -> SecurityPolicy:
+        context = context if context is not None else get_current_context()
+        metadata = getattr(context, "metadata", None) or {}
+        return halting if metadata.get(name) == value else SecurityPolicy(allowed_tools=["*"])
+
+    return resolve
+
+
+class TestAHaltAsksTheResolverAsTheCallDid:
+    """A refusal made outside ``check()`` halts the run under the policy the call was
+    decided by: the resolver is asked with the request's metadata and the host's context,
+    as ``check()`` asks it, not with the identity alone."""
+
+    WIPE = SecurityPolicy(allowed_tools=["*"], run_guard=RunGuard(irreversible_tools=["wipe"]))
+
+    def test_the_gates_own_refusal(self) -> None:
+        from agent_airlock import AirlockContext
+        from agent_airlock.integrations._engine_hooks import ToolCallGate
+
+        gate = ToolCallGate(_by_metadata("tenant", "acme", self.WIPE), host="t", agent_id="a")
+        with AirlockContext(agent_id="a", metadata={"tenant": "acme"}) as run:
+            assert gate.check("wipe", None, {"x": "1"}).rule_id == "adapter_error"
+            assert run.halted
+
+    def test_a_context_of_another_agent_lends_its_metadata(self) -> None:
+        from agent_airlock import AirlockContext
+        from agent_airlock.integrations._engine_hooks import ToolCallGate
+
+        gate = ToolCallGate(_by_metadata("tenant", "acme", self.WIPE), host="t", agent_id="a")
+        with AirlockContext(agent_id="other", metadata={"tenant": "acme"}):
+            refused = gate.check("wipe", None, {"x": "1"}, session_id="S1")
+        assert refused.rule_id == "adapter_error"
+        assert gate.engine._runs.run("a", "S1").halted  # the engine's run, not the context
+
+    def test_a_person_refusal_the_gate_records(self) -> None:
+        from agent_airlock import AirlockContext
+        from agent_airlock.integrations._engine_hooks import ToolCallGate
+
+        gate = ToolCallGate(_by_metadata("tenant", "acme", self.WIPE), host="t", agent_id="a")
+        with AirlockContext(agent_id="a", metadata={"tenant": "acme"}) as run:
+            gate.record(
+                "wipe",
+                blocked=True,
+                reason="a person refused",
+                block_reason="escalation_denied",
+                rule_id="person_refused",
+                session_id=None,
+            )
+            assert run.halted
+
+    def test_the_hook_doors_own_refusal(self, tmp_path: Path) -> None:
+        from agent_airlock.filesystem import FilesystemPolicy
+
+        halting = SecurityPolicy(
+            allowed_tools=["*"], run_guard=RunGuard(irreversible_tools=["Write"])
+        )
+        engine = DecisionEngine(
+            _by_metadata("door", "claude-code", halting),
+            state_dir=tmp_path,
+            config=AirlockConfig(
+                filesystem_policy=FilesystemPolicy(allowed_roots=[tmp_path.resolve()])
+            ),
+        )
+        host = HOSTS["claude-code"]
+        adapter = host() if callable(host) else host
+
+        def hook(tool: str, tool_input: dict[str, Any], **extra: Any) -> Any:
+            payload = {
+                "hook_event_name": "PreToolUse",
+                "tool_name": tool,
+                "tool_input": tool_input,
+                "tool_use_id": f"tu-{tool}",
+                "session_id": "S1",
+                **extra,
+            }
+            return decide_hook(engine, adapter, payload, principal="tok")
+
+        refused = hook("Write", {"file_path": "notes.txt", "content": "x"})  # no cwd
+        assert "AIRLOCK_BLOCK" in (refused.stdout + refused.stderr)
+        assert engine._runs.run("tok", "S1").halted
+
+    def test_a_standards_routes_own_refusal(self, tmp_path: Path) -> None:
+        from agent_airlock.doors.standards import authzen_evaluation
+
+        engine = DecisionEngine(
+            _by_metadata("authzen_subject", {"type": "agent", "id": "alice"}, self.WIPE),  # type: ignore[arg-type]
+            state_dir=tmp_path,
+        ).without_deferral()
+
+        def ask(arguments: dict[str, Any]) -> bool:
+            _, answer = authzen_evaluation(
+                engine,
+                {
+                    "subject": {"type": "agent", "id": "alice"},
+                    "action": {"name": "tools/call"},
+                    "resource": {"type": "tool", "id": "wipe", "properties": {}},
+                    "context": {"arguments": arguments, "session_id": "S1"},
+                },
+                "p",
+            )
+            return bool(answer["decision"])
+
+        assert ask({"x": "1"})  # pins the shape
+        assert not ask({"y": "1"})  # pin_pending: the route's own refusal
+        assert engine._runs.run("p", "S1").halted
+
+    def test_litellms_own_refusal(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import asyncio
+
+        engine = DecisionEngine(
+            _by_metadata("litellm_user_id", "u1", self.WIPE), agent_id="litellm", state_dir=tmp_path
+        )
+        guardrail = _litellm(engine, monkeypatch)
+        data = {
+            "mcp_tool_name": "wipe",
+            "mcp_arguments": ["not", "an", "object"],
+            "mcp_input_schema": READ,
+            "user_api_key_hash": "k" * 40,
+            "user_api_key_user_id": "u1",
+            "metadata": {"headers": {"mcp-session-id": "S1"}},
+        }
+        with pytest.raises(Exception, match="AIRLOCK_BLOCK"):
+            asyncio.run(guardrail.async_pre_call_hook(None, None, data, "call_mcp_tool"))
+        assert engine._runs.run(f"litellm-key:{'k' * 32}", "S1").halted
