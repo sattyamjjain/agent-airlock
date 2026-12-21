@@ -437,25 +437,58 @@ def _v2(roots: Path) -> str:
     )
 
 
-class _Edited(PolicyFile):
-    """A policy file another writer replaces just before its ``at``-th read."""
+class _Named(PolicyFile):
+    """A subclass that keeps how a call resolves and the config it gives: a door reads it
+    through one load, as it reads a PolicyFile."""
+
+
+def _locked() -> SecurityPolicy:
+    return SecurityPolicy(allowed_tools=[], default_deny=True)
+
+
+class _PerAgent(PolicyFile):
+    """Narrows the file's policy per call: the "contractor" agent gets no tool."""
+
+    def __call__(self, context: Any = None) -> SecurityPolicy | None:
+        if getattr(context, "agent_id", None) == "contractor":
+            return _locked()
+        return super().__call__(context)
+
+
+class _Confined(PolicyFile):
+    """Gives a config of its own: every check confined to ``root``."""
+
+    root: Path
+
+    @property
+    def config(self) -> AirlockConfig | None:
+        return AirlockConfig(filesystem_policy=FilesystemPolicy(allowed_roots=[self.root]))
+
+
+class _Both(_PerAgent, _Confined):
+    """Overrides both."""
+
+
+class _Edited:
+    """The clock of a policy file another writer replaces just before its ``at``-th read:
+    each read of the file (a call it resolves) asks the clock once, first."""
 
     def __init__(self, path: Path, text: str, at: int) -> None:
-        super().__init__(path, check_interval=0)
-        self.text, self.at, self.reads = text, at, 0
+        self.path, self.text, self.at, self.reads = path, text, at, 0
 
-    def _next(self) -> None:
+    def __call__(self) -> float:
         self.reads += 1
         if self.reads == self.at:
             _write(self.path, self.text)
+        return float(self.reads)
 
-    def __call__(self, context: Any = None) -> SecurityPolicy | None:
-        self._next()
-        return super().__call__(context)
 
-    def _current_load(self) -> Any:
-        self._next()
-        return super()._current_load()
+def _edited(path: Path, text: str, at: int, kind: type[PolicyFile] = PolicyFile) -> Any:
+    """A ``kind`` over ``path`` and its :class:`_Edited` clock, counting from zero."""
+    clock = _Edited(path, text, at)
+    files = kind(path, check_interval=0, clock=clock)
+    clock.reads = 0
+    return files, clock
 
 
 class TestADoorCheckReadsOneLoad:
@@ -482,16 +515,19 @@ class TestADoorCheckReadsOneLoad:
         roots.mkdir()
         path = tmp_path / "policy.toml"
         _write(path, V1)
-        files = _Edited(path, _v2(roots), at=0)
+        files, clock = _edited(path, _v2(roots), at=0)
         engine = DecisionEngine(files, state_dir=tmp_path / "state")
         warm = {**self.REQUEST, "arguments": {"path": str(roots / "warm")}}
         assert engine.check(warm).decision == "deny"
-        files.reads, files.at = 0, at
+        clock.reads, clock.at = 0, at
         assert engine.check(self.REQUEST).decision == "deny"
         assert engine.check(self.REQUEST).decision == "deny"  # version 2, whole
 
+    @pytest.mark.parametrize("kind", [PolicyFile, _Named], ids=["PolicyFile", "a subclass"])
     @pytest.mark.parametrize("at", [1, 2, 3, 4])
-    def test_a_hook_call(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, at: int) -> None:
+    def test_a_hook_call(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, at: int, kind: type[PolicyFile]
+    ) -> None:
         roots = (tmp_path / "roots").resolve()
         roots.mkdir()
         elsewhere = (tmp_path / "elsewhere").resolve()
@@ -499,9 +535,8 @@ class TestADoorCheckReadsOneLoad:
         monkeypatch.chdir(roots)  # the door runs inside the roots; the agent does not
         path = tmp_path / "policy.toml"
         _write(path, V1)
-        files = _Edited(path, _v2(roots), at=at)
+        files, clock = _edited(path, _v2(roots), at=at, kind=kind)
         engine = DecisionEngine(files, state_dir=tmp_path / "state")
-        files.reads = 0
         payload = {
             "hook_event_name": "PreToolUse",
             "tool_name": "Write",
@@ -509,7 +544,7 @@ class TestADoorCheckReadsOneLoad:
             "cwd": str(elsewhere),
         }
         assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 2
-        assert files.reads == 1  # one load for the whole decision
+        assert clock.reads == 1  # one load for the whole decision
 
     def test_a_check_that_read_an_older_load(self, tmp_path: Path) -> None:
         """Another check reads a newer version and the engine follows it; a check still
@@ -548,6 +583,70 @@ class TestADoorCheckReadsOneLoad:
         assert engine.checks_paths()
         assert engine.config.filesystem_policy is not None
         assert files.config is not None and files.config.filesystem_policy is not None
+
+
+class TestASubclassThatDecidesItself:
+    """A PolicyFile subclass that overrides ``__call__`` or ``config`` is read through them,
+    as in 1.3.9: one load of the file would skip what the override decides."""
+
+    @staticmethod
+    def _request(path: Path) -> dict[str, Any]:
+        return {
+            "schema": "airlock.check/v1",
+            "tool": {
+                "name": "write_file",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {"path": {"type": "string", "x-airlock-role": "path"}},
+                    "required": ["path"],
+                },
+            },
+            "arguments": {"path": str(path)},
+        }
+
+    @staticmethod
+    def _engine(tmp_path: Path, kind: type[PolicyFile]) -> tuple[DecisionEngine, Path]:
+        roots = (tmp_path / "roots").resolve()
+        roots.mkdir()
+        path = tmp_path / "policy.toml"
+        _write(path, 'schema_version = 1\nallowed_tools = ["*"]\n')
+        files = kind(path)
+        if isinstance(files, _Confined):
+            files.root = roots
+        return DecisionEngine(files, state_dir=tmp_path / "state"), roots
+
+    def test_one_that_narrows_the_policy_per_call(self, tmp_path: Path) -> None:
+        engine, roots = self._engine(tmp_path, _PerAgent)
+        request = self._request(roots / "job")
+        assert engine.check(request, principal="staff").decision == "allow"
+        for _ in range(2):
+            assert engine.check(request, principal="contractor").decision == "deny"
+
+    def test_one_that_gives_its_own_config(self, tmp_path: Path) -> None:
+        engine, roots = self._engine(tmp_path, _Confined)
+        for _ in range(2):
+            verdict = engine.check(self._request(tmp_path / "elsewhere" / "job"))
+            assert verdict.decision == "deny"
+        assert engine.check(self._request(roots / "job")).decision == "allow"
+        assert engine.checks_paths()
+
+    def test_one_that_does_both(self, tmp_path: Path) -> None:
+        engine, roots = self._engine(tmp_path, _Both)
+        assert engine.check(self._request(roots / "job"), principal="staff").decision == "allow"
+        outside = self._request(tmp_path / "elsewhere" / "job")
+        assert engine.check(outside, principal="staff").decision == "deny"
+        inside = self._request(roots / "job")
+        assert engine.check(inside, principal="contractor").decision == "deny"
+
+    @pytest.mark.parametrize("kind", [_PerAgent, _Confined, _Both])
+    def test_a_check_asks_the_override(self, tmp_path: Path, kind: type[PolicyFile]) -> None:
+        """The one-load path is never taken: the override is consulted on every check."""
+        engine, roots = self._engine(tmp_path, kind)
+        engine.check(self._request(roots / "job"))
+        from agent_airlock.doors import engine as door_engine
+
+        with engine._one_reading():
+            assert door_engine._READING.get() is None
 
 
 def _rooted(roots: Path, tmp_path: Path) -> AirlockConfig:

@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import inspect
 import json
 import os
 import threading
@@ -56,7 +57,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from pydantic import ValidationError
 
@@ -385,6 +386,21 @@ def default_state_dir() -> Path:
     return base
 
 
+def _reads_one_load(source: object) -> TypeGuard[PolicyFile]:
+    """Whether a door reads ``source`` through one load per check (1.3.10): a
+    :class:`~agent_airlock.policy_file.PolicyFile`, or a subclass that keeps both how it
+    resolves a call (``__call__``) and the config it gives (``config``). A subclass that
+    overrides either is read through them, as 1.3.9 read every resolver: one load would
+    skip what the override decides."""
+    if not isinstance(source, PolicyFile):
+        return False
+    kind = type(source)
+    return all(
+        inspect.getattr_static(kind, name) is inspect.getattr_static(PolicyFile, name)
+        for name in ("__call__", "config")
+    )
+
+
 class _DeferToHost:
     """The approver a door installs when the policy names none: it grants provisionally
     and records the escalation, so the verdict is ``ask`` and the host asks the person."""
@@ -621,7 +637,8 @@ class DecisionEngine:
         release): a check, and a door's own readings around it, use one load of a policy
         file, its policy and its ``[airlock]`` config together, however often the file
         changes meanwhile. Nested uses share the outer reading. A policy, a fixed config,
-        or a resolver that is no :class:`~agent_airlock.policy_file.PolicyFile` is read as
+        a resolver that is no :class:`~agent_airlock.policy_file.PolicyFile`, or a subclass
+        that overrides ``__call__`` or ``config`` (:func:`_reads_one_load`) is read as
         before: with ``refresh``, its ``[airlock]`` table is followed first
         (``_refresh_config``); ``check()`` passes False, since it asks such a resolver
         once, in the call's context, and follows the table from that answer."""
@@ -641,7 +658,7 @@ class DecisionEngine:
 
     def _read_source(self, refresh: bool = True) -> _Reading | None:
         source = self._source
-        if self._fixed_config or not isinstance(source, PolicyFile):
+        if self._fixed_config or not _reads_one_load(source):
             if refresh:
                 self._refresh_config()
             return None
