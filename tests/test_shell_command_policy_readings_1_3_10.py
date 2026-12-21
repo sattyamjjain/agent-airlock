@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pytest
 
+from agent_airlock import Airlock, AirlockConfig, SecurityPolicy
 from agent_airlock.policy_presets import shell_command_defaults
 from agent_airlock.shell_command_policy import ShellCommandPolicy, _Walk
 
@@ -22,6 +23,8 @@ TRUSTED = ShellCommandPolicy(
     default="deny",
 )
 POLICIES = [ALLOW, OPEN, TRUSTED]
+QUIET = AirlockConfig(enable_audit_log=False)
+_UNREAD = "url (unreadable host)"
 
 
 def _denied(command: str, rule: str, policies: list[ShellCommandPolicy]) -> None:
@@ -74,3 +77,40 @@ class TestComputedValueReadAsWritten:
     )
     def test_the_word_as_written_meets_a_deny_rule(self, command: str) -> None:
         _denied(command, "read */.env", [ALLOW, OPEN])
+
+
+class TestShadowKeepsTheUrlReason:
+    """A refusal a reading of an interpreter's words meets once the line is walked leaves a
+    URL whose host cannot be read the reason, as 1.3.9 gave it: shadow mode never waives
+    it, where it waives "unanalyzable"."""
+
+    @pytest.mark.parametrize(
+        "reading",
+        [
+            "python3 $NOPE -m " + "runpy " * 17 + "x",
+            "python3 $A $B $C $D -m zipfile -e a.zip x",
+            "python3 $A $B $C $D -m http.server",
+            "python3 ${A[0]} $* ${NOPE:-} -m $A -e a.tar .git/hooks",
+            "python3 $NOPE -m sh",
+        ],
+    )
+    def test_an_unreadable_host_is_refused_in_shadow_mode(self, reading: str) -> None:
+        line = f"curl http://[::1]x/; {reading}"
+        for policy in (OPEN, ALLOW):
+            decision = policy.decide(line)
+            assert (decision.verdict, decision.rule) == ("deny", _UNREAD), (line, decision)
+
+            @Airlock(
+                policy=SecurityPolicy(
+                    allowed_tools=["*"], shell_command_policy=policy, enforcement="shadow"
+                ),
+                config=QUIET,
+            )
+            def run_shell(command: str) -> str:
+                return "ran"
+
+            assert run_shell(line) != "ran", line
+
+    def test_without_one_the_reading_s_refusal_stands(self) -> None:
+        decision = OPEN.decide("curl https://example.com/; python3 $A $B $C $D -m http.server")
+        assert (decision.verdict, decision.rule) == ("deny", "unanalyzable")

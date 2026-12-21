@@ -290,6 +290,10 @@ _RUNS_ARGUMENTS_AS_SHELL = (
 class _Unanalyzable(Exception):
     """A command the policy cannot follow to what it runs; it is denied."""
 
+    #: (1.3.10) the line's walk, when the refusal came once its segments were walked
+    #: (:meth:`_Walk._read_interpreters`): its hosts are still read for the reason
+    walk: _Walk | None = None
+
 
 class _SetsVariable(_Unanalyzable):
     """A ``NAME=value`` (or ``export NAME=value``) that changes which program runs or how it
@@ -15968,6 +15972,9 @@ class ShellCommandPolicy:
                     break
             return decision
         except _Unanalyzable as why:
+            unread = self._walked_unreadable_url(why, argument)
+            if unread is not None:
+                return unread
             return ShellCommandDecision(
                 "deny", argument, "", "unanalyzable", f"the command cannot be checked: {why}"
             )
@@ -15980,6 +15987,20 @@ class ShellCommandPolicy:
                 "unanalyzable",
                 "the command cannot be checked: it cannot be read",
             )
+
+    def _walked_unreadable_url(
+        self, why: _Unanalyzable, argument: str
+    ) -> ShellCommandDecision | None:
+        """(1.3.10) For a refusal met once the line's segments were walked (an interpreter's
+        readings, :meth:`_Walk._read_interpreters`), the denial :meth:`_judge` gives a URL
+        whose host no reading can judge, or None: that is the reason, which shadow mode
+        never waives (`curl http://[::1]x/; python3 $A $B $C $D -m http.server`)."""
+        if why.walk is None or self.internal_urls is None:
+            return None
+        try:
+            return self._unreadable_url(argument, self._named_hosts(why.walk))
+        except (_Unanalyzable, ValueError, TypeError, OverflowError, RecursionError, UnicodeError):
+            return None  # the line's own refusal stands
 
     def _known(
         self,
@@ -17456,7 +17477,11 @@ class _Walk:
             walk.command(segment, 0)
         if walk.links:
             _refuse_descriptor_links(walk)
-        walk._read_interpreters()
+        try:
+            walk._read_interpreters()
+        except _Unanalyzable as why:
+            why.walk = walk  # (1.3.10) the hosts it names are read for the reason
+            raise
         walk._refuse_re_evaluated()
         walk._hold_shifting_words()
         return walk
