@@ -47,6 +47,7 @@ logger = structlog.get_logger("agent-airlock.integrations.litellm_guardrail")
 __all__ = ["AirlockGuardrail", "GuardrailConfigError"]
 
 _CALL_MCP_TOOL = "call_mcp_tool"
+_ALL_STRIPPED = "litellm_all_arguments_stripped"
 
 try:  # LiteLLM loads this class by name, so it must subclass LiteLLM's own base.
     from litellm.integrations.custom_guardrail import CustomGuardrail as _Base
@@ -199,7 +200,7 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
                 f"AIRLOCK_BLOCK: every argument of '{name}' would be stripped, so the call is "
                 "refused"
             )
-            self._audit(name, text, "litellm_all_arguments_stripped", data)
+            self._audit(name, text, _ALL_STRIPPED, data)
             raise _refuse(self.guardrail_name, text)
         return {**data, "modified_arguments": dict(updated)}
 
@@ -220,9 +221,10 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
             input_digest="-",
         )
         self.airlock_engine.audit_refusal(name, refused)
-        self.airlock_engine.halt_on_refusal(
-            name, refused.block_reason, session_id=_key_session(data)
-        )
+        # A call every argument of which the checks would strip is decided, not undecided:
+        # halted as arguments the schema refuses, so only irreversible_tools halts on it.
+        halts_as = "validation_error" if rule_id == _ALL_STRIPPED else refused.block_reason
+        self.airlock_engine.halt_on_refusal(name, halts_as, session_id=_key_session(data))
 
     def _verdict(self, data: Mapping[str, Any]) -> Any:
         name = data.get("mcp_tool_name")

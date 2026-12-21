@@ -723,15 +723,22 @@ def hook_verdict(
     return verdict
 
 
+#: The door's own refusals whose record says ``policy_indeterminate`` (as 1.3.9 wrote it)
+#: but which decide the call: the run is halted with the block reason they stand for, so
+#: the default ``halt_on`` (answers nobody could read) does not halt on them, while
+#: ``irreversible_tools`` still does. A call carrying an argument the door derives cannot be
+#: checked as sent, as one whose arguments its schema refuses.
+_HALTS_AS = {"door_derived_argument": "validation_error"}
+
+
 def _refused(
     engine: DecisionEngine, call: HookCall, refused: Verdict, principal: str | None
 ) -> None:
     """Audit a refusal the door made itself and halt the call's run when the policy's
     ``RunGuard`` says so, as the engine does for its own (``halt_on_refusal``)."""
     engine.audit_refusal(call.tool, refused, principal=principal)
-    engine.halt_on_refusal(
-        call.tool, refused.block_reason, principal=principal, session_id=call.session_id
-    )
+    halts_as = _HALTS_AS.get(refused.rule_id or "", refused.block_reason)
+    engine.halt_on_refusal(call.tool, halts_as, principal=principal, session_id=call.session_id)
 
 
 def decide_hook(

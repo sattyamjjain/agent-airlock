@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from agent_airlock import AirlockConfig, SecurityPolicy
+from agent_airlock.audit_summary import iter_audit_records
 from agent_airlock.doors.engine import DecisionEngine
 from agent_airlock.doors.hosts import HOSTS, decide_hook
 from agent_airlock.doors.stdio_proxy import PinFile, StdioProxy
@@ -182,6 +183,25 @@ class TestARefusalOfTheGatewaysOwn:
         assert engine._runs.run("litellm", f"litellm-key:{'k' * 32}").halted
         assert _through_litellm(guardrail, "read", READ, {"x": "v"}, "j" * 40) == "allow"
 
+    @pytest.mark.parametrize(
+        ("schema", "arguments", "halted"),
+        [(READ, ["x"], True), ({"type": "object", "properties": {}}, {"x": "v"}, False)],
+        ids=["litellm_check_failed", "litellm_all_arguments_stripped"],
+    )
+    def test_litellms_definite_refusal_halts_nothing_by_default(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        schema: Any,
+        arguments: Any,
+        halted: bool,
+    ) -> None:
+        policy = SecurityPolicy(allowed_tools=["*"], run_guard=RunGuard(detect_loops=False))
+        engine = DecisionEngine(policy, agent_id="litellm", state_dir=tmp_path / "s")
+        guardrail = _litellm(engine, monkeypatch)
+        assert "AIRLOCK_BLOCK" in _through_litellm(guardrail, "send", schema, arguments, "k" * 40)
+        assert engine._runs.run("litellm", f"litellm-key:{'k' * 32}").halted is halted
+
     def test_the_hook_doors_failed_check_halts_the_session(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -225,35 +245,80 @@ class TestARefusalBeforeCheck:
         assert hook("mcp__srv__wipe", {"path": "a", "force": True}) == 2  # door_pin_mismatch
         assert hook("mcp__srv__lookup", {"city": "Pune"}) == 2  # the run is halted
 
-    def test_the_stdio_proxys_unknown_tool_halts_the_connections_run(self, tmp_path: Path) -> None:
+    @staticmethod
+    def _proxy(tmp_path: Path, guard: RunGuard) -> Any:
         engine = DecisionEngine(
-            SecurityPolicy(allowed_tools=["*"], run_guard=RunGuard(detect_loops=False)),
+            SecurityPolicy(allowed_tools=["*"], run_guard=guard),
             config=AirlockConfig(audit_log_path=tmp_path / "audit.jsonl"),
             state_dir=tmp_path / "state",
             defer_to_host=False,
         )
         proxy = StdioProxy(engine, pin_file=PinFile(tmp_path / "pins.json"))
+        ids = iter(range(10, 40))
 
-        ids = iter(range(10, 20))
-
-        def call(name: str) -> list[bytes]:
+        def call(name: str, arguments: Any = None) -> list[bytes]:
             message = {
                 "jsonrpc": "2.0",
                 "id": next(ids),
                 "method": "tools/call",
-                "params": {"name": name, "arguments": {"city": "Pune"}},
+                "params": {"name": name, "arguments": arguments or {"city": "Pune"}},
             }
             sent, _ = proxy.from_client(json.dumps(message).encode() + b"\n")
             return sent
 
         listing = {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
         proxy.from_client(json.dumps(listing).encode() + b"\n")
-        tools = [{"name": "lookup", "inputSchema": READ}]
+        app_only = {"name": "panel", "inputSchema": READ, "_meta": {"ui": {"visibility": ["app"]}}}
+        tools = [{"name": "lookup", "inputSchema": READ}, app_only]
         reply = {"jsonrpc": "2.0", "id": 2, "result": {"tools": tools}}
         proxy.from_server(json.dumps(reply).encode() + b"\n")
+        return call
+
+    def test_the_stdio_proxys_unreadable_arguments_halt_the_connections_run(
+        self, tmp_path: Path
+    ) -> None:
+        call = self._proxy(tmp_path, RunGuard(detect_loops=False))
         assert call("lookup") != []
-        assert call("unlisted") == []  # unknown_tool, policy_indeterminate: in halt_on
+        assert call("lookup", ["Pune"]) == []  # unreadable_arguments: undecided, in halt_on
         assert call("lookup") == []
+
+    @pytest.mark.parametrize("refused", ["unlisted", "panel"], ids=["unknown_tool", "app_only"])
+    def test_the_stdio_proxys_definite_refusal_halts_nothing_by_default(
+        self, tmp_path: Path, refused: str
+    ) -> None:
+        call = self._proxy(tmp_path, RunGuard(detect_loops=False))
+        assert call(refused) == []
+        assert call("lookup") != []
+        records = list(iter_audit_records(tmp_path / "audit.jsonl"))
+        assert [r["block_reason"] for r in records if r.get("blocked")] == ["policy_indeterminate"]
+
+    def test_the_stdio_proxys_unknown_irreversible_tool_halts_the_run(self, tmp_path: Path) -> None:
+        call = self._proxy(tmp_path, RunGuard(detect_loops=False, irreversible_tools=["wipe*"]))
+        assert call("wipe_all") == []
+        assert call("lookup") == []
+
+    @pytest.mark.parametrize(
+        ("guard", "halted"),
+        [
+            (RunGuard(detect_loops=False), False),
+            (RunGuard(detect_loops=False, irreversible_tools=["apply_patch"]), True),
+        ],
+        ids=["default_halt_on", "irreversible"],
+    )
+    def test_a_hooks_derived_argument_halts_only_an_irreversible_tool(
+        self, tmp_path: Path, guard: RunGuard, halted: bool
+    ) -> None:
+        engine = _engine(tmp_path, SecurityPolicy(allowed_tools=["*"], run_guard=guard))
+        patch = "*** Begin Patch\n*** Add File: /w/a.txt\n+x\n*** End Patch"
+        payload = {
+            "hook_event_name": "PreToolUse",
+            "tool_name": "apply_patch",
+            "tool_input": {"command": patch, "files": ["/w/b.txt"]},
+            "session_id": "S",
+            "cwd": "/w",
+        }
+        assert decide_hook(engine, HOSTS["codex"], payload).exit_code == 2
+        assert engine._runs.run("svc", "S").halted is halted
 
     def test_a_session_less_refusal_halts_nothing(self, tmp_path: Path) -> None:
         engine = _engine(tmp_path)
