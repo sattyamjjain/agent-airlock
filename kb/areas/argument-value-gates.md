@@ -36,6 +36,11 @@ Install commands and package specs are [package install checks](package-install-
   ([why](../decisions/2026-10-29-tool-arg-sink-refusal-names-the-token.md)). The shell
   policy's matching rule goes to the log only.
 - What a gate cannot follow, it asks about or denies. It never guesses an allow.
+- An object the host builds is read through its own methods: the walk iterates a `list` or
+  `dict` subclass with its own `__iter__` and `items()`, and the URL checks read a `bytes`
+  subclass through its `__bytes__`. Model-written arguments arrive as JSON (plain `str`,
+  `list`, `dict`), so only host code can pass one. This is a documented limit, not a bug to
+  fix in a patch ([why](../decisions/2026-12-20-host-built-objects-documented.md)).
 - Over-refusal on ordinary coding-agent work is a bug too: grepping Markdown for a backtick
   must not be refused as substitution.
 - A shared list has one home: metadata addresses in `safe_types._CANONICAL_METADATA_IPS`,
