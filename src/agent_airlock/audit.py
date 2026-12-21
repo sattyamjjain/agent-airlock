@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import threading
 import time
@@ -32,6 +33,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ._log import structlog
+from ._owner_only import keep_mode_and_group, owner_only, owner_only_append
 from .sanitizer import (
     _config_known_secret_values,
     _config_known_secrets,
@@ -428,8 +430,7 @@ class AuditLogger:
 
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            if not self.path.exists():
-                self._write_header()
+            self._write_header()
         except OSError as e:
             logger.error(
                 "audit_log_unavailable",
@@ -442,8 +443,13 @@ class AuditLogger:
             )
             self.enabled = False
 
-    def _write_header(self) -> None:
-        """Write a header comment to new audit files."""
+    def _write_header(self, like: os.stat_result | None = None) -> None:
+        """Write a header comment to a new audit file: only one this call creates, so a log
+        another process created, or appended to after a rotation's rename, keeps its
+        records (an exists-then-"w" check truncated them). The create appends
+        (``O_APPEND``), so a record another process appends between the create and the
+        header lands before the header rather than under it. ``like``: the rotated log,
+        whose mode and group the new one takes."""
         if self.path is None:
             return
         header = (
@@ -452,8 +458,14 @@ class AuditLogger:
             f"# Format: JSON Lines (one record per line)\n"
             f"# \n"
         )
-        with open(self.path, "w") as f:
-            f.write(header)
+        # Owner-only when this creates it, or the rotated log's mode; see _owner_only.
+        try:
+            with open(self.path, "x", encoding="utf-8", opener=owner_only_append) as f:
+                if like is not None:
+                    keep_mode_and_group(f.fileno(), like, self.path)
+                f.write(header)
+        except FileExistsError:
+            return
 
     def log(
         self,
@@ -641,8 +653,9 @@ class AuditLogger:
                         older.unlink(missing_ok=True)
                     elif older.exists():
                         older.rename(self.path.with_name(f"{self.path.name}.{index + 1}"))
+                held = self.path.stat()
                 self.path.rename(self.path.with_name(f"{self.path.name}.1"))
-                self._write_header()
+                self._write_header(like=held)
             self._failing_steps().discard("audit_rotation_failed")
         except OSError as exc:
             self._note_rotation_failure("audit_rotation_failed", exc)
@@ -691,7 +704,14 @@ class AuditLogger:
                 # 1.3.7: backslashreplace, so a lone surrogate in a refused value (a path
                 # the file system decoded with surrogateescape) is escaped, not raised as
                 # UnicodeEncodeError out of the call that was refused
-                with open(self.path, "a", encoding="utf-8", errors="backslashreplace") as f:
+                # owner_only: a log this write creates is 0600; an existing one keeps its mode
+                with open(
+                    self.path,
+                    "a",
+                    encoding="utf-8",
+                    errors="backslashreplace",
+                    opener=owner_only,
+                ) as f:
                     f.write(record.to_json() + "\n")
         except OSError as e:
             # Log failure but don't crash the tool call

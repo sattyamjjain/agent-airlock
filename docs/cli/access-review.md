@@ -124,6 +124,11 @@ written, and that the decision log verifies, before it writes anything. It write
 decision log first. If the audit log still fails after that, the command says so and exits
 2, and the decision log keeps the review: check both logs before recording it again.
 
+Airlock creates both logs owner-only (0600), so `record` exits 2 and writes nothing when the
+audit log was created by another account. Create a log that several accounts share
+yourself, with the mode and group you want; Airlock keeps an existing file's mode
+([file modes](../guide/results-alerts-retention.md#files-several-accounts-share)).
+
 ## What it does not show
 
 - Only calls that went through Airlock and reached this audit log. A tool the agent called

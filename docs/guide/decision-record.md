@@ -18,6 +18,13 @@ def pay(to: str, amount: int) -> str:
     ...
 ```
 
+In a [door](../doors/index.md), each tool's check runs through an `@Airlock` proxy built
+under the engine's config, so a `DecisionEngine` given
+`config=AirlockConfig(decision_log=log)` writes the decision entry of every call its gates
+decide, refused ones included, under the caller the door names. The door commands
+(`airlock serve`, `check`, `hook` and the rest) have no setting for it: a policy file's
+`[airlock]` table has no `decision_log` key.
+
 ## What a call writes
 
 | Entry | Written | `stage` | `decision` |
@@ -121,6 +128,12 @@ record just before its first. `verify()` also checks:
 `prune()` refuses a log that does not verify, since pruning it would drop the evidence that
 it broke. After a restart, a log pruned through its head goes on from its last checkpoint
 rather than starting again at sequence 0.
+
+A log or checkpoint file the process creates is owner-only: mode 0600, or less when the
+umask takes more away. A file that already exists keeps its mode, and the pruned log takes
+the mode and group the log had. Where the account that prunes it may not give it that group,
+the group's bits are dropped (0640 becomes 0600) and the process logs
+`owner_only_group_not_kept` naming the log.
 
 The CLI reads the key from an environment variable, so it stays out of the command line
 and shell history:

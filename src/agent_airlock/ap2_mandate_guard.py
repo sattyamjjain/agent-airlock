@@ -43,6 +43,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
+from ._owner_only import create_owner_only
 from .guards import GuardCall, GuardResult
 
 __all__ = ["AP2MandateGuard", "MandateStore"]
@@ -69,10 +70,18 @@ class MandateStore:
         self._memory: dict[str, int] = {}
         self._path = Path(path) if path is not None else None
         if self._path is not None:
-            with sqlite3.connect(self._path) as db:
+            with self._connect() as db:
                 db.execute(
                     "CREATE TABLE IF NOT EXISTS spent (key TEXT PRIMARY KEY, amount INTEGER)"
                 )
+
+    def _connect(self, **options: Any) -> sqlite3.Connection:
+        """A connection to the store file. Each spend connects: a file removed under a
+        running process comes back owner-only rather than with the umask's mode."""
+        assert self._path is not None  # nosec B101 - narrowing for mypy, set in __init__
+        create_owner_only(self._path)
+        db: sqlite3.Connection = sqlite3.connect(self._path, **options)
+        return db
 
     def spend(self, key: str, amount: int, limit: int | None) -> bool:
         """Add ``amount`` to ``key``'s spend unless it would pass ``limit`` (None: no limit,
@@ -95,7 +104,7 @@ class MandateStore:
         assert self._path is not None  # nosec B101 - narrowing for mypy, set in __init__
         # BEGIN IMMEDIATE takes the write lock before the read: Python's default opens the
         # transaction only before a write, so two processes could both spend the same budget.
-        db = sqlite3.connect(self._path, timeout=30.0, isolation_level=None)
+        db = self._connect(timeout=30.0, isolation_level=None)
         try:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT amount FROM spent WHERE key = ?", (key,)).fetchone()

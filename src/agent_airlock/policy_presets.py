@@ -7872,7 +7872,12 @@ def quarantine_defaults(*, store_path: str | None = None) -> PresetBundle:
     """Refuse every call from a quarantined agent or run, or to a quarantined tool (0.17.0,
     OWASP ASI10). ``store_path`` is a SQLite file ``airlock quarantine`` writes and every
     process reads; without one the store lives in this process. See
-    :mod:`agent_airlock.quarantine`."""
+    :mod:`agent_airlock.quarantine`.
+
+    Airlock creates the file owner-only (0600), so a process of another account cannot open
+    one the operator's command created: the store raises and the guard is not built. Create
+    a store several accounts share yourself, with the mode and group you want; Airlock keeps
+    an existing file's mode."""
     from .quarantine import QuarantineGuard, QuarantineStore
 
     guard = QuarantineGuard(store=QuarantineStore(store_path))

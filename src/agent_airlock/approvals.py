@@ -40,6 +40,7 @@ from typing import Any, Protocol, runtime_checkable
 from pydantic import BaseModel
 
 from ._log import structlog
+from ._owner_only import create_owner_only
 
 logger = structlog.get_logger("agent-airlock.approvals")
 
@@ -382,6 +383,7 @@ class SQLiteApprovalLedger:
     ) -> None:
         self._lock = threading.Lock()
         self._clock = clock or time.time
+        create_owner_only(path)
         self._conn = sqlite3.connect(
             str(path), timeout=busy_timeout, isolation_level=None, check_same_thread=False
         )

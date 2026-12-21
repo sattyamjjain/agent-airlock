@@ -91,7 +91,10 @@ policy = SecurityPolicy(
 
 An escalated call claims a matching approval before asking the approver. The claim is
 atomic: `SQLiteApprovalLedger` runs it in a `BEGIN IMMEDIATE` transaction, so replicas
-sharing the file never both run one approval. `InMemoryApprovalLedger` does the same
+sharing the file never both run one approval. Airlock creates the file owner-only (0600), so
+a replica that runs as another account cannot open it (the ledger raises): create a ledger
+several accounts share yourself, with the mode and group you want; Airlock keeps an
+existing file's mode. `InMemoryApprovalLedger` does the same
 within one process. An approval is expired at `now >= expires_at`, and a ledger that
 raises claims nothing, so the approver is asked.
 

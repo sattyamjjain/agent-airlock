@@ -14,6 +14,11 @@ paths:
   - "src/agent_airlock/trace_redaction.py"
   - "src/agent_airlock/siem.py"
   - "src/agent_airlock/_log.py"
+  - "src/agent_airlock/_owner_only.py"
+  - "src/agent_airlock/cli/audit.py"
+  - "src/agent_airlock/cli/access_review.py"
+  - "src/agent_airlock/cli/conformance.py"
+  - "src/agent_airlock/cli/attest.py"
   - "src/agent_airlock/attest/**"
   - "src/agent_airlock/conformance/**"
   - "deploy/dashboards/**"
@@ -28,6 +33,7 @@ paths:
 - Page cursors (`nextPageToken`, `NextToken`) stay unmasked, and a quote ends an unquoted secret only when it closes a string.
 - Telemetry never sets a provider, never records arguments or results, and never decides a call; dashboards and Sentinel rules use only names in `telemetry.ATTRIBUTES` / `METRICS`.
 - `AuditLogger` swallows write failures, so a command that changes state writes its own audit record and refuses when it cannot.
+- Every writer of an audit or decision log file opens it with `opener=owner_only` (`_owner_only.py`, mode 0600 at creation); a SQLite store calls `create_owner_only(path)` before every `sqlite3.connect`, and a `--output` report of call data goes through `write_owner_only`; never chmod a file that already exists, and never write the audit header with "w" (it is "x" with `owner_only_append`: a log another process created or appended to keeps its records). A file that replaces another (rotation, prune, the sequence baseline) takes its mode and group through `keep_mode_and_group` on the open descriptor, never a chmod or chown by path; a group it cannot keep loses the group bits.
 - `airlock attest` has no default key; never add a fallback key.
 - SIEM export exits 1 when it skips a record, and the OCSF / ASIM docs pages list exactly the fields the mapper emits.
 Full context: kb/areas/output-audit-telemetry.md

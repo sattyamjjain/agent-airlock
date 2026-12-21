@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol, TypeVar, runtime_checkable
 
 from ._log import structlog
+from ._owner_only import create_owner_only
 from .approvals import args_digest
 from .exceptions import AirlockError
 
@@ -229,14 +230,18 @@ class SQLiteEffectStore:
                 "updated_at REAL)"
             )
 
-    def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(self._path, timeout=self._timeout)
+    def _connect(self, **options: Any) -> sqlite3.Connection:
+        # Each call connects: a store file removed under a running process comes back
+        # owner-only rather than with the umask's mode.
+        create_owner_only(self._path)
+        db: sqlite3.Connection = sqlite3.connect(self._path, timeout=self._timeout, **options)
+        return db
 
     @contextlib.contextmanager
     def _locked(self) -> Iterator[sqlite3.Connection]:
         """One transaction holding SQLite's write lock from its first statement: Python's
         default opens a transaction only before a write, so a read-then-claim would race."""
-        db = sqlite3.connect(self._path, timeout=self._timeout, isolation_level=None)
+        db = self._connect(isolation_level=None)
         try:
             db.execute("BEGIN IMMEDIATE")
             try:

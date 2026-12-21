@@ -30,6 +30,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .._owner_only import owner_only, write_owner_only
 from ..access_review import (
     Review,
     build_access_review,
@@ -119,7 +120,7 @@ def _cmd_report(args: argparse.Namespace) -> int:
     text = text.encode("utf-8", "backslashreplace").decode("utf-8")
     if args.output:
         try:
-            Path(args.output).write_text(text, encoding="utf-8")
+            write_owner_only(args.output, text)
         except OSError as exc:
             print(f"{_PROG} report: cannot write {args.output}: {exc}", file=sys.stderr)
             return 2
@@ -156,13 +157,13 @@ def _cmd_record(args: argparse.Namespace) -> int:
             from ..audit import AuditLogger
 
             AuditLogger(args.audit_log)  # creates the log with its header if it can
-            with open(args.audit_log, "a", encoding="utf-8"):
+            with open(args.audit_log, "a", encoding="utf-8", opener=owner_only):
                 pass
         decision = None
         if args.decision_log:
             decision = DecisionLog(args.decision_log, checkpoint_key=key)  # verifies the chain
             Path(args.decision_log).parent.mkdir(parents=True, exist_ok=True)
-            with open(args.decision_log, "a", encoding="utf-8"):
+            with open(args.decision_log, "a", encoding="utf-8", opener=owner_only):
                 pass
     except _UsageError as exc:
         print(f"{_PROG} record: {exc}", file=sys.stderr)

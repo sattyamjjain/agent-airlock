@@ -67,5 +67,14 @@ the name; they are for the operator. Unlike other call guards it is enforced und
 a policy's `enforcement = "shadow"` too, since a quarantine is containment, like the kill
 switch; only a binding of its own with `mode = "shadow"` records it instead.
 
+## A store and log several accounts share
+
+Airlock creates the store and the audit log owner-only (0600). A guarded process that runs
+as another account cannot open a store the operator's command created: the store raises
+when it opens the file, so `quarantine_defaults` cannot build the guard. `add` and `release`
+exit 2 and change nothing when the audit log was created by another account. Create a store
+or log that several accounts share yourself, with the mode and group you want; Airlock keeps
+an existing file's mode ([file modes](../guide/results-alerts-retention.md#files-several-accounts-share)).
+
 The [suspension drill](../compliance/rbi-mrm-suspension.md) tests a quarantine end to end:
 allowed, suspended, refused and recorded, released.

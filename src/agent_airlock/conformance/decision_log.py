@@ -33,6 +33,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from .._owner_only import keep_mode_and_group, owner_only
 from ..exceptions import AirlockError
 
 if TYPE_CHECKING:
@@ -378,7 +379,8 @@ class DecisionLog:
             record_hash = DecisionRecord.compute_hash(body)
             record = DecisionRecord(record_hash=record_hash, **body)  # type: ignore[arg-type]
             self._path.parent.mkdir(parents=True, exist_ok=True)
-            with self._path.open("a", encoding="utf-8") as fh:
+            # owner_only: a log this append creates is 0600; an existing one keeps its mode
+            with open(self._path, "a", encoding="utf-8", opener=owner_only) as fh:
                 fh.write(record.to_json() + "\n")
                 fh.flush()
                 os.fsync(fh.fileno())
@@ -506,7 +508,7 @@ class DecisionLog:
             )
             checkpoint = Checkpoint(seq=seq, head_hash=head, ts=ts, mac=mac)
             self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
-            with self.checkpoint_path.open("a", encoding="utf-8") as fh:
+            with open(self.checkpoint_path, "a", encoding="utf-8", opener=owner_only) as fh:
                 fh.write(checkpoint.to_json() + "\n")
                 fh.flush()
                 os.fsync(fh.fileno())
@@ -533,7 +535,19 @@ class DecisionLog:
             records = self.records()
             kept = [record for record in records if record.seq > through.seq]
             staging = self._path.with_name(self._path.name + ".pruning")
-            with staging.open("w", encoding="utf-8") as fh:
+            # One left by a prune that stopped part-way goes: written again it would keep its
+            # own mode, and through a link it would write wherever the link points.
+            staging.unlink(missing_ok=True)
+            try:
+                held: os.stat_result | None = os.stat(self._path)
+            except FileNotFoundError:
+                held = None
+            with open(staging, "x", encoding="utf-8", opener=owner_only) as fh:
+                if held is not None:
+                    # The pruned log takes this one's place with its mode and group, set
+                    # through the descriptor: a link swapped in at the staging path after
+                    # the close is never followed.
+                    keep_mode_and_group(fh.fileno(), held, self._path)
                 fh.writelines(record.to_json() + "\n" for record in kept)
                 fh.flush()
                 os.fsync(fh.fileno())

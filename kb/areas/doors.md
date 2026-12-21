@@ -77,6 +77,12 @@ reach a hook with no input schema, so their argument shape is pinned on first us
 (`airlock hook pins list|approve|revoke`). The README's "not a proxy, a gateway or a
 sidecar" stays true of the decorator, not of the doors.
 
+The decision log reaches a door's gates only through a `DecisionEngine` built in Python
+with `config=AirlockConfig(decision_log=...)`: the proxies run under the engine's config,
+so every call they decide writes its entry. No door command can turn it on (the `[airlock]`
+table has no `decision_log` key). A door's audit log in its state directory is created 0600
+like every other ([why](../decisions/2026-12-20-logs-created-owner-only.md)).
+
 ## `airlock serve`
 
 - Loopback (127.0.0.1:8765) or a Unix socket by default. A non-loopback bind needs

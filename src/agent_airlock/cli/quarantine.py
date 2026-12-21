@@ -24,6 +24,8 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+from .._owner_only import owner_only
+
 if TYPE_CHECKING:
     from ..quarantine import Kind, QuarantineEvent
 
@@ -93,7 +95,7 @@ def _check_writable(path: str) -> None:
     from ..audit import AuditLogger
 
     AuditLogger(path)  # reports a log it cannot create, and records nothing
-    with open(path, "a", encoding="utf-8"):
+    with open(path, "a", encoding="utf-8", opener=owner_only):
         pass
 
 
@@ -116,7 +118,7 @@ def _audit(path: str, event: QuarantineEvent) -> None:
         result_type="None",
         guard_note=event.note(),
     )
-    with open(path, "a", encoding="utf-8") as log:
+    with open(path, "a", encoding="utf-8", opener=owner_only) as log:
         log.write(record.to_json() + "\n")
 
 

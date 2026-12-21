@@ -91,3 +91,55 @@ and the record is still written. One log path has one logger, so two decorators 
 it different settings log `audit_retention_conflict` and the last setting wins. All three
 are `[airlock]` keys in a policy file. Rotation is for a log one process owns; when several
 processes write one file, rotate it with an external tool (`logrotate`) instead.
+
+### File modes
+
+A log file the process creates is owner-only: mode 0600, or less when the umask takes more
+away. A log that already exists keeps its mode. At a rotation the rotated file keeps the
+mode it had and the new live log takes that mode and group, so an operator's 0640 log stays
+0640. Where the account that rotates it may not give the new file that group, the group's
+bits are dropped (0640 becomes 0600) and the process logs `owner_only_group_not_kept`
+naming the file. The new file's owner always keeps read and write, even when the old file
+was another account's that this one wrote through its group bits (0460 becomes 0660).
+The header goes only into a log this process creates, after anything
+another process appended to it first, so a log another process created first, or appended
+to just after a rotation, keeps its records.
+
+A file an earlier release created keeps its mode through rotation, prune and the baseline
+rewrite, and under the usual umask (022) that was 0644. After upgrading, run `chmod 600`
+once on existing audit and decision logs (with `.checkpoints`), the SQLite stores (with
+their `-wal` and `-shm` files) and the sequence guard's baseline, unless you chose their
+mode yourself.
+
+The same holds for these other files Airlock writes about calls:
+
+- the SQLite stores: the effect guard's, the approval ledger, the quarantine store, and the
+  AP2 mandate, baseline, capability-cap, commerce-cap and CIMD pin stores. SQLite gives their
+  `-wal` and `-shm` files the database's mode. The effect, quarantine and AP2 mandate stores
+  connect on every call, so one removed under a running process is created again
+  owner-only, but empty: calls that need it fail (`no such table`) until it is restored;
+- the sequence guard's baseline, rewritten through a fresh owner-only file that takes the
+  old one's mode and group;
+- what `airlock audit summarize`, `airlock audit export`, `airlock access-review report`,
+  `airlock-conformance export` and `airlock attest receipt emit` write with `--output`.
+
+### Files several accounts share
+
+Create a store or log that several accounts share yourself, with the mode and group you
+want; Airlock keeps an existing file's mode. A file Airlock creates is 0600 even under a
+shared-group umask (002), where it used to be 0664, so another account cannot use it.
+What that account sees:
+
+- a second account's appends to the audit log fail with `EACCES`: each failed record is
+  dropped, with only an `audit_log_write_failed` error in that process's log;
+- [`airlock quarantine`](../cli/quarantine.md) `add` and `release`, and
+  [`airlock access-review record`](../cli/access-review.md), exit 2 and change nothing;
+- a SQLite store raises `sqlite3.OperationalError` when it is opened, so nothing that needs
+  it is built (`quarantine_defaults(store_path=...)` raises).
+
+For several writers, create the log group-writable (`logrotate`'s
+`create 0660 <owner> <group>`); for a reader in another account (a log shipper), create it
+with the mode the reader needs (`create 0640 <owner> <group>`). Airlock appends to it and
+leaves its mode alone. Under a Linux default ACL, a file created 0600 gets an ACL mask with
+no permissions, which masks the named entries: a shipper given access with `setfacl -d`
+loses it on every file Airlock creates. Pre-create the file, or use `logrotate`'s `create`.

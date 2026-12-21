@@ -159,7 +159,46 @@ The opt-in, hash-chained `DecisionLog` adds the tamper evidence the plain audit 
 (an AIUC-1 gap found on 2026-12-05). It stores decision metadata and digests, never raw
 arguments or results. An admitted call whose entry cannot be written is refused; the
 `layer` rule is on the [call-path page](call-path.md). `airlock audit summarize` can also
-verify a chain.
+verify a chain. No command signs or exports the current chain head: a MAC exists only in a
+checkpoint that Python code records (`DecisionLog.checkpoint()`).
+
+## Log files are owner-only
+
+Every writer of an audit log or a decision log (and its `.checkpoints` file) opens it with
+`opener=_owner_only.owner_only`, so a file the process creates is mode 0600, less where the
+umask takes more away. A file that already exists keeps its mode: Airlock never changes it.
+A file that takes another's place (rotation's new live log, the pruned log `prune()` writes,
+the sequence guard's rewritten baseline) is created owner-only and given the old file's mode
+and group by `_owner_only.keep_mode_and_group`, through its descriptor (`fchown`, `fchmod`),
+never by path, so a link swapped in after the close is not followed. Where the group cannot
+be kept (no `os.fchown`, as on Windows, or it raises), the group bits are dropped and
+`owner_only_group_not_kept` names the file: they would go to whatever group the new file
+got. The owner always keeps read and write on the new file (`| S_IRUSR | S_IWUSR`): the
+old file may have been another account's that this one wrote through its group bits.
+The audit header is written with `open(..., "x")` and `O_APPEND`
+(`owner_only_append`), only into a log this process creates and after anything another
+process appended between the create and the write, so a log another process created, or
+appended to right after a rotation's rename, keeps every record.
+
+These other files that hold call data are created owner-only too. The SQLite stores (effect
+guard, approval ledger, quarantine, AP2 mandates, baseline, capability caps, commerce caps,
+CIMD pins) call `_owner_only.create_owner_only(path)` before `sqlite3.connect`, which
+resolves a link and creates an empty 0600 file when nothing is there (a name starting with
+`file:` is a path: no store opens with `uri=True`); SQLite gives `-wal` and `-shm` the
+database's mode. The effect, quarantine and AP2 mandate stores connect per call and call it
+before every connect. The sequence guard's baseline is written through `tempfile.mkstemp`.
+`airlock audit summarize` and `export`, `airlock access-review report`,
+`airlock-conformance export` and `airlock attest receipt emit` write `--output` through
+`write_owner_only`.
+
+A file several accounts share is still created 0600 (an implementation choice from the
+2026-12-21 review rounds, not a recorded ruling): another account's audit appends get
+`EACCES` and are dropped with only `audit_log_write_failed` (the call still runs),
+`airlock quarantine add` / `release` and `airlock access-review record` exit 2 and change
+nothing, and a SQLite store raises when it is opened. The operator creates a shared store
+or log with the mode and group wanted (`logrotate`'s `create`), and Airlock keeps it. A
+file an earlier release created 0644 keeps that mode through rotation and prune; the
+retention guide tells upgraders to `chmod 600` once.
 
 ## Telemetry
 
@@ -228,6 +267,11 @@ every area's path globs, so this page is its home.
 
 ## If you are changing this
 
+- A new writer of an audit or decision log file, a new SQLite store or a new `--output` report
+  of call data creates its file owner-only (`opener=owner_only`, `create_owner_only`,
+  `write_owner_only`) and never chmods an existing file (`tests/test_owner_only_logs.py`).
+  A file that replaces another gets its mode and group from `keep_mode_and_group` on the
+  open descriptor, never from a chmod or chown by path.
 - A new `AuditRecord` field: None by default, appended last, the order test updated,
   mirrored in decision details, passed at every `audit_logger.log(` site, and added to the
   SIEM mapper and its docs pages if it should reach a SIEM.

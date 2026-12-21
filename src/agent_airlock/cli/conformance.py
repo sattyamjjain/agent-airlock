@@ -24,6 +24,7 @@ import os
 import sys
 from typing import Any
 
+from .._owner_only import write_owner_only
 from ..conformance.art12 import export_evidence_bundle, render_coverage_table
 from ..conformance.decision_log import CHECKPOINT_KEY_MIN_BYTES, DecisionLog, DecisionLogError
 from ..mcp_spec._versions import SUPPORTED_PROTOCOL_VERSIONS
@@ -97,8 +98,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
 def _write_bundle(args: argparse.Namespace, bundle: dict[str, Any]) -> None:
     payload = json.dumps(bundle, indent=2, sort_keys=True)
     if args.output:
-        with open(args.output, "w", encoding="utf-8") as fh:
-            fh.write(payload + "\n")
+        write_owner_only(args.output, payload + "\n")
         print(f"wrote evidence bundle -> {args.output}")
     else:
         print(payload)

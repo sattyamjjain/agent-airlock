@@ -25,6 +25,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from .._owner_only import write_owner_only
 from ..audit_summary import NONE_KEY, parse_timestamp, summarize_audit_log
 from ..conformance.decision_log import CHECKPOINT_KEY_MIN_BYTES, DecisionLog, DecisionLogError
 
@@ -196,7 +197,7 @@ def _cmd_summarize(args: argparse.Namespace) -> int:
         text = json.dumps(summary, indent=2, sort_keys=True, ensure_ascii=False)
     if args.output:
         try:
-            Path(args.output).write_text(text + "\n", encoding="utf-8")
+            write_owner_only(args.output, text + "\n")
         except OSError as exc:
             print(f"airlock audit summarize: cannot write {args.output}: {exc}", file=sys.stderr)
             return 2
@@ -246,7 +247,7 @@ def _cmd_export(args: argparse.Namespace) -> int:
     text = "".join(line + "\n" for line in lines)
     if args.output:
         try:
-            Path(args.output).write_text(text, encoding="utf-8")
+            write_owner_only(args.output, text)
         except OSError as exc:
             print(f"airlock audit export: cannot write {args.output}: {exc}", file=sys.stderr)
             return 2
