@@ -121,10 +121,14 @@ class TestASessionNamingAnIdentity:
         assert _check(engine, "wipe", "user:x", session_names_identity=True) == "allow"
         assert len(engine._runs) == 0
 
-    def test_a_request_naming_no_session_is_still_runless(self, tmp_path: Path) -> None:
+    def test_a_request_naming_no_identity_is_decided_in_a_run_of_its_own(
+        self, tmp_path: Path
+    ) -> None:
         engine = DecisionEngine(GUARDED, state_dir=tmp_path / "s")
-        refused = _check(engine, "read", None, session_names_identity=True)
-        assert refused == "policy_violation"  # a run guard and no run: as before
+        assert _check(engine, "delete_repo", None, session_names_identity=True) == "delete_repo"
+        assert _check(engine, "read", None, session_names_identity=True) == "allow"
+        assert _check(engine, "read", None) == "policy_violation"  # a door's runless call
+        assert len(engine._runs) == 0
 
 
 class TestLiteLLMsSession:
@@ -152,6 +156,17 @@ class TestLiteLLMsSession:
         assert _through_litellm(guardrail, "read", READ, {"x": "v"}, KEY, other) == "allow"
         assert _through_litellm(guardrail, "read", READ, {"x": "v"}, KEY) == "allow"
         assert _through_litellm(guardrail, "read", READ, {"x": "v"}, "e" * 40, one) == "allow"
+
+    def test_a_call_with_no_key_is_decided_in_a_run_of_its_own(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"], run_guard=RunGuard()),
+            agent_id="litellm",
+            state_dir=tmp_path / "s",
+        )
+        guardrail = _litellm(engine, monkeypatch)
+        assert _through_litellm(guardrail, "read", READ, {"x": "v"}, "") == "allow"
 
     def test_litellms_own_session_header_comes_first(self) -> None:
         from agent_airlock.integrations.litellm_guardrail import _key_session
@@ -189,6 +204,18 @@ class TestContextForgesUser:
         }
         payload = {"name": tool, "args": {"path": "/srv/a"}}
         return invoke_hook(engine, "tool_pre_invoke", "AirlockPolicy", payload, context)
+
+    def test_a_call_with_no_user_is_decided_in_a_run_of_its_own(self, tmp_path: Path) -> None:
+        from agent_airlock.doors.contextforge import invoke_hook
+
+        engine = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"], run_guard=RunGuard()), state_dir=tmp_path / "s"
+        )
+        record = {"name": "read", "original_name": "read", "input_schema": self.SCHEMA}
+        context = {"state": {}, "global_context": {"request_id": "r", "metadata": {"tool": record}}}
+        payload = {"name": "read", "args": {"path": "/srv/a"}}
+        answer = invoke_hook(engine, "tool_pre_invoke", "AirlockPolicy", payload, context)
+        assert answer["result"] == {"continue_processing": True}
 
     def test_a_users_calls_are_never_halted_by_the_engine(self, tmp_path: Path) -> None:
         engine = DecisionEngine(GUARDED, state_dir=tmp_path / "s")

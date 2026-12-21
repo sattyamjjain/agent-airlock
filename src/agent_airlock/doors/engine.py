@@ -948,10 +948,11 @@ class DecisionEngine:
                 built with ``tags_unseen=False``).
             session_names_identity: For a gateway whose request names no session of its
                 own: the request's ``session_id`` names an identity (a LiteLLM virtual key,
-                a ContextForge user), which many runs share, not a run. The call is decided
-                in a run of its own, as 1.3.9 decided every door call: nothing it does halts
-                or carries to another call. The session still keys the session-scoped
-                guards (``runs.guard_key``) and the effect guard's records.
+                a ContextForge user), which many runs share, not a run, or is absent (no
+                key, no user). The call is decided in a run of its own, as 1.3.9 decided
+                every door call: nothing it does halts or carries to another call. The
+                session still keys the session-scoped guards (``runs.guard_key``) and the
+                effect guard's records.
 
         Raises:
             pydantic.ValidationError: ``request`` is not an ``airlock.check/v1`` request.
@@ -1265,13 +1266,15 @@ class DecisionEngine:
                 join_run(call, run)
                 return
         session = request.context.session_id
-        if session is None:
+        if own_run:
+            # An identity, or none (a gateway call naming no key or user): a run of its own,
+            # as 1.3.9 decided every gateway call, never the runless path.
+            if self._runs.guard_keys:
+                call._door_session_key = guard_key(call.agent_id, session)
+        elif session is None:
             call._not_a_run = True  # as a call with no context around it
             if self._runs.guard_keys:
                 call._door_session_key = guard_key(call.agent_id, None)
-        elif own_run:
-            if self._runs.guard_keys:
-                call._door_session_key = guard_key(call.agent_id, session)
         else:
             join_run(call, self._runs.run(call.agent_id, session))
         if ambient is not None:
