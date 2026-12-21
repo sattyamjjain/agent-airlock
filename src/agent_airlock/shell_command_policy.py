@@ -4979,6 +4979,27 @@ def _run_time_places(
     return options, valued
 
 
+#: (1.3.10) What :func:`_marker_among_options` reads an xargs marker as: a ``$`` word.
+_MARKER_WORD = "${_AIRLOCK_XARGS_INPUT}"
+
+
+def _marker_among_options(reader: _Interpreter, argv: list[str], marker: str) -> bool:
+    """(1.3.10) Whether the text ``xargs -I`` puts its input in place of stands where an
+    interpreter reads an option or its value, or names the module Python runs
+    (``echo -e1 | xargs -I@ node @``): the input decides it, as a value ``read`` gives
+    does (``read X; node $X``)."""
+    grammar = reader.grammar
+    if grammar is None or not any(marker in word for word in argv[1:]):
+        return False
+    args = [word.replace(marker, _MARKER_WORD) for word in argv[1:]]
+    modules: list[tuple[int, str | None]] = []
+    options, valued = _run_time_places(grammar, args, {}, frozenset(), modules)
+    named: set[int] = set()
+    for start, name in modules:
+        named |= _module_places(args, start, name)
+    return any(marker in argv[1 + index] for index in options | valued | named)
+
+
 def _module_places(
     args: list[str], start: int, name: str | None = None, depth: int = 0
 ) -> set[int]:
@@ -18428,6 +18449,12 @@ class _Walk:
                 self._fed_stdin,
             )
             if isinstance(wrapper, _Interpreter):
+                if (
+                    marker
+                    and self.find_starts is None  # find's paths start with where it looks
+                    and _marker_among_options(wrapper, argv, marker)
+                ):
+                    raise _Unanalyzable(f"xargs gives {program} options from its input")
                 readings = _interpreter_values(wrapper, argv, self.values, self.arrays)
                 if any("$" in word for word in argv[1:]):
                     self._interpreters.append((wrapper, argv, at, plain, id(argv), place))

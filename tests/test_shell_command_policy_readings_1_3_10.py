@@ -369,3 +369,29 @@ class TestTheLastBackgroundJob:
     @pytest.mark.parametrize("command", ["sleep 1 & node $! x.js", "kill $!", "node ${!:-x} x.js"])
     def test_a_word_it_leaves_a_script_is_allowed(self, command: str) -> None:
         assert OPEN.decide(command).verdict == "allow", command
+
+
+class TestAnXargsMarkerAmongOptions:
+    """The text ``xargs -I`` puts its input in place of, where an interpreter reads an
+    option, its value or the module it runs, is refused as a value ``read`` gives there
+    is: the input decides it."""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "echo -e1 | xargs -I@ node @",
+            'echo -c | xargs -I{} python3 {} "import os"',
+            "echo -m | xargs -I{} python3 {} venv .git/hooks",
+            "echo x | xargs -I@ python3 -m @",
+            "echo x | xargs -I@ node --require=@ x.js",
+        ],
+    )
+    def test_it_is_refused(self, command: str) -> None:
+        _denied(command, "unanalyzable", POLICIES)
+
+    @pytest.mark.parametrize(
+        "command",
+        ["ls | xargs -I{} python3 x.py {}", 'find . -name "*.py" -exec python3 {} \\;'],
+    )
+    def test_an_operand_or_a_found_path_is_not(self, command: str) -> None:
+        assert OPEN.decide(command).verdict == "allow", command
