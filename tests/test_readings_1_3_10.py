@@ -1,17 +1,24 @@
 """1.3.10: a buffer is metered as its bytes; a policy-file reload keeps what a call in flight
-takes, a door check reads one load, a file read while it changes is not loaded; the SSRF
-guard reads a plain object's attributes."""
+takes, a door check reads one load, a file read while it changes is not loaded, and an
+engine's config can be assigned; the SSRF guard reads a SimpleNamespace's attributes and
+leaves other objects unread."""
 
 from __future__ import annotations
 
+import argparse
 import array
+import contextlib
 import contextvars
 import ctypes
 import enum
+import io
 import json
+import logging
 import mmap
 import os
 import pickle
+import sqlite3
+import threading
 import types
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -615,10 +622,26 @@ class TestAssigningTheEngineConfig:
         assert engine.config is config
 
 
-# -- the SSRF guard reads a plain object ---------------------------------------------------
+# -- the SSRF guard reads a SimpleNamespace -------------------------------------------------
 
 METADATA = "http://169.254.169.254/latest/meta-data/"
 SSRF = SSRFEgressGuard(resolver=lambda _host: ["93.184.216.34"])
+
+
+class _Namespace(types.SimpleNamespace):
+    """A subclass is a namespace too, a private slot of its own included."""
+
+    __slots__ = ("__url",)
+
+    def __init__(self, url: str) -> None:
+        super().__init__()
+        self.__url = url
+
+
+class _FakeNamespace(types.SimpleNamespace):
+    @property
+    def __dict__(self) -> Any:  # type: ignore[override]
+        return types.MappingProxyType({"url": METADATA})
 
 
 class _Plain:
@@ -646,10 +669,25 @@ class _Node:
         self.children: list[_Node] = []
 
 
+def _tree() -> _Node:
+    root, child = _Node(), _Node()
+    child.parent = root
+    root.children.append(child)
+    return root
+
+
 class _FakeDict:
     @property
     def __dict__(self) -> Any:  # type: ignore[override]
         return types.MappingProxyType({"url": METADATA})
+
+
+class _Repository:
+    """A host's dependency: where it sends is the host's setting, not the model's."""
+
+    def __init__(self, base_url: str) -> None:
+        self.base_url = base_url
+        self._lock = threading.Lock()
 
 
 class _WithAClassURL:
@@ -671,21 +709,16 @@ class _Targets(enum.Enum):
     METADATA = (METADATA,)
 
 
-class TestTheSSRFGuardReadsAPlainObject:
-    """What it reads, and what it leaves as before: a class, a module, a function and an
-    ``Enum`` member are not data a call sends."""
-
+class TestTheSSRFGuardReadsASimpleNamespace:
     @pytest.mark.parametrize(
         "value",
         [
             types.SimpleNamespace(url=METADATA),
-            _Plain(METADATA),
-            _Slotted(METADATA),
-            _Private(METADATA),
-            [types.SimpleNamespace(inner=_Plain(METADATA))],
-            {"k": (_Slotted(METADATA),)},
+            _Namespace(METADATA),
+            [types.SimpleNamespace(inner=types.SimpleNamespace(url=METADATA))],
+            {"k": (types.SimpleNamespace(url=METADATA),)},
         ],
-        ids=["namespace", "attribute", "slot", "private slot", "nested", "in a tuple"],
+        ids=["namespace", "subclass slot", "nested", "in a tuple"],
     )
     def test_its_url_is_checked(self, value: Any) -> None:
         decision = SSRF.check({"u": value})
@@ -696,13 +729,66 @@ class TestTheSSRFGuardReadsAPlainObject:
         assert not decision.allowed
 
     def test_one_holding_itself_is_refused(self) -> None:
-        root, child = _Node(), _Node()
-        child.parent = root
-        root.children.append(child)
+        root = types.SimpleNamespace(children=[])
+        root.children.append(types.SimpleNamespace(parent=root))
         assert SSRF.check({"u": root}).verdict is SSRFEgressVerdict.DENY_UNINSPECTABLE
 
     def test_a_dict_that_is_not_its_own_is_refused(self) -> None:
-        assert SSRF.check({"u": _FakeDict()}).verdict is SSRFEgressVerdict.DENY_UNINSPECTABLE
+        verdict = SSRF.check({"u": _FakeNamespace()}).verdict
+        assert verdict is SSRFEgressVerdict.DENY_UNINSPECTABLE
+
+
+class TestTheSSRFGuardLeavesOtherObjectsAsBefore:
+    """Any other object is a host's, unread as in 1.3.9: a class, a module, a function and
+    an ``Enum`` member are not data a call sends, and neither is a logger, a connection or
+    a client a host hands the tool, wherever it points."""
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            _Plain(METADATA),
+            _Slotted(METADATA),
+            _Private(METADATA),
+            [types.SimpleNamespace(inner=_Plain(METADATA))],
+            _tree(),
+            _FakeDict(),
+            _Repository("http://10.0.0.5:8080/api"),
+            _Repository("http://127.0.0.1:9000"),
+            logging.getLogger("tests.readings_1_3_10"),
+            logging.getLogger(),
+            threading.Event(),
+            io.StringIO(METADATA),
+            argparse.Namespace(out=METADATA),
+        ],
+        ids=[
+            "attribute",
+            "slot",
+            "private slot",
+            "inside a namespace",
+            "parent link",
+            "a dict not its own",
+            "internal client",
+            "loopback client",
+            "named logger",
+            "root logger",
+            "event",
+            "text stream",
+            "argparse namespace",
+        ],
+    )
+    def test_a_host_object_is_not_read(self, value: Any) -> None:
+        assert SSRF.check({"url": URL, "dep": value}).allowed
+
+    def test_a_connection_and_an_http_client(self) -> None:
+        import httpx  # [dev]
+
+        with (
+            contextlib.closing(sqlite3.connect(":memory:")) as connection,
+            httpx.Client(base_url="http://127.0.0.1:9000") as local,
+            httpx.Client(base_url="https://api.example.com") as remote,
+        ):
+            for value in (connection, local, remote):
+                assert SSRF.check({"url": URL, "dep": value}).allowed
 
     @pytest.mark.parametrize(
         "value",

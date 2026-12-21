@@ -64,7 +64,6 @@ from __future__ import annotations
 
 import dataclasses
 import enum
-import inspect
 import ipaddress
 import itertools
 import re
@@ -676,11 +675,13 @@ class SSRFEgressGuard:
             pin the addresses for a fetch, call :meth:`check_url` on the URL you fetch.
 
         Honest scope (1.3.8): a non-dict mapping that gives the same false answer from
-        every view, an ``Enum`` whose value is not a ``str``, a generator or iterator, an
-        ``array``, and a custom iterable that raises are not read; a ``Sequence`` whose
-        ``__getitem__`` raises ``SystemExit`` or ``KeyboardInterrupt`` lets it propagate.
-        Since 1.3.10 a ``SimpleNamespace`` or plain object is read by its own attributes
-        (:func:`_attributes`); one that holds itself, or past the walk's limits, is refused.
+        every view, an instance of any other class (a plain object, a ``__slots__`` object,
+        a client a host passes), an ``Enum`` whose value is not a ``str``, a generator or
+        iterator, an ``array``, and a custom iterable that raises are not read; a
+        ``Sequence`` whose ``__getitem__`` raises ``SystemExit`` or ``KeyboardInterrupt``
+        lets it propagate. Since 1.3.10 a ``SimpleNamespace`` is read by its own attributes
+        (:func:`_namespace_attributes`); one that holds itself, or past the walk's limits,
+        is refused.
         """
         if args is None:
             return SSRFEgressDecision(allowed=True, verdict=SSRFEgressVerdict.ALLOW)
@@ -1115,7 +1116,7 @@ class _CandidateWalk:
             return None
         if dataclasses.is_dataclass(value) and not isinstance(value, type):
             return [(f.name, getattr(value, f.name)) for f in dataclasses.fields(value)]
-        return _attributes(value)
+        return _namespace_attributes(value)
 
     def _members(self, value: Iterable[object]) -> list[object]:
         """The items of a sequence, set or view, one past the budget at most (so one that
@@ -1155,21 +1156,16 @@ class _CandidateWalk:
         return list(pairs.values())
 
 
-#: Values with no attributes of their own to read, skipped before the walk looks.
-_SCALARS = frozenset({int, float, bool, complex, type(None)})
-
-
-def _attributes(value: object) -> list[tuple[str | None, object]] | None:
-    """A plain object's own attributes (1.3.10): a ``SimpleNamespace`` or an instance of a
-    class, by its instance ``__dict__`` and the ``__slots__`` its classes declare, each value
-    under its attribute's name. None for an object that holds none that way (``int``,
-    ``datetime``), a class, a module, a function or method, and an ``Enum`` member.
+def _namespace_attributes(value: object) -> list[tuple[str | None, object]] | None:
+    """A ``SimpleNamespace``'s own attributes (1.3.10), a subclass's too: its instance
+    ``__dict__`` and the ``__slots__`` its classes declare, each value under its attribute's
+    name. None for any other object: an instance of another class is a host's (a logger, a
+    client, a tree with parent links), read by no other value gate either, so it stays
+    unread here.
 
     A ``__dict__`` that is not a ``dict`` raises ``TypeError``, which the walk refuses.
     """
-    if type(value) in _SCALARS:
-        return None
-    if isinstance(value, type | types.ModuleType | enum.Enum) or inspect.isroutine(value):
+    if not isinstance(value, types.SimpleNamespace):
         return None
     found: list[tuple[str | None, object]] = []
     for kind in type(value).__mro__:
