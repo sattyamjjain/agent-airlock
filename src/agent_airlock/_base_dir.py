@@ -14,8 +14,9 @@ directory leaves every relative path unreadable: a reader that needs one refuses
 With none set (``@Airlock`` in process, ``airlock check``) a relative path is read from this
 process's working directory, as before.
 
-The other forms a tool may open a path in are read here too: as a host that trims it
-(:func:`trimmed`) and as the path a ``file:`` URI names (:func:`file_uri_path`).
+The other forms a tool may open a path in are read here too, by every reader alike: as a
+host that trims it or a WHATWG URL parser prepares it (:func:`path_texts`), and as each path
+a ``file:`` URI names to Python's ``urllib`` and to a WHATWG client (:func:`file_uri_paths`).
 
 Stdlib only, like the other underscore helpers.
 """
@@ -23,14 +24,15 @@ Stdlib only, like the other underscore helpers.
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from urllib.parse import urlparse
-from urllib.request import url2pathname
+from urllib.parse import unquote, unquote_to_bytes, urlsplit
 
+from ._url_host import whatwg_trimmed
 from .exceptions import AirlockError
 
 __all__ = [
@@ -38,8 +40,10 @@ __all__ = [
     "TRIM",
     "BaseDirectory",
     "NoBaseDirectory",
+    "UnreadableFileURI",
     "current_base",
-    "file_uri_path",
+    "file_uri_paths",
+    "path_texts",
     "reading_under",
     "trimmed",
     "under_base",
@@ -62,15 +66,151 @@ def trimmed(text: str) -> str:
     return text.strip(TRIM)
 
 
-_FILE_URI_PREFIX = re.compile(r"\s*file:", re.IGNORECASE)
+#: What a WHATWG URL parser strips from a URL's ends (C0 controls and space) and, with
+#: :data:`TRIM`, what any of the readers below drops from a value's ends.
+_C0_OR_SPACE = "".join(map(chr, range(0x21)))
+_ENDS = frozenset(TRIM + _C0_OR_SPACE)
+#: What a WHATWG URL parser removes anywhere in a URL.
+_TABS_AND_NEWLINES = frozenset("\t\n\r")
 
 
-def file_uri_path(value: str) -> str | None:
-    """The path a ``file:`` URI names (``file:///etc/passwd`` -> ``/etc/passwd``), else None."""
-    if _FILE_URI_PREFIX.match(value) is None:
+def path_texts(text: str) -> tuple[str, ...]:
+    """``text`` and each other text a host may read it as (1.3.10), ``text`` first: trimmed
+    (:func:`trimmed`, JavaScript's ``trim``), as a WHATWG URL parser prepares it (every
+    ASCII tab and newline removed, C0 controls and spaces stripped from its ends), each of
+    those after the other, and with both stripped from its ends until neither is left. Empty
+    texts are left out; linear in the length of ``text``."""
+    if not text or (
+        text[0] not in _ENDS
+        and text[-1] not in _ENDS
+        and not any(char in text for char in _TABS_AND_NEWLINES)
+    ):
+        return (text,)
+    trim, prepared = trimmed(text), whatwg_trimmed(text)
+    bare = whatwg_trimmed(text).strip(TRIM + _C0_OR_SPACE)
+    forms = (text, trim, prepared, whatwg_trimmed(trim), trimmed(prepared), bare)
+    return tuple(form for form in dict.fromkeys(forms) if form or form is text)
+
+
+class UnreadableFileURI(ValueError):  # noqa: N818 - reads as the condition it names
+    """(1.3.10) A ``file:`` URI that names no single absolute path: one no URL parser reads,
+    a relative or empty one, one naming a host other than ``localhost``, or one Python's
+    ``urllib`` and a WHATWG client read as different paths. A tool may open such a URI
+    somewhere no check read, so every reader refuses it.
+
+    Attributes:
+        relative: The URI names a relative or empty path (``file:docs/a.txt``).
+    """
+
+    def __init__(self, problem: str, *, relative: bool = False) -> None:
+        self.relative = relative
+        super().__init__(f"a file: URI that names no single absolute path: {problem}")
+
+
+def _names_a_file_uri(text: str) -> bool:
+    """Whether some text :func:`path_texts` gives for ``text`` is a ``file:`` URI: after the
+    characters any of them strips from its start, ``file:`` in any ASCII case, tabs and
+    newlines inside it ignored. Reads only the start of ``text``."""
+    index, head = 0, ""
+    while index < len(text) and text[index] in _ENDS:
+        index += 1
+    while index < len(text) and len(head) < 5:
+        if text[index] not in _TABS_AND_NEWLINES:
+            head += text[index]
+        index += 1
+    return head.isascii() and head.lower() == "file:"
+
+
+def _is_file_url(form: str) -> bool:
+    """Whether ``form`` itself is a ``file:`` URL to ``urlsplit`` and to a WHATWG parser
+    (both drop leading C0 controls and spaces, and tabs and newlines, before the scheme)."""
+    head = whatwg_trimmed(form)[:5]
+    return head.isascii() and head.lower() == "file:"
+
+
+#: (1.3.10) The dot segments a WHATWG parser resolves, percent-encoded ones included.
+_SINGLE_DOT = frozenset({".", "%2e"})
+_DOUBLE_DOT = frozenset({"..", ".%2e", "%2e.", "%2e%2e"})
+_BAD_PERCENT = re.compile(r"%(?![0-9A-Fa-f]{2})|%2[fF]")
+_DRIVE = re.compile(r"[A-Za-z][:|]")
+
+
+def _whatwg_path(url: str) -> str:
+    """The path a WHATWG client (Node's ``new URL`` and ``fileURLToPath`` on POSIX) opens
+    for the ``file:`` URL ``url``, which :func:`whatwg_trimmed` prepared.
+
+    Raises:
+        UnreadableFileURI: A host other than ``localhost``, a Windows drive letter, an
+            encoded ``/``, a ``%`` that starts no escape, or escapes that are not UTF-8.
+    """
+    rest = re.split(r"[?#]", url[url.index(":") + 1 :], maxsplit=1)[0].replace("\\", "/")
+    if rest.startswith("//"):
+        host, slash, path = rest[2:].partition("/")
+        if unquote(host).lower() not in ("", "localhost"):
+            raise UnreadableFileURI("it names a host")
+        rest = slash + path
+    segments: list[str] = []
+    parts = rest.removeprefix("/").split("/")
+    if _DRIVE.fullmatch(parts[0]):
+        raise UnreadableFileURI("a Windows drive letter")  # WHATWG keeps it where others do not
+    for index, part in enumerate(parts):
+        dots = part.lower()
+        if dots in _DOUBLE_DOT and segments:
+            segments.pop()
+        if dots not in _DOUBLE_DOT and dots not in _SINGLE_DOT:
+            segments.append(part)
+        elif index == len(parts) - 1:
+            segments.append("")  # a dot segment last leaves a trailing slash
+    path = "/" + "/".join(segments)
+    if _BAD_PERCENT.search(path):
+        raise UnreadableFileURI("an escape a client refuses")
+    try:
+        return unquote_to_bytes(path).decode("utf-8")
+    except UnicodeError:
+        raise UnreadableFileURI("escapes that are not UTF-8") from None
+
+
+def _python_path(url: str) -> str:
+    """The path Python's ``urllib`` opens for the ``file:`` URL ``url``
+    (``url2pathname(urlsplit(url).path)``, as POSIX reads it).
+
+    Raises:
+        UnreadableFileURI: One ``urlsplit`` refuses, a host other than ``localhost``, or a
+            relative or empty path.
+    """
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        raise UnreadableFileURI("no URL parser reads it") from None
+    if parts.netloc.lower() not in ("", "localhost"):
+        raise UnreadableFileURI("it names a host")
+    path = unquote(parts.path, errors="surrogateescape")
+    if not path.startswith("/"):
+        raise UnreadableFileURI("its path is relative or empty", relative=True)
+    return path
+
+
+def file_uri_paths(text: str) -> tuple[str, ...] | None:
+    """(1.3.10) Every absolute path a ``file:`` URI names, or None when no text a host may
+    read ``text`` as (:func:`path_texts`) is one: each such text as Python's ``urllib`` reads
+    it, and as a WHATWG client does after preparing it (``file:etc/passwd``,
+    ``fi\\tle:///etc/passwd`` and ``\\x01file:///etc/passwd`` all name ``/etc/passwd``).
+
+    Raises:
+        UnreadableFileURI: One of those URIs names no single absolute path (see the class).
+    """
+    if not _names_a_file_uri(text):
         return None
-    parsed = urlparse(value.strip())
-    return url2pathname(parsed.path) or "/"
+    paths: list[str] = []
+    for form in path_texts(text):
+        if not _is_file_url(form):
+            continue
+        prepared = whatwg_trimmed(form)
+        whatwg, python = _whatwg_path(prepared), _python_path(prepared)
+        if posixpath.normpath(whatwg) != posixpath.normpath(python):
+            raise UnreadableFileURI("Python and WHATWG readers name different paths")
+        paths += (_python_path(form), python, whatwg)
+    return tuple(dict.fromkeys(paths))
 
 
 @dataclass(frozen=True)

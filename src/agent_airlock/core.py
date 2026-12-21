@@ -97,8 +97,7 @@ from ._arg_walk import (
     without_arguments,
     without_injected,
 )
-from ._base_dir import BaseDirectory, current_base, trimmed
-from ._base_dir import file_uri_path as _file_uri_path
+from ._base_dir import BaseDirectory, current_base, file_uri_paths, path_texts
 from ._coro import is_coroutine_function
 from ._log import structlog
 from ._path_segment import segment_problem
@@ -1021,7 +1020,19 @@ def _looks_like_nested_path(key: str, value: str) -> bool:
 
 
 def _filesystem_path(item: ArgumentValue, role: str | None = None) -> str | None:
-    """The filesystem path one argument value names, or None when it names none.
+    """The filesystem path one argument value names, or None when it names none
+    (:func:`_path_and_text`).
+
+    Raises:
+        UnreadableFileURI: A ``file:`` URI that names no single absolute path.
+    """
+    found = _path_and_text(item, role)
+    return None if found is None else found[0]
+
+
+def _path_and_text(item: ArgumentValue, role: str | None = None) -> tuple[str, str] | None:
+    """The filesystem path one argument value names and the text it was read from, or None
+    when it names none.
 
     An ``os.PathLike`` always names one, and so does a ``file:`` URI, as a string or as a
     URL object (pydantic ``FileUrl`` / ``AnyUrl``, ``urllib.parse`` results); until
@@ -1033,7 +1044,12 @@ def _filesystem_path(item: ArgumentValue, role: str | None = None) -> str | None
     (``roles.py``, 0.14.0). Bytes are read by :func:`_bytes_paths`, not here. Since 1.3.7
     a string is read by its own text (``str.__str__``), whatever a subclass's methods say,
     and a string or key nested anywhere in a path-named argument is read as one under a
-    path-named key (``files={"x": ".env"}``).
+    path-named key (``files={"x": ".env"}``). Since 1.3.10 a ``file:`` URI is any value
+    some text a host reads it as is one (``_base_dir.file_uri_paths``), its path the first
+    path it names.
+
+    Raises:
+        UnreadableFileURI: A ``file:`` URI that names no single absolute path.
     """
     value = item.value
     if role in ("free_text", "command"):
@@ -1041,23 +1057,24 @@ def _filesystem_path(item: ArgumentValue, role: str | None = None) -> str | None
     if isinstance(value, str):
         value = str.__str__(value)  # (1.3.7) its own text, whatever a subclass overrides
     if role == "path" and item.depth == 0 and not item.is_key and isinstance(value, str):
-        return value
+        return value, value
     pathlike = path_text(value)
     if pathlike is not None:
-        return str.__str__(pathlike)
+        return str.__str__(pathlike), str.__str__(pathlike)
     url = url_text(value)
-    if url is not None:
-        return _file_uri_path(str.__str__(url))
-    if not isinstance(value, str):
+    text = str.__str__(url) if url is not None else value
+    if not isinstance(text, str):
         return None
-    file_path = _file_uri_path(value)
-    if file_path is not None:
-        return file_path
+    uris = file_uri_paths(text)
+    if uris is not None:
+        return uris[0], text
+    if url is not None:
+        return None
     if item.depth == 0:  # a top-level argument, or (1.3.7) an argument's own name
-        return value if _looks_like_path(item.key, value) else None
+        return (text, text) if _looks_like_path(item.key, text) else None
     # (1.3.7) in a path-named argument, whatever the key nearest it
     named = item.argument if item.argument.lower() in PATH_PARAM_NAMES else item.key
-    return value if _looks_like_nested_path(named, value) else None
+    return (text, text) if _looks_like_nested_path(named, text) else None
 
 
 class _UnreadableBytes(Exception):
@@ -1105,8 +1122,9 @@ def _bytes_name_a_path(item: ArgumentValue) -> bool:
     return named.lower() in PATH_PARAM_NAMES
 
 
-def _bytes_paths(item: ArgumentValue, role: str | None) -> tuple[str, ...]:
-    """The paths a bytes value at ``item`` names (1.3.7): each of its
+def _bytes_paths(item: ArgumentValue, role: str | None) -> tuple[tuple[str, str], ...]:
+    """The paths a bytes value at ``item`` names (1.3.7), each with the text it was read
+    from (1.3.10): each of its
     :func:`_bytes_readings` read as text (:func:`_bytes_text`) and shaped as a path where a
     string there would be. An ``os.PathLike`` bytes subclass always names one, also as
     ``os.fspath`` gives it (as 1.3.5 read it). A subclass's own reading is tried under any
@@ -1115,6 +1133,7 @@ def _bytes_paths(item: ArgumentValue, role: str | None) -> tuple[str, ...]:
 
     Raises:
         _UnreadableBytes: A reading the value needs failed.
+        UnreadableFileURI: (1.3.10) A ``file:`` URI that names no single absolute path.
     """
     if role in ("free_text", "command"):
         return ()
@@ -1130,18 +1149,22 @@ def _bytes_paths(item: ArgumentValue, role: str | None) -> tuple[str, ...]:
             told = path_text(value)
         except Exception as e:  # noqa: BLE001 - 1.3.5 raised here: a value it cannot read
             raise _UnreadableBytes(type(e).__name__) from e
-        return tuple(dict.fromkeys([*texts, *([str.__str__(told)] if told is not None else [])]))
+        named_texts = [*texts, *([str.__str__(told)] if told is not None else [])]
+        return tuple((text, text) for text in dict.fromkeys(named_texts))
     if not named:
         return ()  # read only to see that it can be: 1.3.5 called bytes() on it
-    # a ``file:`` URI names its path, as a string's does
-    uris = [uri for uri in map(_file_uri_path, texts) if uri is not None]
-    texts = [text for text in texts if _file_uri_path(text) is None]
-    if item.depth == 0:
-        shaped = [text for text in texts if _looks_like_path(item.key, text)]
-    else:
-        key = item.argument if item.argument.lower() in PATH_PARAM_NAMES else item.key
-        shaped = [text for text in texts if _looks_like_nested_path(key, text)]
-    return tuple(dict.fromkeys([*uris, *shaped]))
+    # a ``file:`` URI names its path, as a string's does (1.3.10: in any text a host reads)
+    found: list[tuple[str, str]] = []
+    key = item.argument if item.argument.lower() in PATH_PARAM_NAMES else item.key
+    for text in texts:
+        uris = file_uri_paths(text)
+        if uris is not None:
+            found.append((uris[0], text))
+            continue
+        shaped = _looks_like_path(item.key, text) if item.depth == 0 else None
+        if shaped or (shaped is None and _looks_like_nested_path(key, text)):
+            found.append((text, text))
+    return tuple(dict.fromkeys(found))
 
 
 def _bytes_word(item: ArgumentValue, text: str) -> bool:
@@ -1238,19 +1261,23 @@ def _path_base(path: str, base: BaseDirectory | None) -> str | None:
     )
 
 
-def _other_forms(path: str) -> tuple[str, ...]:
-    """(1.3.10) The other places a tool may open ``path`` (step 3 reads them all): the path
-    as a host that trims it reads it (``_base_dir.trimmed``: whitespace, a BOM), and the
-    path a ``file:`` URI names. Each is read as step 3 reads ``path`` itself: a relative one
-    under the call's base directory."""
-    forms = dict.fromkeys((path, trimmed(path)))
-    for form in tuple(forms):
-        uri = _file_uri_path(form)
-        if uri is not None:
-            forms[uri] = None
-    forms.pop(path)
-    forms.pop("", None)
-    return tuple(forms)
+def _other_forms(path: str, sent: str) -> tuple[str, ...]:
+    """(1.3.10) The other places a tool may open the value ``sent``, which step 3 read as
+    ``path`` (step 3 reads them all), built from ``sent`` as the host sent it, so an empty
+    or odd ``file:`` URI is refused, never dropped: ``sent`` read as a path, when ``path``
+    is ``sent`` itself, as each text a host reads it as (``_base_dir.path_texts``: trimmed,
+    prepared as a WHATWG URL parser prepares one); and each path a ``file:`` URI among them
+    names (``_base_dir.file_uri_paths``), and its own texts. Each is read as step 3 reads
+    ``path`` itself: a relative one under the call's base directory.
+
+    Raises:
+        UnreadableFileURI: A ``file:`` URI that names no single absolute path.
+    """
+    forms = [*(path_texts(sent) if path == sent else (path,)), *(file_uri_paths(sent) or ())]
+    found = dict.fromkeys(text for form in forms for text in path_texts(form))
+    found.pop(path, None)
+    found.pop("", None)
+    return tuple(found)
 
 
 def _opened_as_sent(path: str, resolved: Path, directory: str | None) -> bool:
@@ -5630,8 +5657,8 @@ class Airlock:
                     if from_bytes:
                         paths = _bytes_paths(item, role)
                     else:
-                        path = _filesystem_path(item, role)
-                        paths = () if path is None else (path,)
+                        found = _path_and_text(item, role)
+                        paths = () if found is None else (found,)
                 except _UnreadableBytes as e:
                     # (1.3.7) bytes whose own storage cannot be read: never content
                     logger.warning(
@@ -5647,7 +5674,7 @@ class Airlock:
                     )
                 except (ValueError, UnicodeError) as e:
                     return self._unreadable_path(func_name, item, e)
-                for path in paths:
+                for path, sent in paths:
                     checked = policy
                     if policy.allowed_roots and _bytes_word(item, path):
                         names_only = names_only or [_without_roots(policy)]
@@ -5661,6 +5688,7 @@ class Airlock:
                         bindings,
                         from_bytes=from_bytes,
                         base=base,
+                        sent=sent,
                     )
                     if refusal is not None:
                         return refusal
@@ -5687,6 +5715,7 @@ class Airlock:
         *,
         from_bytes: bool,
         base: BaseDirectory | None = None,
+        sent: str | None = None,
     ) -> AirlockResponse | None:
         """Step 3 for one path an argument value names: the refusal, or None (rebinding it
         when ``bind``). A refusal of a path read from bytes names the argument, never the
@@ -5696,12 +5725,13 @@ class Airlock:
         its host set one, and refused when the host named none it could be read under. It
         is rebound only where it resolves to somewhere else than where the host opens it as
         sent (a link, a ``..``), so a door's host gets back what it sent unless the check
-        read another place. Every other form a tool may open it in (:func:`_other_forms`)
-        is read too, and its refusal names the path as sent."""
+        read another place. Every other form a tool may open it in (:func:`_other_forms`,
+        built from ``sent``, the text the path was read from) is read too, and its refusal
+        names the path as sent."""
         try:
             directory = _path_base(path, base)
             resolved = validate_path(path, policy, base=directory)
-            for form in _other_forms(path):
+            for form in _other_forms(path, path if sent is None else sent):
                 try:
                     validate_path(form, policy, base=_path_base(form, base))
                 except PathValidationError as e:  # named as sent; the log keeps the place

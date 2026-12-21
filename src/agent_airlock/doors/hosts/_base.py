@@ -20,8 +20,13 @@ from importlib import resources
 from typing import Any, ClassVar
 
 from ..._arg_walk import ArgumentValue
-from ..._base_dir import file_uri_path as _file_uri_path
-from ..._base_dir import reading_under, usable_directory
+from ..._base_dir import (
+    UnreadableFileURI,
+    file_uri_paths,
+    path_texts,
+    reading_under,
+    usable_directory,
+)
 from ..._base_dir import trimmed as _trimmed
 from ..._log import structlog
 from ...core import _filesystem_path, _looks_like_path
@@ -256,29 +261,33 @@ class _Unanchorable(Exception):
 
 def _path_reading(
     text: str, *, argument: str, key: str, depth: int, is_key: bool, role: Any, legacy: bool
-) -> str | None:
-    """The path step 3 reads in one string of the call's arguments, or None for none.
+) -> tuple[str, ...]:
+    """The paths step 3 reads in one string of the call's arguments, if any.
 
-    A ``path`` role makes a top-level string a path as written (no ``file:`` URI is read
-    there, as step 3 reads it); ``free_text`` and ``command`` make nothing one, and every
-    other role is read as step 3 reads it (1.3.9; until then only None and ``path`` were).
-    Elsewhere a ``file:`` URI is read as the path it names, and a string is a path when
-    step 3 reads one there (``core._filesystem_path``) or, at a ``legacy`` place (a
-    top-level string or an item of a top-level list), when the door's own wider test says
-    so, as it did before 1.3.9."""
+    A ``path`` role makes a top-level string a path as written, and (1.3.10) the paths a
+    ``file:`` URI form of it names, as step 3 reads it; ``free_text`` and ``command`` make
+    nothing one, and every other role is read as step 3 reads it (1.3.9; until then only
+    None and ``path`` were). Elsewhere a ``file:`` URI is read as each path it names
+    (``_base_dir.file_uri_paths``), and a string is a path when step 3 reads one there
+    (``core._filesystem_path``) or, at a ``legacy`` place (a top-level string or an item of
+    a top-level list), when the door's own wider test says so, as it did before 1.3.9.
+
+    Raises:
+        UnreadableFileURI: A ``file:`` URI that names no single absolute path.
+    """
     if role in ("free_text", "command"):
-        return None
+        return ()
+    uris = file_uri_paths(text)
     if depth == 0 and role == "path" and not is_key:
-        return text
-    uri = _file_uri_path(text)
-    if uri is not None:
-        return uri
+        return (text, *(uris or ()))
+    if uris is not None:
+        return uris
     if legacy and (role == "path" or _looks_like_path(key, text)):
-        return text
+        return (text,)
     item = ArgumentValue(
         key=key, path=key, value=text, depth=depth, is_key=is_key, argument=argument
     )
-    return text if _filesystem_path(item, role) is not None else None
+    return (text,) if _filesystem_path(item, role) is not None else ()
 
 
 @dataclass
@@ -316,24 +325,30 @@ class _Anchoring:
 
         Raises:
             _Unanchorable: A string the door cannot read as a path (``file://[x``, which
-                no URL parser reads).
+                no URL parser reads, or a relative ``file:`` URI).
         """
-        trimmed = _trimmed(text)
-        if trimmed != text:
-            # the string as a host that trims it reads it, read as one of its own: core's
-            # shape tests trim only Python whitespace, so to them a U+FEFF-led ``file:``
-            # URI or ``~`` path is no path
-            self.text(
-                trimmed, argument=argument, key=key, depth=depth, is_key=is_key, role=role,
-                legacy=legacy, sent=sent,
-            )  # fmt: skip
-        try:
-            reading = _path_reading(
-                text, argument=argument, key=key, depth=depth, is_key=is_key, role=role,
-                legacy=legacy,
-            )  # fmt: skip
-        except ValueError:
-            raise _Unanchorable("door_path_unreadable") from None
+        for form in path_texts(text):
+            # (1.3.10) each text a host reads it as, read as one of its own: trimmed, and
+            # as a WHATWG URL parser prepares it (``\x01file:///etc/passwd``)
+            try:
+                readings = _path_reading(
+                    form, argument=argument, key=key, depth=depth, is_key=is_key, role=role,
+                    legacy=legacy,
+                )  # fmt: skip
+            except UnreadableFileURI as exc:
+                rule = "door_relative_uri" if exc.relative else "door_path_unreadable"
+                raise _Unanchorable(rule) from None
+            except ValueError:
+                raise _Unanchorable("door_path_unreadable") from None
+            for reading in readings:
+                self._reading(reading, form, is_key=is_key, role=role, sent=sent,
+                              argument=argument, key=key, depth=depth)  # fmt: skip
+
+    def _reading(
+        self, reading: str, text: str, *, is_key: bool, role: Any, sent: str, argument: str,
+        key: str, depth: int,
+    ) -> None:  # fmt: skip
+        """Read one path ``reading`` found in ``text`` (see :meth:`text`)."""
         if not reading:
             return
         self._literal_too(reading, text, role, sent)
@@ -362,7 +377,10 @@ class _Anchoring:
         item = ArgumentValue(
             key=key, path=key, value=text, depth=depth, is_key=False, argument=argument
         )
-        return _filesystem_path(item, roles[argument]) == text
+        try:
+            return _filesystem_path(item, roles[argument]) == text
+        except ValueError:  # a URI it cannot read: the door reads, and refuses, it itself
+            return False
 
     def name(self, key: str, role: Any) -> None:
         """Read a top-level argument name step 3 reads as a path (step 3 reads it from the
@@ -377,8 +395,8 @@ class _Anchoring:
         ``file:/x`` there, and 1.3.8 read it so. A ``url`` role declares a URL, so only the
         URI is read there. With no usable ``cwd`` the reading is refused, as any relative
         path is (``door_relative_path``)."""
-        if reading == text or role == "url" or _file_uri_path(text) is None:
-            return
+        if reading == text or role == "url":
+            return  # a reading other than the text itself is a path its file: URI names
         literal = self._absolute(text, text)
         if literal != sent:
             self.own_reads.append(literal)

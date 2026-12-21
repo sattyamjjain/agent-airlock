@@ -61,8 +61,15 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from ._arg_walk import iter_argument_values, path_text, url_text
-from ._base_dir import RELATIVE_PATH_HINT, NoBaseDirectory, current_base, trimmed, under_base
-from ._base_dir import file_uri_path as _file_uri_path
+from ._base_dir import (
+    RELATIVE_PATH_HINT,
+    NoBaseDirectory,
+    UnreadableFileURI,
+    current_base,
+    file_uri_paths,
+    path_texts,
+    under_base,
+)
 from ._url_host import (
     UnreadableURL,
     host_spellings,
@@ -139,33 +146,40 @@ def _fact_host(url: str) -> str | None:
 
 
 def _path_facts(text: str) -> list[str]:
-    """(1.3.10) Every place a tool may open the path ``text``, resolved: as written; as a
-    host that trims it reads it (``_base_dir.trimmed``); the path a ``file:`` URI names,
-    and the URI as written; a ``~`` path expanded and, when the call has a base directory,
-    as written under it. A relative one is read under the call's base directory
-    (:func:`~agent_airlock._base_dir.under_base`).
+    """(1.3.10) Every place a tool may open the path ``text``, resolved: as written; as each
+    text a host reads it as (``_base_dir.path_texts``: trimmed, prepared as a WHATWG URL
+    parser prepares one); each path a ``file:`` URI among them names to Python's and a
+    WHATWG reader (``_base_dir.file_uri_paths``), and the URI as written; a ``~`` path
+    expanded and, when the call has a base directory, as written under it. A relative one
+    is read under the call's base directory (:func:`~agent_airlock._base_dir.under_base`).
 
     Raises:
-        UnreadableURL: A relative ``file:`` URI, which a tool may open in more than one
-            place.
+        UnreadableURL: A ``file:`` URI that names no single absolute path (a relative one,
+            which a tool may open in more than one place, among them).
         NoBaseDirectory: A relative reading, and the call's host named no directory.
     """
-    facts: list[str] = []
-    for form in dict.fromkeys((text, trimmed(text))):
+    try:
+        uris = file_uri_paths(text) or ()
+    except UnreadableFileURI as exc:
+        detail = "a relative file: URI, which a tool may open in more than one place"
+        raise UnreadableURL(detail if exc.relative else str(exc)) from None
+    facts = [os.path.realpath(uri) for uri in uris]
+    for form in path_texts(text):
         if not form:
             continue
-        uri = _file_uri_path(form)
-        if uri is not None:
-            if not os.path.isabs(uri):
-                raise UnreadableURL(
-                    "a relative file: URI, which a tool may open in more than one place"
-                )
-            facts.append(os.path.realpath(uri))
         expanded = os.path.expanduser(form)
         facts.append(os.path.realpath(under_base(expanded)))
         if expanded != form and current_base() is not None:
             facts.append(os.path.realpath(under_base(form)))  # a tool that does not expand ~
     return facts
+
+
+def _is_file_url_text(url: str) -> bool:
+    """Whether ``url`` (a URL object's text) is a ``file:`` URI, readable or not."""
+    try:
+        return file_uri_paths(url) is not None
+    except UnreadableFileURI:
+        return True
 
 
 def checked_facts(call: GuardCall) -> dict[str, Any]:
@@ -220,7 +234,7 @@ def checked_facts(call: GuardCall) -> dict[str, Any]:
                     if host is not None:
                         hosts.append(host)
         path = value if isinstance(value, str) else path_text(value)
-        if path is None and isinstance(url, str) and _file_uri_path(url) is not None:
+        if path is None and isinstance(url, str) and _is_file_url_text(url):
             path = url  # a file: URL object
         if not path:
             continue

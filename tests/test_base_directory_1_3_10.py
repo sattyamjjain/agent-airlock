@@ -1248,3 +1248,185 @@ def _allowed_or_hook(route: str, body: dict[str, Any]) -> bool:
     if route.startswith("/v1/hooks/"):
         return bool(body["exit_code"] == 0 and not body["stdout"])
     return _allowed(route, body)
+
+
+_NODE22 = Path(__file__).parent / "fixtures" / "base_dir" / "whatwg_file_urls_node22.json"
+
+
+class TestOneReaderReadsAFileUriAsEveryClientDoes:
+    """(1.3.10) ``_base_dir.file_uri_paths``, which step 3, the hook door, the policy
+    engines' ``paths`` fact and a write lease all read, reads a ``file:`` URI as Python's
+    ``urllib`` and a WHATWG client (Node) do, and refuses one that names no single absolute
+    path."""
+
+    def test_every_file_node_opens_is_read_or_refused(self) -> None:
+        from agent_airlock._base_dir import UnreadableFileURI, file_uri_paths
+
+        rows = json.loads(_NODE22.read_text(encoding="utf-8"))["spellings"]
+        assert len(rows) >= 75
+        for row in rows:
+            try:
+                paths = file_uri_paths(row["spelling"])
+            except UnreadableFileURI:
+                continue
+            if row["node_path"] is not None:
+                assert paths is not None and row["node_path"] in paths, row
+
+    @pytest.mark.parametrize(
+        "value",
+        ["file:etc/passwd", "FILE:etc/passwd", "file:./etc/passwd", "file:\\etc\\passwd",
+         "file:../x", "file:", " file:\ufeff", "FILE:\ufeff", "file://host/etc/passwd",
+         "file:///a\\b", "file:///a%2fb", "file:///tmp/%FF", "file://[x/etc/passwd"],
+    )  # fmt: skip
+    def test_one_naming_no_single_absolute_path_is_refused(self, value: str) -> None:
+        from agent_airlock._base_dir import UnreadableFileURI, file_uri_paths
+
+        with pytest.raises(UnreadableFileURI):
+            file_uri_paths(value)
+
+    def test_what_is_no_file_uri(self) -> None:
+        from agent_airlock._base_dir import file_uri_paths
+
+        for value in ("docs/a.txt", "/etc/passwd", "file.txt", "files/x", "\x7ffile:///x"):
+            assert file_uri_paths(value) is None, value
+
+
+def _uri_shapes(value: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """(schema, arguments) pairs putting ``value`` where step 3 reads a ``file:`` URI."""
+
+    def schema(key: str, kind: str, **extra: Any) -> dict[str, Any]:
+        return {"type": "object", "properties": {key: {"type": kind, **extra}}}
+
+    return [
+        (schema("x", "string", **{"x-airlock-role": "path"}), {"x": value}),
+        (schema("path", "string"), {"path": value}),
+        (schema("resource", "string"), {"resource": value}),
+        (schema("opts", "object"), {"opts": {"note": value}}),
+        (schema("files", "array"), {"files": [value]}),
+    ]
+
+
+class TestEveryReaderReadsAFileUriAlike:
+    _OUTSIDE = (
+        "file:etc/passwd",
+        "FILE:etc/passwd",
+        "file:./etc/passwd",
+        "file:\\etc\\passwd",
+        "file:../x",
+        "fi\tle:///etc/passwd",
+        "\x01file:///etc/passwd",
+        "\ufefffile:///etc/passwd",
+        " file:\ufeff",
+        "FILE:\ufeff",
+        "file:\ufeff",
+    )
+
+    @pytest.mark.parametrize("value", _OUTSIDE)
+    def test_step_three_under_a_base_directory(
+        self, tmp_path: Path, work: Path, value: str
+    ) -> None:
+        from agent_airlock._base_dir import reading_under
+
+        # deep enough for step 3's reading of a path-role URI as written, under ``work``
+        fs = FilesystemPolicy(allowed_roots=[work], max_path_depth=64)
+        engine = _engine(tmp_path, None, {"filesystem_policy": fs})
+        for index, (schema, arguments) in enumerate(_uri_shapes(value)):
+            request = {
+                "schema": "airlock.check/v1",
+                "tool": {"name": f"t{index}", "input_schema": schema},
+                "arguments": arguments,
+            }
+            with reading_under(str(work)):
+                assert engine.check(request).decision == "deny", (value, arguments)
+        inside = f"file://{work}/docs/a.txt"
+        for index, (schema, arguments) in enumerate(_uri_shapes(inside)):
+            request = {
+                "schema": "airlock.check/v1",
+                "tool": {"name": f"u{index}", "input_schema": schema},
+                "arguments": arguments,
+            }
+            with reading_under(str(work)):
+                assert engine.check(request).decision == "allow", arguments
+
+    @pytest.mark.parametrize("value", [*_OUTSIDE, "\ufefffile://{outside}/secret.txt"])
+    def test_step_three_in_process(
+        self, tmp_path: Path, work: Path, value: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        outside = _outside(tmp_path, work)
+        value = value.format(outside=outside)
+        monkeypatch.chdir(work)
+        policy = FilesystemPolicy(allowed_roots=[work])
+
+        @Airlock(config=AirlockConfig(filesystem_policy=policy))
+        def read(path: Any) -> str:
+            return "ran"
+
+        @Airlock(config=AirlockConfig(filesystem_policy=policy))
+        def notes(opts: dict[str, Any]) -> str:
+            return "ran"
+
+        assert isinstance(read(path=value), dict), value
+        assert isinstance(read(path=value.encode("utf-8")), dict), value
+        assert isinstance(notes(opts={"note": value}), dict), value
+        assert read(path=f"file://{work}/docs/a.txt") == "ran"
+        assert read(path=f"file://{work}/docs/a.txt".encode()) == "ran"
+
+    @pytest.mark.parametrize("value", ["\x01file:///etc/passwd", "fi\tle:///etc/passwd"])
+    def test_the_hook_door(self, tmp_path: Path, work: Path, value: str) -> None:
+        from agent_airlock.honeypot import BlockStrategy, HoneypotConfig
+
+        # under a soft-blocking honeypot step 3 logs and lets a path through; the door's own
+        # reading still refuses it, as it refuses what step 3 never read
+        honeypot = HoneypotConfig(strategy=BlockStrategy.SOFT_BLOCK)
+        # deep enough for the door's reading of a URI as written, a path under ``work``
+        fs = FilesystemPolicy(allowed_roots=[work], max_path_depth=64)
+        engine = _engine(tmp_path, None, {"honeypot_config": honeypot, "filesystem_policy": fs})
+        assert _exit(engine, _mcp({"o": {"note": value}}, work)) == 2
+        assert _exit(engine, _mcp({"o": {"note": f"file://{work}/docs/a.txt"}}, work)) == 0
+
+    @pytest.mark.parametrize(
+        "value", ["\x01file:///etc/passwd", "fi\tle:///etc/passwd", "\ufefffile:///etc/passwd"]
+    )
+    def test_the_paths_fact(self, tmp_path: Path, work: Path, value: str) -> None:
+        from agent_airlock._base_dir import reading_under
+        from agent_airlock.policy_engines import checked_facts
+
+        call = GuardCall(tool="t", arguments={"path": value}, session_id=None, metadata={})
+        with reading_under(str(work)):
+            assert os.path.realpath("/etc/passwd") in checked_facts(call)["paths"]
+        for relative in ("file:etc/passwd", "file:\\etc\\passwd", "file:", "file:\ufeff"):
+            call = GuardCall(tool="t", arguments={"path": relative}, session_id=None, metadata={})
+            with reading_under(str(work)), pytest.raises(ValueError, match="file: URI"):
+                checked_facts(call)
+
+    @pytest.mark.parametrize(
+        "value",
+        ["\x01file:///etc/passwd", "fi\tle:///etc/passwd", "file:etc/passwd", "FILE:\ufeff"],
+    )
+    def test_a_write_lease(self, work: Path, value: str) -> None:
+        from agent_airlock._base_dir import reading_under
+        from agent_airlock.capability_caps import (
+            Capability,
+            CapabilityCapEngine,
+            CapabilityRulesConfig,
+            Lease,
+        )
+        from agent_airlock.lease_scope import lease_scoped
+
+        engine = CapabilityCapEngine(CapabilityRulesConfig(rules=()))
+        engine.grant_lease(
+            "writer",
+            Lease(lease_id="w", capability="write_file", categories=frozenset(),
+                  target=f"{work}/*"),
+        )  # fmt: skip
+
+        @Airlock()
+        @lease_scoped(arg="path", capability=Capability.WRITE_FILE, engine=engine)
+        def save(path: str) -> str:
+            return f"saved {path}"
+
+        with AirlockContext(agent_id="writer"), reading_under(str(work)):
+            assert save(path=f"file://{work}/docs/a.md") == f"saved file://{work}/docs/a.md"
+            refused = save(path=value)
+        assert isinstance(refused, dict), value
+        assert refused["metadata"]["violation_type"] == "lease_scope", value

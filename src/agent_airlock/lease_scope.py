@@ -24,13 +24,19 @@ directory, or under the base directory), and one lease covers one place.
 from __future__ import annotations
 
 import fnmatch
-import os
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from ._base_dir import NoBaseDirectory, current_base, file_uri_path, trimmed, under_base
+from ._base_dir import (
+    NoBaseDirectory,
+    UnreadableFileURI,
+    current_base,
+    file_uri_paths,
+    path_texts,
+    under_base,
+)
 from .capabilities import _airlock_wrappers_beneath
 from .capability_caps import Capability
 
@@ -147,22 +153,25 @@ def _target(
 
 def _written(scope: LeaseScope, text: str) -> tuple[str, ...] | LeaseRefusal:
     """(1.3.10) A file a tool writes, where its host opens it: under the call's base
-    directory (``_base_dir``), as written and as a host that trims it reads it, and, for a
-    ``file:`` URI, the path it names. A ``~`` path is refused: the tool may write it in its
-    home or, as written, under the base directory. So is a relative ``file:`` URI, which a
-    tool may resolve against either its own directory or the base."""
-    forms = [form for form in dict.fromkeys((text, trimmed(text))) if form]
-    places: list[str] = []
+    directory (``_base_dir``), as written and as each text a host reads it as
+    (``_base_dir.path_texts``), and, for a ``file:`` URI, each path it names to Python's and
+    a WHATWG reader (``_base_dir.file_uri_paths``). A ``~`` path is refused: the tool may
+    write it in its home or, as written, under the base directory. So is a ``file:`` URI
+    that names no single absolute path (a relative one, which a tool may resolve against
+    either its own directory or the base, among them)."""
+    forms = [form for form in path_texts(text) if form]
+    try:
+        places = list(file_uri_paths(text) or ())
+    except UnreadableFileURI:
+        return _refuse(scope, "it is a file: URI that names no single absolute path")
     for form in forms:
         if ".." in _SEPARATORS.split(form):
             return _refuse(scope, "it has a '..' segment or a NUL character")
         if form.startswith("~"):
             return _refuse(scope, "it starts with ~, which a tool may write in more than one place")
-        uri = file_uri_path(form)
-        if uri is not None:
-            if not os.path.isabs(uri) or ".." in _SEPARATORS.split(uri):
-                return _refuse(scope, "it is a file: URI that names no single absolute path")
-            places.append(uri)
+    for place in places:
+        if ".." in _SEPARATORS.split(place):
+            return _refuse(scope, "it is a file: URI that names no single absolute path")
     try:
         return tuple(dict.fromkeys([*(under_base(form) for form in forms), *places]))
     except NoBaseDirectory:

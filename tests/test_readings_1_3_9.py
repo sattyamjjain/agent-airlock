@@ -1161,23 +1161,25 @@ class TestAFileUriNoParserReadsIsRefusedAsBefore:
     @pytest.mark.parametrize(
         "arguments", [{"x": "\ufefffile://[x"}, {"opts": {"\ufefffile://[]": 1}}]
     )
-    def test_one_only_the_door_reads_is_refused_by_name(
+    def test_one_led_by_a_bom_is_refused_by_the_engine_too(
         self, tmp_path: Path, arguments: dict[str, Any], ssrf: bool
     ) -> None:
-        """Led by U+FEFF, which the engine's readers keep, it reaches the door's own reading,
-        which refuses it once the engine has admitted the call."""
+        """Led by U+FEFF, which a host that trims it drops: until 1.3.10 only the door's own
+        reading read it; since then step 3 reads it too (``_base_dir.file_uri_paths``) and
+        refuses it first, with one audit record."""
         from agent_airlock.mcp.permission_prompt import _screened
 
         engine, work = _unparsable_door(tmp_path, ssrf)
         payload = _mcp({"path": str(work / "ok.txt"), **arguments}, str(work))
+        before = len(_audit_rules(engine))
         answer = decide_hook(engine, HOSTS["claude-code"], payload)
         assert answer.exit_code == 2
-        assert _audit_rules(engine)[-1] == "door_path_unreadable"
+        assert _audit_rules(engine)[before:] == ["uninspectable_argument"]
         tool_input = {"file_path": str(work / "ok.txt"), **arguments}
         prompt, why = _screened(engine, "Read", tool_input, "toolu_1", None)
         assert prompt["behavior"] == "deny"
-        assert why == "screen:door_path_unreadable"
-        assert _audit_rules(engine)[-1] == "door_path_unreadable"
+        assert why == "screen:uninspectable_argument"
+        assert _audit_rules(engine)[-1] == "uninspectable_argument"
 
 
 # ---- the engine decides first: its refusals keep the records they had in 1.3.8 ----
