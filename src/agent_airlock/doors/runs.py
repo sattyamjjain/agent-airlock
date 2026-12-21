@@ -43,10 +43,10 @@ A run also keeps the tool calls the engine admitted in it under an effect guard
 any other replay of a recorded ``tool_call_id`` as ``door_replay_not_admitted``. A run keeps at
 most :data:`MAX_EFFECTS_PER_RUN`; a call that joined no run of the store (it names no
 session, or an in-process adapter's call joined its host's run) is kept with its
-principal and session among at most :data:`MAX_RUNS` such groups. In a door's store
-(``release_effects``) the effect guard's record of each call is given back when the run
-is dropped or the call falls out of those bounds, so a door's in-memory effect store holds
-no more than its runs do; a retry after that is a first attempt.
+principal and session among at most :data:`MAX_RUNS` such groups. What the store forgets
+(a dropped run, a call past those bounds) is forgotten here only: the effect guard keeps
+its record, so a replay is still refused, as ``door_replay_not_admitted``. Only the engine
+gives a record back, for a call that did not run.
 """
 
 from __future__ import annotations
@@ -75,7 +75,7 @@ IDLE_SECONDS = 3600.0
 #: A run that holds state that refuses calls is dropped once unused this long.
 KEPT_SECONDS = 86400.0
 #: The admitted tool calls a run keeps, as many as its call history: past it the oldest is
-#: forgotten (and, in a door, its effect record given back).
+#: forgotten here (the effect guard keeps its record, so its replay is still refused).
 MAX_EFFECTS_PER_RUN = 1000
 #: How often, at most, the store looks for idle runs to drop. A run is also checked for
 #: idleness when a call names it, so this only frees memory sooner.
@@ -139,9 +139,6 @@ class RunStore:
             trace per principal and session (a door, whose principal is a credential that
             many sessions share). False keeps the guard's own keying (an in-process
             adapter, whose agent id names one agent).
-        release_effects: Give back the effect guard's record of an admitted call when its
-            run is dropped or the call falls out of the bounds (a door). False only forgets
-            it (an in-process adapter, whose records live as long as ``@Airlock``'s do).
         clock: Seconds, for the idle bounds (tests pass a fake).
     """
 
@@ -153,13 +150,11 @@ class RunStore:
         max_per_principal: int = MAX_RUNS_PER_PRINCIPAL,
         idle_seconds: float = IDLE_SECONDS,
         kept_seconds: float = KEPT_SECONDS,
-        release_effects: bool | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if max_runs < 1 or max_per_principal < 1:
             raise ValueError("a run store keeps at least one run")
         self.guard_keys = guard_keys
-        self.release_effects = guard_keys if release_effects is None else release_effects
         self._max_runs = max_runs
         self._max_per_principal = max_per_principal
         self._idle = idle_seconds
@@ -170,7 +165,6 @@ class RunStore:
         self._by_principal: dict[str | None, OrderedDict[str, _Entry]] = {}
         # Admitted calls that joined no run of this store, by (principal, session).
         self._loose: OrderedDict[EffectKey, OrderedDict[str, Any]] = OrderedDict()
-        self._forgotten: list[Any] = []  # tickets to give back once the lock is let go
         self._swept = clock()
 
     def __len__(self) -> int:
@@ -185,33 +179,29 @@ class RunStore:
         """
         now = self._clock()
         key = (principal, session_id)
-        try:
-            with self._lock:
-                if now - self._swept >= _SWEEP_SECONDS:
-                    self._sweep(now)
-                entry = self._order.get(key)
-                if entry is not None and self._expired(entry, now):
-                    self._drop(key)
-                    entry = None
-                if entry is None:
-                    try:
-                        entry = self._add(key, now)
-                    except RunsFull:
-                        self._sweep(now)  # a run past its time makes room before a refusal
-                        entry = self._add(key, now)
-                entry.used = now
-                self._order.move_to_end(key)
-                self._by_principal[principal].move_to_end(session_id)
-                return entry.run
-        finally:
-            self._give_back()
+        with self._lock:
+            if now - self._swept >= _SWEEP_SECONDS:
+                self._sweep(now)
+            entry = self._order.get(key)
+            if entry is not None and self._expired(entry, now):
+                self._drop(key)
+                entry = None
+            if entry is None:
+                try:
+                    entry = self._add(key, now)
+                except RunsFull:
+                    self._sweep(now)  # a run past its time makes room before a refusal
+                    entry = self._add(key, now)
+            entry.used = now
+            self._order.move_to_end(key)
+            self._by_principal[principal].move_to_end(session_id)
+            return entry.run
 
     def end(self, principal: str | None, session_id: str) -> None:
         """Drop the run, if kept: the host says the session is over."""
         with self._lock:
             if (principal, session_id) in self._order:
                 self._drop((principal, session_id))
-        self._give_back()
 
     def admitted(self, principal: str | None, session_id: str | None, call_id: str) -> bool:
         """Whether the engine admitted a call under ``call_id`` in this principal's session
@@ -229,7 +219,7 @@ class RunStore:
         """Keep ``ticket``, the effect guard's ticket of a call the engine admitted, with
         the run ``(principal, session_id)`` names, or, when the call joined no run of this
         store, with its principal and session apart. What falls out of the bounds is
-        forgotten and, in a door, given back."""
+        forgotten here; the effect guard keeps its record."""
         with self._lock:
             entry = self._order.get((principal, session_id)) if session_id is not None else None
             if entry is not None:
@@ -239,14 +229,11 @@ class RunStore:
                 kept = self._loose.setdefault(key, OrderedDict())
                 self._loose.move_to_end(key)
                 while len(self._loose) > self._max_runs:
-                    _, group = self._loose.popitem(last=False)
-                    self._forgotten.extend(group.values())
+                    self._loose.popitem(last=False)
             kept[call_id] = ticket
             kept.move_to_end(call_id)
             while len(kept) > MAX_EFFECTS_PER_RUN:
-                _, old = kept.popitem(last=False)
-                self._forgotten.append(old)
-        self._give_back()
+                kept.popitem(last=False)
 
     def withdraw_effect(
         self, principal: str | None, session_id: str | None, call_id: str
@@ -259,19 +246,6 @@ class RunStore:
                 return entry.effects.pop(call_id)
             group = self._loose.get((principal, session_id))
             return group.pop(call_id, None) if group is not None else None
-
-    def _give_back(self) -> None:
-        """Give back the effect records of the calls forgotten under the lock (a door's
-        store): outside the lock, since an effect store may write to disk. Never raises."""
-        with self._lock:
-            forgotten, self._forgotten = self._forgotten, []
-        if not self.release_effects:
-            return
-        for ticket in forgotten:
-            try:
-                ticket.released()
-            except Exception as exc:  # noqa: BLE001 - a store that fails keeps the record
-                logger.error("door_effect_release_failed", error_type=type(exc).__name__)
 
     def _add(self, key: RunKey, now: float) -> _Entry:
         principal, session_id = key
@@ -330,9 +304,7 @@ class RunStore:
 
     def _drop(self, key: RunKey) -> None:
         principal, session_id = key
-        entry = self._order.pop(key, None)
-        if entry is not None:
-            self._forgotten.extend(entry.effects.values())
+        self._order.pop(key, None)
         own = self._by_principal.get(principal)
         if own is not None:
             own.pop(session_id, None)

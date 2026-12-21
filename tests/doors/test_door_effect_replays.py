@@ -2,13 +2,15 @@
 per principal and session, and names a retry a replay only when the engine admitted that
 call: a call that was asked about, or that a door refused after the gates, never ran, so
 its retry is a first attempt. A refused replay has one audit record, as every refusal.
-The engine keeps what it admitted with the run (``doors/runs.py``), and a door gives the
-effect guard's records back when the run is dropped."""
+The engine keeps what it admitted with the run (``doors/runs.py``); what the run store
+forgets, the effect guard still holds, so its replay is refused all the same."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from agent_airlock import AirlockConfig, SecurityPolicy
 from agent_airlock.audit_summary import iter_audit_records
@@ -223,31 +225,71 @@ class TestARefusedReplay:
         )
 
 
+def _guard(tmp_path: Path, kind: str) -> EffectGuard:
+    if kind == "sqlite":
+        return EffectGuard(store=SQLiteEffectStore(tmp_path / "effects.db"))
+    return EffectGuard()
+
+
 class TestTheRecordsLifetime:
-    def test_a_dropped_run_gives_its_records_back(self, tmp_path: Path) -> None:
+    """What the run store forgets, it forgets on its own side only: the effect guard keeps
+    the record of every call the door admitted, so its replay is refused whatever became
+    of the run (as ``door_replay_not_admitted`` once the run no longer holds the call)."""
+
+    @pytest.mark.parametrize("kind", ["memory", "sqlite"])
+    def test_a_run_dropped_idle_keeps_its_records(self, tmp_path: Path, kind: str) -> None:
+        now = [0.0]
+        guard = _guard(tmp_path, kind)
+        policy = SecurityPolicy(allowed_tools=["*"], effect_guard=guard)
+        engine = _engine(tmp_path, policy, _runs=runs.RunStore(clock=lambda: now[0]))
+        assert _says(engine, "c1") == "allow"
+        now[0] = runs.IDLE_SECONDS + 1
+        assert _says(engine, "c1") == "door_replay_not_admitted"
+        if kind == "sqlite":  # a restart: a new guard on the same file
+            fresh = SecurityPolicy(allowed_tools=["*"], effect_guard=_guard(tmp_path, kind))
+            assert _says(_engine(tmp_path, fresh), "c1") == "door_replay_not_admitted"
+
+    def test_a_run_the_host_ends_keeps_its_records(self, tmp_path: Path) -> None:
         guard = EffectGuard()
         engine = _engine(tmp_path, SecurityPolicy(allowed_tools=["*"], effect_guard=guard))
         assert _says(engine, "c1") == "allow" and _says(engine, "c2") == "allow"
-        assert len(guard.store._records) == 2  # type: ignore[attr-defined]
         engine.end_run("s1", principal="alice")
-        assert len(guard.store._records) == 0  # type: ignore[attr-defined]
-        assert _says(engine, "c1") == "allow"  # a new run: a first attempt
+        assert len(guard.store._records) == 2  # type: ignore[attr-defined]
+        assert _says(engine, "c1") == "door_replay_not_admitted"
 
-    def test_a_run_keeps_at_most_its_bound(self, tmp_path: Path) -> None:
+    def test_a_call_past_the_runs_bound_is_still_refused(self, tmp_path: Path) -> None:
         guard = EffectGuard()
         engine = _engine(tmp_path, SecurityPolicy(allowed_tools=["*"], effect_guard=guard))
         for index in range(runs.MAX_EFFECTS_PER_RUN + 5):
             assert _says(engine, f"c{index}") == "allow"
-        assert len(guard.store._records) == runs.MAX_EFFECTS_PER_RUN  # type: ignore[attr-defined]
-        assert _says(engine, "c0") == "allow"  # fell out: a first attempt
+        assert len(guard.store._records) == runs.MAX_EFFECTS_PER_RUN + 5  # type: ignore[attr-defined]
+        assert _says(engine, "c0") == "door_replay_not_admitted"
         assert _says(engine, f"c{runs.MAX_EFFECTS_PER_RUN + 4}") == "effect_replayed"
 
-    def test_calls_in_no_run_are_bounded_too(self, tmp_path: Path) -> None:
+    def test_calls_in_no_run_keep_their_records(self, tmp_path: Path) -> None:
         guard = EffectGuard()
         engine = _engine(tmp_path, SecurityPolicy(allowed_tools=["*"], effect_guard=guard))
         for index in range(runs.MAX_EFFECTS_PER_RUN + 5):
             _says(engine, f"c{index}", session=None)
-        assert len(guard.store._records) == runs.MAX_EFFECTS_PER_RUN  # type: ignore[attr-defined]
+        assert len(guard.store._records) == runs.MAX_EFFECTS_PER_RUN + 5  # type: ignore[attr-defined]
+        assert _says(engine, "c0", session=None) == "door_replay_not_admitted"
+
+    def test_a_run_a_principals_new_sessions_drop_keeps_its_records(self, tmp_path: Path) -> None:
+        policy = SecurityPolicy(allowed_tools=["*"], effect_guard=EffectGuard())
+        engine = _engine(tmp_path, policy, _runs=runs.RunStore(max_per_principal=2))
+        assert _says(engine, "c9", session="victim") == "allow"
+        for index in range(2):
+            assert _says(engine, f"x{index}", session=f"other-{index}") == "allow"
+        assert _says(engine, "c9", session="victim") == "door_replay_not_admitted"
+
+    def test_a_run_another_principal_drops_keeps_its_records(self, tmp_path: Path) -> None:
+        policy = SecurityPolicy(allowed_tools=["*"], effect_guard=EffectGuard())
+        engine = _engine(tmp_path, policy, _runs=runs.RunStore(max_runs=4, max_per_principal=4))
+        for session, call_id in (("v1", "c5"), ("v2", "c6"), ("v3", "c7")):
+            assert _says(engine, call_id, "victim", session) == "allow"
+        for index in range(2):
+            assert _says(engine, f"a{index}", "attacker", f"att-{index}") == "allow"
+        assert _says(engine, "c5", "victim", "v1") == "door_replay_not_admitted"
 
     def test_the_groups_of_calls_in_no_run_are_bounded(self) -> None:
         given_back: list[str] = []
@@ -261,9 +303,9 @@ class TestTheRecordsLifetime:
 
         store = runs.RunStore(max_runs=1)
         store.keep_effect("alice", None, "c1", Ticket("alice"))
-        assert store.admitted("alice", None, "c1") and given_back == []
+        assert store.admitted("alice", None, "c1")
         store.keep_effect("bob", None, "c1", Ticket("bob"))
-        assert not store.admitted("alice", None, "c1") and given_back == ["alice"]
+        assert not store.admitted("alice", None, "c1") and given_back == []
 
     def test_a_check_that_failed_after_the_call_gives_its_record_back(
         self, tmp_path: Path, monkeypatch: Any
