@@ -335,12 +335,35 @@ its own. Since 0.10.41:
   (`deny_on_resolution_failure=False` admitting a name that did not resolve) and on an allow
   from `check(args)`, so call `check_url` on the URL you fetch. A name that resolves to no
   address is `deny_unresolvable`; until 0.10.41 it was allowed.
+- Since 1.4.0 `@Airlock` pins for you when the guard is bound to the policy
+  (`SecurityPolicy(guards=(GuardBinding(SSRFEgressGuard(...)),))`): the allow from
+  `check(args)` lists each checked host's addresses in `pins`, and the tool runs with its
+  lookups of those hosts held to them. A lookup is matched by every spelling the name folds
+  to, so the `xn--` name a UTS #46 client asks for (pydantic's `HttpUrl`, `yarl`) is held
+  too. `socket.gethostbyname` and `gethostbyname_ex` answer from the pin, and a socket
+  `connect`, `connect_ex`, `sendto` or `sendmsg` given a pinned name gets a pinned address
+  of its family. Deferred results (a generator, a stream) run inside the same pin.
+- A host the guard admitted without checking an address (`deny_on_resolution_failure=False`,
+  an `allow_internal_hosts` name that did not resolve, a bare value read only by its shape
+  that did not resolve) is pinned to nothing: the tool's lookup of it fails. One guard that
+  read a round-robin name twice keeps every address it checked; two bound guards that
+  checked one name keep only the addresses both saw, and so does a guarded tool called from
+  inside another; a name left with none fails its lookup. A shadow binding, or a policy in
+  shadow mode, pins nothing.
+- What the pin does not reach: a sandboxed tool (it resolves elsewhere); a thread the tool
+  starts itself, `loop.run_in_executor` with a plain function, a subprocess; uvloop and
+  clients with their own DNS stack (`aiodns`, a proxy); a connection a pool opened before the
+  call. Nor does it reach a tool Airlock decides on but does not run: the doors (`airlock
+  serve`, `check`, the hooks, `airlock run`) and the adapters built on `DecisionEngine` (LiteLLM, Strands,
+  Agent Framework, Haystack, Semantic Kernel, Agno, LlamaIndex, DSPy) answer before the host
+  makes the call, so the host resolves the name again. Those are the airgap's limits too.
 
 ### What the call-path checks cannot see
 
 - Step 5 reads the URLs in the tool's arguments, once, before the tool runs. A redirect the
   tool follows, a page that navigates or loads another URL, and a name the tool resolves
-  again later (DNS rebinding) are not arguments, so step 5 never sees them.
+  again later (DNS rebinding) are not arguments, so step 5 never sees them. A bound
+  `SSRFEgressGuard` pins the names it checked (above).
 - The airgap sees them only with `block_private_ips` on, and only for the connects and
   datagrams the call's own context makes: the tool's code, the asyncio tasks it creates and
   `asyncio.to_thread`. A thread the tool starts itself, a subprocess (a headless browser, a

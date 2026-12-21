@@ -35,6 +35,8 @@ from enum import Enum
 from pathlib import PurePath
 from typing import Any, Literal, Protocol, runtime_checkable
 
+from .pinned_dns import pin_problem
+
 __all__ = [
     "CallGuard",
     "CheckAdapter",
@@ -120,6 +122,12 @@ class GuardResult:
             guard's, merged by key), unless a later guard refuses the call.
             Keep argument values out: the record keeps them as given. The quarantine
             guard records which entry refused the call, its reason and who set it.
+        pins: On an allow (1.4.0), ``(host, addresses)`` pairs the guard checked; a
+            mapping is accepted. While the tool runs, its lookups of each host return only
+            those addresses (``pinned_dns.pinned_hosts``), so a name that resolves again
+            cannot be rebound. When several guards pin one host, only addresses every one
+            of them checked are kept, and a host left with none fails its lookup. Ignored on
+            a refusal.
     """
 
     allowed: bool
@@ -129,6 +137,7 @@ class GuardResult:
     fix_hints: tuple[str, ...] = ()
     retryable: bool | None = None
     note: tuple[tuple[str, str], ...] = ()
+    pins: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     def __post_init__(self) -> None:
         """Refuse a result step 2.78 could misread.
@@ -136,7 +145,9 @@ class GuardResult:
         Raises:
             TypeError: ``allowed`` or ``retryable`` is not a bool (None allowed for
                 ``retryable``), a text field is not a str, ``fix_hints`` is not a list
-                or tuple of str, or ``note`` is not str pairs or a mapping of str to str.
+                or tuple of str, ``note`` is not str pairs or a mapping of str to str, or
+                ``pins`` is not pairs (or a mapping) of a bare host name or IP address to
+                a list or tuple of IP addresses.
         """
         if not isinstance(self.allowed, bool):
             raise TypeError(
@@ -152,6 +163,7 @@ class GuardResult:
         if self.retryable is not None and not isinstance(self.retryable, bool):
             raise TypeError("GuardResult.retryable must be a bool or None")
         object.__setattr__(self, "note", _note_pairs(self.note))
+        object.__setattr__(self, "pins", _pin_pairs(self.pins))
         if not self.allowed and not self.rule:
             object.__setattr__(self, "rule", "deny")
 
@@ -213,6 +225,30 @@ def _note_pairs(note: object) -> tuple[tuple[str, str], ...]:
         ):
             raise TypeError("GuardResult.note keys and values must be str")
         pairs.append((item[0], item[1]))
+    return tuple(pairs)
+
+
+def _pin_pairs(pins: object) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """``pins`` as ``(host, addresses)`` pairs, from pairs or a mapping (1.4.0).
+
+    Raises:
+        TypeError: Anything else: a host that is not a bare host name or IP address
+            (``pinned_dns.pin_problem``), or addresses that are not a list or tuple of IP
+            addresses.
+    """
+
+    raw = list(pins.items()) if isinstance(pins, Mapping) else pins
+    if not isinstance(raw, list | tuple):
+        raise TypeError("GuardResult.pins must be (host, addresses) pairs or a mapping")
+    pairs: list[tuple[str, tuple[str, ...]]] = []
+    for item in raw:
+        if not (isinstance(item, list | tuple) and len(item) == 2):
+            raise TypeError("GuardResult.pins entries must be (host, addresses) pairs")
+        host, addresses = item
+        problem = pin_problem(host, addresses)
+        if problem is not None:
+            raise TypeError(f"GuardResult.pins: {problem}")
+        pairs.append((host, tuple(addresses)))
     return tuple(pairs)
 
 
@@ -371,9 +407,15 @@ class SSRFCheckAdapter:
     guard: Any
 
     def check_call(self, call: GuardCall) -> GuardResult:
-        """Check every URL-shaped value the arguments carry."""
+        """Check every URL-shaped value the arguments carry. An allow carries the addresses
+        each checked host resolved to (1.4.0), which ``@Airlock`` pins the tool's lookups
+        to while it runs."""
         decision = self.guard.check(call.screened_arguments())
-        return _decision_result("SSRFEgressGuard", decision, what="a URL")
+        result = _decision_result("SSRFEgressGuard", decision, what="a URL")
+        pins = getattr(decision, "pins", ()) if decision.allowed is True else ()
+        if result.allowed and pins:
+            return GuardResult(allowed=True, note=result.note, pins=pins)
+        return result
 
 
 #: A string that starts with a scheme and ``//``: what :class:`URLValidatorAdapter` checks
