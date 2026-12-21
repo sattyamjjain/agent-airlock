@@ -508,3 +508,33 @@ class TestAFreeThreadedPython:
     )
     def test_another_name_or_a_harmless_module_is_allowed(self, command: str) -> None:
         assert OPEN.decide(command).verdict == "allow", command
+
+
+class TestARuleReadsTheValuesOfDollarWords:
+    """Deny and ask rules read each command also with the values the line gives its ``$``
+    words put in, one word and split, as the writers' check does."""
+
+    DENYING = ShellCommandPolicy(deny=("chmod -*[rR]*", "git push --force*"), default="allow")
+    ASKING = ShellCommandPolicy(ask=("chmod -*[rR]*",), default="allow")
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "X=-R; chmod $X 777 /tmp/x",
+            'X="-v -R"; chmod $X 777 /tmp/x',
+            "for o in -v -R; do chmod $o 777 /tmp/x; done",
+        ],
+    )
+    def test_a_value_the_rule_names_meets_it(self, command: str) -> None:
+        assert self.DENYING.decide(command).rule == "chmod -*[rR]*", command
+        assert self.ASKING.decide(command).verdict == "ask", command
+
+    def test_a_long_option_value_meets_it(self) -> None:
+        assert self.DENYING.decide("X=--force; git push $X").rule == "git push --force*"
+
+    @pytest.mark.parametrize(
+        "command",
+        ["X=-v; chmod $X 777 /tmp/x", "chmod $NOPE 777 /tmp/x", "X=x; git push origin $X"],
+    )
+    def test_another_value_or_none_does_not(self, command: str) -> None:
+        assert self.DENYING.decide(command).verdict == "allow", command

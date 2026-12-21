@@ -16773,9 +16773,15 @@ class ShellCommandPolicy:
 
     @staticmethod
     def _first_match(rule: _Rule, walk: _Walk) -> str | None:
-        """The program of the first command in the line ``rule`` matches anywhere in."""
+        """The program of the first command in the line ``rule`` matches anywhere in, and
+        (1.3.10) of the first with the values the line gives its ``$`` words put in."""
         return next(
-            (p for c in walk.everything if (p := rule.matched_program(c)) is not None), None
+            (
+                p
+                for c in itertools.chain(walk.everything, walk.operand_forms)
+                if (p := rule.matched_program(c)) is not None
+            ),
+            None,
         )
 
     def _redirect(
@@ -17402,6 +17408,10 @@ class _Walk:
     #: (1.3.10) while a command an option or a pager variable starts is walked, or what it
     #: runs: the program that starts it feeds its stdin
     _fed_stdin: bool = field(default=False, repr=False)
+    #: (1.3.10) each command with the values the line gives its ``$`` words put in
+    #: (:func:`_operand_values`): a deny rule reads them as it reads the command
+    #: (``X=-R; chmod $X 777 /tmp/x``)
+    operand_forms: list[list[str]] = field(default_factory=list)
     #: (1.3.10) in a reading that drops keywords and precommand words, the values the words
     #: after them assign (``{ X=-e1``, ``then M=-m``): an interpreter's readings read them
     #: (:meth:`_line_values`), as the first reading does from the words with the keywords
@@ -18333,10 +18343,12 @@ class _Walk:
             # (1.3.2) where a writer writes in its own arguments: `cp x .git/hooks/pre-commit`,
             # and through each program a `$` word may be (`X=cp; cd .git/hooks && $X a b`)
             braced = _braced_argvs(argv, self.globbed)
+            valued_operands = _operand_values(argv, self.values, self.arrays, self.dollar)
+            self.operand_forms += valued_operands  # (1.3.10) what deny rules read too
             commands = [
                 argv,
                 *_program_values(argv, self.values, self.arrays),
-                *_operand_values(argv, self.values, self.arrays, self.dollar),
+                *valued_operands,
                 *(braced or ()),
             ]
             if any(
