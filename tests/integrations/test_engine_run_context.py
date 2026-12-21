@@ -600,3 +600,69 @@ class TestAHostContextOfAnotherAgent:
         with no_run:
             assert gate.host_run() is None
             assert gate.identity(None) == ("mine", None)
+
+
+class _Unreadable:
+    def __getattr__(self, name: str) -> Any:
+        raise RuntimeError("lazy")
+
+
+class TestTheGatesOwnRefusal:
+    """A refusal the gate makes before the engine sees the call (no input schema, arguments
+    that are not an object, declarations it cannot read, a check that failed) halts the
+    call's run when the policy's ``RunGuard`` says so, as the engine's own refusals do."""
+
+    POLICY = SecurityPolicy(
+        allowed_tools=["transfer", "read"], run_guard=RunGuard(irreversible_tools=["transfer"])
+    )
+
+    @pytest.mark.parametrize(
+        "refused",
+        [
+            {"schema": None, "arguments": {"x": "v"}},
+            {"schema": SCHEMA, "arguments": ["v"]},
+            {"schema": SCHEMA, "arguments": {"x": "v"}, "tags_from": (_Unreadable(),)},
+        ],
+        ids=["no_schema", "arguments_not_an_object", "declarations_unreadable"],
+    )
+    def test_halts_the_hosts_run(self, refused: dict[str, Any]) -> None:
+        gate = ToolCallGate(self.POLICY, host="t", agent_id="a")
+        with AirlockContext(agent_id="a", session_id="run-1") as run:
+            first = gate.check(
+                "transfer",
+                refused["schema"],
+                refused["arguments"],
+                tags_from=refused.get("tags_from", ()),
+            )
+            assert first.rule_id == "adapter_error"
+            assert gate.check("read", SCHEMA, {"x": "v"}).rule_id == "run_halted"
+        assert run.halted
+
+    def test_halts_a_host_run_that_names_no_session(self) -> None:
+        gate = ToolCallGate(self.POLICY, host="t", agent_id="a")
+        with AirlockContext(agent_id="a") as run:
+            assert gate.check("transfer", None, {"x": "v"}).rule_id == "adapter_error"
+        assert run.halted
+
+    def test_halts_the_engines_run_for_a_framework_session(self) -> None:
+        gate = ToolCallGate(self.POLICY, host="t", agent_id="a")
+        assert gate.check("transfer", None, {"x": "v"}, session_id="fw").rule_id == "adapter_error"
+        assert gate.check("read", SCHEMA, {"x": "v"}, session_id="fw").rule_id == "run_halted"
+        assert gate.check("read", SCHEMA, {"x": "v"}, session_id="other").decision == "allow"
+
+    def test_a_check_that_failed_halts_too(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        gate = ToolCallGate(self.POLICY, host="t", agent_id="a")
+
+        def broken(*_args: Any, **_kwargs: Any) -> Any:
+            raise RuntimeError("boom")
+
+        with AirlockContext(agent_id="a", session_id="run-2") as run:
+            monkeypatch.setattr(gate, "_decide", broken)
+            assert gate.check("transfer", SCHEMA, {"x": "v"}).rule_id == "adapter_error"
+        assert run.halted
+
+    def test_another_agents_context_is_not_halted(self) -> None:
+        gate = ToolCallGate(self.POLICY, host="t", agent_id="a")
+        with AirlockContext(agent_id="b", session_id="theirs") as theirs:
+            gate.check("transfer", None, {"x": "v"})
+        assert not theirs.halted

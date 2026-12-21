@@ -290,6 +290,9 @@ class ToolCallGate:
         return masked, None
 
     def _refused(self, tool: str, reason: str, session_id: str | None) -> Verdict:
+        """Refuse a call the gate could not hand the engine, audited, and halt its run (the
+        host's, else the engine's for the agent and session) when the policy's
+        ``RunGuard`` says so, as the engine does for its own refusals."""
         verdict = _deny(reason)
         self.record(
             tool,
@@ -298,6 +301,14 @@ class ToolCallGate:
             block_reason=verdict.block_reason,
             rule_id="adapter_error",
             session_id=session_id,
+        )
+        agent, session_id = self.identity(session_id)
+        self.engine.halt_on_refusal(
+            tool,
+            verdict.block_reason,
+            principal=agent,
+            session_id=session_id,
+            run=self.host_run(),
         )
         return verdict
 

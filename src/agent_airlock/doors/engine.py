@@ -1032,13 +1032,17 @@ class DecisionEngine:
         *,
         principal: str | None = None,
         session_id: str | None = None,
+        run: AirlockContext[Any] | None = None,
     ) -> None:
         """Halt the run ``principal`` (else the engine's agent) and ``session_id`` name when
         the policy's ``RunGuard`` says a refusal of ``tool`` with ``block_reason`` halts it:
         for a refusal a door makes before or after ``check()`` (an unknown or app-only
-        tool, a pin mismatch, a relative path), as ``check()`` does for its own. A call that
-        names no session belongs to no run, so nothing is halted. Never raises."""
-        if session_id is None:
+        tool, a pin mismatch, a relative path), as ``check()`` does for its own. ``run``,
+        the host's context an in-process adapter's call is decided in as its run
+        (``ToolCallGate.host_run``), is halted in place of the engine's own. A call that
+        names no session and has no such run belongs to no run, so nothing is halted.
+        Never raises."""
+        if run is None and session_id is None:
             return
         try:
             call: AirlockContext[Any] = AirlockContext(
@@ -1046,10 +1050,15 @@ class DecisionEngine:
                 roles=list(self.agent_roles),
                 session_id=session_id,
             )
+            if run is not None:
+                inherit_identity_from(call, run)
             halt = refusal_halt_reason(self._ask(call).policy, tool, block_reason)
             if halt is None:
                 return
-            self._runs.run(call.agent_id, session_id)._run_state.halt(halt)
+            if run is not None:
+                run._run_state.halt(halt)
+            elif session_id is not None:
+                self._runs.run(call.agent_id, session_id)._run_state.halt(halt)
             logger.warning("run_halted", function=tool, halt_reason=halt)
         except Exception as exc:  # noqa: BLE001 - the refusal stands without the halt
             logger.error("door_halt_failed", tool=tool, error_type=type(exc).__name__)
