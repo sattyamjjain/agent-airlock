@@ -453,50 +453,77 @@ class TestReauthCounts:
         assert _reauth_check(engine, "s", "e") == "allow"
         assert len(engine._runs) == 4
 
-    def test_a_run_counts_at_most_max_counted_tools(
+    @staticmethod
+    def _tool_check(engine: DecisionEngine, tool: str, session: str = "s") -> str:
+        verdict = engine.check(
+            {
+                "schema": "airlock.check/v1",
+                "tool": {"name": tool, "input_schema": SCHEMA},
+                "arguments": {"x": "v"},
+                "context": {"session_id": session},
+            }
+        )
+        return "allow" if verdict.decision == "allow" else str(verdict.rule_id)
+
+    def test_a_full_run_drops_no_count_at_the_threshold(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(runs, "MAX_COUNTED_TOOLS", 3)
         engine = DecisionEngine(REAUTH, state_dir=tmp_path)
+        assert [self._tool_check(engine, f"t{i}") for i in range(3)] == ["allow"] * 3
+        assert self._tool_check(engine, "t3") == "reauth_required"  # uncountable: a grant
+        counted = engine._runs.run(None, "s").untrusted_reinvocation_count
+        assert list(counted) == ["t0", "t1", "t2"]  # nothing dropped
+        assert self._tool_check(engine, "t0") == "reauth_required"
 
-        def call(tool: str) -> str:
-            verdict = engine.check(
-                {
-                    "schema": "airlock.check/v1",
-                    "tool": {"name": tool, "input_schema": SCHEMA},
-                    "arguments": {"x": "v"},
-                    "context": {"session_id": "s"},
-                }
-            )
-            return "allow" if verdict.decision == "allow" else str(verdict.rule_id)
+    def test_a_count_below_the_threshold_makes_room(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(runs, "MAX_COUNTED_TOOLS", 3)
+        policy = SecurityPolicy(
+            allowed_tools=["*"],
+            reauth_on_untrusted_reinvocation=True,
+            untrusted_reinvocation_threshold=2,
+        )
+        engine = DecisionEngine(policy, state_dir=tmp_path)
+        assert [self._tool_check(engine, f"t{i}") for i in range(4)] == ["allow"] * 4
+        counted = engine._runs.run(None, "s").untrusted_reinvocation_count
+        assert list(counted) == ["t1", "t2", "t3"]  # t0, counted once, below 2, went
 
-        assert [call(tool) for tool in ("t0", "t1", "t2", "t3")] == ["allow"] * 4
-        run = engine._runs.run(None, "s")
-        assert list(run.untrusted_reinvocation_count) == ["t1", "t2", "t3"]
-        assert call("t3") == "reauth_required"
-        assert call("t0") == "allow"  # its count was the least recently counted, dropped
+    def test_room_is_made_past_a_count_at_the_threshold(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(runs, "MAX_COUNTED_TOOLS", 3)
+        policy = SecurityPolicy(
+            allowed_tools=["*"],
+            reauth_on_untrusted_reinvocation=True,
+            untrusted_reinvocation_threshold=2,
+        )
+        engine = DecisionEngine(policy, state_dir=tmp_path)
+        calls = ["t0", "t0", "t1", "t2", "t3"]  # t0 reaches 2, the threshold, first
+        assert [self._tool_check(engine, tool) for tool in calls] == ["allow"] * 5
+        counted = engine._runs.run(None, "s").untrusted_reinvocation_count
+        assert dict(counted) == {"t0": 2, "t2": 1, "t3": 1}  # t1, below it, went
+        assert self._tool_check(engine, "t0") == "reauth_required"
 
     def test_a_run_counts_at_most_256_tools(self, tmp_path: Path) -> None:
         assert runs.MAX_COUNTED_TOOLS == 256
         engine = DecisionEngine(REAUTH, state_dir=tmp_path)
-
-        def call(tool: str) -> str:
-            verdict = engine.check(
-                {
-                    "schema": "airlock.check/v1",
-                    "tool": {"name": tool, "input_schema": SCHEMA},
-                    "arguments": {"x": "v"},
-                    "context": {"session_id": "s"},
-                }
-            )
-            return "allow" if verdict.decision == "allow" else str(verdict.rule_id)
-
-        tools = [f"tool-{index}" for index in range(257)]
-        assert {call(tool) for tool in tools} == {"allow"}
+        tools = [f"tool-{index}" for index in range(256)]
+        assert {self._tool_check(engine, tool) for tool in tools} == {"allow"}
+        assert self._tool_check(engine, "tool-256") == "reauth_required"
         counted = engine._runs.run(None, "s").untrusted_reinvocation_count
-        assert len(counted) == 256 and list(counted) == tools[1:]
-        assert call(tools[-1]) == "reauth_required"
-        assert call(tools[0]) == "allow"  # its count was the least recently counted, dropped
+        assert list(counted) == tools
+
+    def test_a_refused_tools_count_outlasts_256_others(self, tmp_path: Path) -> None:
+        engine = DecisionEngine(REAUTH, state_dir=tmp_path)
+        assert [self._tool_check(engine, "send_email") for _ in range(2)] == [
+            "allow",
+            "reauth_required",
+        ]
+        others = [self._tool_check(engine, f"lookup_{index}") for index in range(256)]
+        assert others.count("allow") == 255 and others[-1] == "reauth_required"
+        assert self._tool_check(engine, "send_email") == "reauth_required"
 
     def test_the_guard_marks_the_run_set_around_an_airlock_call(self) -> None:
         @Airlock(policy=REAUTH)

@@ -3588,7 +3588,9 @@ class Airlock:
                 and resolved_policy is not None
                 and resolved_policy.reauth_on_untrusted_reinvocation
             ):
-                context.mark_untrusted_output(func_name)
+                context.mark_untrusted_output(
+                    func_name, threshold=resolved_policy.untrusted_reinvocation_threshold
+                )
 
             # V0.8.7: reconcile actual vs estimated cost for the tier
             # budget. Never raises — reconciliation is observability, not

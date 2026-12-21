@@ -47,7 +47,8 @@ The bounds, per engine (a ``without_deferral()`` sibling shares its engine's sto
   as a tainted run was kept. The store sweeps at most once per :data:`_SWEEP_SECONDS`, and
   checks a run named by a call when the call names it.
 - A run keeps reauth counts for at most :data:`MAX_COUNTED_TOOLS` tools; counting one more
-  drops the count of the tool counted least recently.
+  drops the least recently counted one below the policy's threshold, and with none below
+  it the new tool stays uncounted and needs a grant.
 
 A run also keeps the tool calls the engine admitted in it under an effect guard
 (:meth:`RunStore.keep_effect`): a retry of one is refused by name (``effect_replayed``),
@@ -98,10 +99,10 @@ KEPT_SECONDS = 86400.0
 #: The admitted tool calls a run keeps, as many as its call history: past it the oldest is
 #: forgotten here (the effect guard keeps its record, so its replay is still refused).
 MAX_EFFECTS_PER_RUN = 1000
-#: The tools a run keeps a reauth count for: counting one more drops the count of the tool
-#: counted least recently, so that tool's next call in the session needs no grant, as in
-#: 1.3.9, whose doors kept no count across calls. About 0.3 KiB a count with 256-character
-#: tool names, so about 75 KiB a run and 0.3 GiB for :data:`MAX_RUNS` full runs.
+#: The tools a run keeps a reauth count for: counting one more drops the least recently
+#: counted one below the threshold (whose next call then needs no grant, as in 1.3.9, whose
+#: doors kept no count across calls), never one at or past it. About 0.3 KiB a count with
+#: 256-character tool names, so about 75 KiB a run and 0.3 GiB for :data:`MAX_RUNS` runs.
 MAX_COUNTED_TOOLS = 256
 #: How often, at most, the store looks for idle runs to drop. A run is also checked for
 #: idleness when a call names it, so this only frees memory sooner.
@@ -117,19 +118,40 @@ EffectKey = tuple[str | None, str | None]
 
 class _Counts(dict[str, int]):
     """A run's reauth counts (``AirlockContext.untrusted_reinvocation_count``, shared by
-    reference with each call that joins the run): at most :data:`MAX_COUNTED_TOOLS` tools,
-    the one counted least recently dropped past the bound."""
+    reference with each call that joins the run): at most :data:`MAX_COUNTED_TOOLS` tools.
+    A count at or past the policy's threshold is never dropped to make room."""
 
     def __init__(self) -> None:
         super().__init__()
         self._lock = threading.Lock()
 
-    def __setitem__(self, key: str, value: int) -> None:
+    def count_output(self, tool: str, threshold: int | None) -> None:
+        """Count one more untrusted output of ``tool`` (``mark_untrusted_output``). At the
+        bound, the least recently counted tool whose count is below ``threshold`` makes
+        room; when every count is at or past it, nothing is dropped and ``tool`` stays
+        uncounted, so its next call needs a grant (:meth:`full_for`)."""
         with self._lock:
-            super().pop(key, None)
-            super().__setitem__(key, value)
-            while len(self) > MAX_COUNTED_TOOLS:
-                super().__delitem__(next(iter(self)))
+            if tool in self:
+                super().__setitem__(tool, super().pop(tool) + 1)
+                return
+            if len(self) >= MAX_COUNTED_TOOLS:
+                below = (name for name, n in self.items() if threshold is None or n < threshold)
+                victim = next(below, None)
+                if victim is None:
+                    return
+                super().__delitem__(victim)
+            super().__setitem__(tool, 1)
+
+    def full_for(self, tool: str, threshold: int) -> bool:
+        """Whether ``tool`` is uncounted while the counts are at their bound and each at or
+        past ``threshold``: its output could not be counted, so it needs a grant
+        (``SecurityPolicy.check_reauthorization``)."""
+        with self._lock:
+            return (
+                tool not in self
+                and len(self) >= MAX_COUNTED_TOOLS
+                and all(n >= threshold for n in self.values())
+            )
 
 
 class RunsFull(AirlockError):

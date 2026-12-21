@@ -1077,7 +1077,11 @@ class SecurityPolicy:
         # Duck-typed: avoid a hard import cycle with context.py
         counts: dict[str, int] = getattr(context, "untrusted_reinvocation_count", {})
         prior = counts.get(tool_name, 0)
-        if prior < self.untrusted_reinvocation_threshold:
+        # A door run's counts at their bound, each at or past the threshold, cannot count
+        # this tool's output: it needs a grant as a counted one does (doors.runs._Counts).
+        full_for = getattr(counts, "full_for", None)
+        full = callable(full_for) and full_for(tool_name, self.untrusted_reinvocation_threshold)
+        if prior < self.untrusted_reinvocation_threshold and not full:
             return
         # Spend the one-shot grant, under its store's lock (0.10.29; it was checked and
         # then discarded, so two concurrent calls could both pass).
@@ -1097,6 +1101,7 @@ class SecurityPolicy:
                 "tool": tool_name,
                 "prior_invocations": prior,
                 "threshold": self.untrusted_reinvocation_threshold,
+                **({"reason": "counts_full"} if full else {}),
             },
         )
 

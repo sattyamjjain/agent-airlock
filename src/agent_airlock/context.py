@@ -368,15 +368,19 @@ class AirlockContext(Generic[T]):
         """
         self._authorized_once.add(tool_name, args_digest=args_digest, ttl_seconds=ttl_seconds)
 
-    def mark_untrusted_output(self, tool_name: str) -> None:
+    def mark_untrusted_output(self, tool_name: str, *, threshold: int | None = None) -> None:
         """Record that ``tool_name`` produced output that flows back into
         the model context, so any subsequent invocation past threshold
         requires a fresh ``authorize_once`` grant under
-        ``reauth_on_untrusted_reinvocation``.
+        ``reauth_on_untrusted_reinvocation``. ``threshold`` is the policy's, which a door
+        run's bounded counts read to keep every count at or past it.
         """
-        self.untrusted_reinvocation_count[tool_name] = (
-            self.untrusted_reinvocation_count.get(tool_name, 0) + 1
-        )
+        counts = self.untrusted_reinvocation_count
+        count_output = getattr(counts, "count_output", None)
+        if callable(count_output):  # a door run's bounded counts (doors.runs._Counts)
+            count_output(tool_name, threshold)
+            return
+        counts[tool_name] = counts.get(tool_name, 0) + 1
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for serialization/logging."""
