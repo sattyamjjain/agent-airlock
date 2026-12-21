@@ -109,7 +109,9 @@ def _own_view(value: Any) -> memoryview | None:
     through its own ``__buffer__``; when it defines one (Python 3.12+), any failure to
     export, a ``TypeError`` or an export that is not a ``memoryview`` included, is a buffer
     that cannot be read, not "no buffer": the same object may export its bytes to a tool
-    that asks for less (``PyBUF_SIMPLE``, as ``file.write`` does).
+    that asks for less (``PyBUF_SIMPLE``, as ``file.write`` does). Such a class is asked for
+    that plain export too, and one whose two exports differ in size cannot be read: what it
+    hands a tool is not what the guard counted.
 
     Raises:
         _UnreadableBuffer: It is a buffer, but its bytes cannot be read.
@@ -134,9 +136,39 @@ def _own_view(value: Any) -> memoryview | None:
             return None
         except Exception as exc:  # an export that raised
             raise _UnreadableBuffer(type(exc).__name__) from None
+        if exports and isinstance(view, memoryview):
+            _same_plain_export(value, view)
     if not isinstance(view, memoryview):
         raise _UnreadableBuffer(f"an export that is a {type(view).__name__}")
     return view
+
+
+def _same_plain_export(value: Any, view: memoryview) -> None:
+    """Hold a class's own ``__buffer__`` to one size whatever it is asked: its export to a
+    plain request (``PyBUF_SIMPLE``, what ``file.write`` and ``socket.send`` ask) must hold
+    as many bytes as its export to ``memoryview()``'s ``PyBUF_FULL_RO``.
+
+    Raises:
+        _UnreadableBuffer: The plain export fails, is no view, or differs in size (``view``
+            is released first).
+    """
+    kind = type(value)
+    try:
+        plain = kind.__buffer__(value, 0)
+    except Exception as exc:  # noqa: BLE001 - an export that raised cannot be read
+        view.release()
+        raise _UnreadableBuffer(f"a plain export that raised {type(exc).__name__}") from None
+    try:
+        if not isinstance(plain, memoryview) or plain.nbytes != view.nbytes:
+            view.release()
+            raise _UnreadableBuffer("an export whose size depends on what is asked")
+    finally:
+        release = getattr(kind, "__release_buffer__", None)
+        if callable(release):
+            with contextlib.suppress(Exception):
+                release(value, plain)
+        if isinstance(plain, memoryview):
+            plain.release()
 
 
 def _encoding(view: memoryview) -> str:

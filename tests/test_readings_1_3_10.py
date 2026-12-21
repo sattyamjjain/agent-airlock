@@ -190,6 +190,54 @@ class _ExportsBytes:
         return DATA  # not a memoryview: memoryview() raises TypeError
 
 
+class _SizedByFlags:
+    """Exports 10 bytes when asked for format and shape (``memoryview()``) and 5 MB for a
+    plain request (``file.write``)."""
+
+    def __init__(self) -> None:
+        self.big, self.small = bytearray(5_000_000), bytearray(10)
+
+    def __buffer__(self, flags: int) -> memoryview:
+        return memoryview(self.small if flags & 0x0004 else self.big)  # PyBUF_FORMAT
+
+
+class _OneExport:
+    """Exports the same bytes whatever it is asked."""
+
+    def __init__(self, data: bytes) -> None:
+        self._data = bytearray(data)
+        self.released = 0
+
+    def __buffer__(self, flags: int) -> memoryview:
+        return memoryview(self._data)
+
+    def __release_buffer__(self, view: memoryview) -> None:
+        self.released += 1
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="a class defines __buffer__ from 3.12")
+class TestAClassWhoseExportDependsOnTheRequest:
+    """A class's own ``__buffer__`` that exports fewer bytes to ``memoryview()`` than to a
+    plain request was counted at the smaller size (round 3)."""
+
+    def test_is_refused(self) -> None:
+        value = _SizedByFlags()
+        sink = io.BytesIO()
+        sink.write(value)  # type: ignore[arg-type]
+        assert len(sink.getvalue()) == 5_000_000
+        result = EgressVolumeGuard(max_bytes_per_call=1_000).check_call(_call(url=URL, body=value))
+        assert result.rule == "egress_unreadable"
+
+    def test_one_export_is_counted(self) -> None:
+        value = _OneExport(DATA)
+        result = EgressVolumeGuard(max_bytes_per_call=1_000).check_call(_call(url=URL, body=value))
+        assert result.rule == "egress_call_bytes"
+        small = EgressVolumeGuard(max_bytes_per_call=1_000_000).check_call(
+            _call(url=URL, body=_OneExport(b"tiny"))
+        )
+        assert small.allowed
+
+
 @pytest.mark.skipif(sys.version_info < (3, 12), reason="a class defines __buffer__ from 3.12")
 class TestAClassWhoseExportFails:
     """A class defining ``__buffer__`` whose export to ``memoryview()`` fails with
