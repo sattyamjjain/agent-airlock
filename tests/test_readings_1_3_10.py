@@ -1417,6 +1417,31 @@ class TestAReloadLoadsTheBytesItsCheckSaw:
         _write(path, self.C)
         assert files().denied_tools == ["drop_db", "rm", "mkfs"]  # type: ignore[union-attr]
 
+    def test_a_first_load_that_read_other_bytes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The file changed between the first stamp and the first read, then went back: the
+        stamp taken first is not what loaded, so the bytes it names are loaded at the next
+        check."""
+        import agent_airlock.policy_file as policy_file
+
+        path = tmp_path / "policy.toml"
+        _write(path, self.A)
+        real = policy_file._read
+        armed = [True]
+
+        def read(where: Path) -> Any:
+            if armed[0]:
+                armed[0] = False
+                _write(path, self.B)  # lands between the stamp and the read
+            return real(where)
+
+        monkeypatch.setattr(policy_file, "_read", read)
+        files = PolicyFile(path, check_interval=0)
+        assert files.policy.denied_tools == ["drop_db", "rm"]
+        _write(path, self.A)  # back to the bytes the first stamp saw
+        assert files().denied_tools == ["drop_db"]  # type: ignore[union-attr]
+
     def test_a_rollback_after_a_change_during_the_load(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1576,6 +1601,21 @@ class TestAFileRewrittenBeforeEveryCheck:
         with _Rewriter(path, *(BROKEN + f"# {n}\n" for n in range(7))) as rewriter:
             seen = _calls(files, rewriter, 30, tick)
         assert seen[-1] == "refused"
+
+    def test_the_same_bytes_again_are_not_loaded_again(self, tmp_path: Path) -> None:
+        """Rewritten, touched or copied over with the bytes it was loaded from: the policy
+        in use stays the one object, with its state."""
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0)
+        loaded = files()
+        with _Rewriter(path, OPEN) as rewriter:
+            for _ in range(4):
+                rewriter.rewrite()
+                time.sleep(0.002)
+                assert files() is loaded
+        _write(path, OPEN)  # renamed over it: another inode, the same bytes
+        assert files() is loaded
 
     def test_a_wait_is_logged_once_per_change(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
