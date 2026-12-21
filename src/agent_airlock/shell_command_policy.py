@@ -5421,6 +5421,16 @@ def _wrapper(program: str) -> _Wrapper | None:
     return _WRAPPERS.get(stem if stem is not None else program)
 
 
+def _named_interpreter(word: str) -> _Interpreter | None:
+    """(1.3.10) The interpreter a program word names by a path :func:`_program` keeps
+    whole (``./venv/bin/python``), read by its file's name; None for any other word. Only
+    an interpreter's readings use it (:meth:`_Walk.command`): the word stays no wrapper, so
+    a rule for ``python`` admits no such path and its commands are judged as before."""
+    _directory, slash, name = word.rpartition("/")
+    reader = _wrapper(name) if slash and name else None
+    return reader if isinstance(reader, _Interpreter) else None
+
+
 # ------------------------------------------------------------------------------------ git
 
 _GIT_VALUE_OPTIONS = _words(
@@ -18459,16 +18469,18 @@ class _Walk:
                 self._fed_stdin,
                 self._elsewhere,
             )
-            if isinstance(wrapper, _Interpreter):
+            # (1.3.10) `./venv/bin/python $NOPE -m venv DIR`: read as the Python it names
+            interpreter = wrapper if wrapper is not None else _named_interpreter(argv[0])
+            if isinstance(interpreter, _Interpreter):
                 if (
                     marker
                     and self.find_starts is None  # find's paths start with where it looks
-                    and _marker_among_options(wrapper, argv, marker)
+                    and _marker_among_options(interpreter, argv, marker)
                 ):
                     raise _Unanalyzable(f"xargs gives {program} options from its input")
-                readings = _interpreter_values(wrapper, argv, self.values, self.arrays)
+                readings = _interpreter_values(interpreter, argv, self.values, self.arrays)
                 if any("$" in word for word in argv[1:]):
-                    self._interpreters.append((wrapper, argv, at, plain, id(argv), place))
+                    self._interpreters.append((interpreter, argv, at, plain, id(argv), place))
                     self._walked.add((place, at, _commands_key(inner), None))
                     self._readings += [(place, at, reading) for reading in readings]
             for form in _program_values(argv, self.values, self.arrays):

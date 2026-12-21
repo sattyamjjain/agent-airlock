@@ -452,3 +452,34 @@ class TestAWrapperAValueNames:
     @pytest.mark.parametrize("command", ["X=env; cd /tmp && $X python3 -m venv v", "X=nice; $X ls"])
     def test_a_harmless_command_is_allowed(self, command: str) -> None:
         assert OPEN.decide(command).verdict == "allow", command
+
+
+class TestAnInterpreterNamedByPath:
+    """An interpreter named by a path the policy keeps whole (``./venv/bin/python``) is read
+    as the interpreter its file's name is wherever its words are read with ``$`` values;
+    it stays no wrapper, so the line's own words are judged as before."""
+
+    @pytest.mark.parametrize(
+        ("command", "rule"),
+        [
+            ("./venv/bin/python $NOPE -m venv .git/hooks", "redirect .git/hooks/*"),
+            ("~/.venv/bin/python3.12 $NOPE -m venv .git/hooks", "redirect .git/hooks/*"),
+            ("./venv/bin/python $NOPE -m runpy cp a .git/hooks/x", "redirect .git/hooks/*"),
+            ("./node_modules/.bin/node $NOPE -e1", "unanalyzable"),
+            ("echo x | xargs -I@ ./venv/bin/python -m @", "unanalyzable"),
+        ],
+    )
+    def test_its_readings_are_python_s(self, command: str, rule: str) -> None:
+        _denied(command, rule, [ALLOW, OPEN])
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            ".venv/bin/python -c 1",
+            ".venv/bin/python $SCRIPT --flag x",
+            ".venv/bin/python -m pytest $ARGS",
+            "./bin/tool $NOPE -m venv .git/hooks",
+        ],
+    )
+    def test_what_python_would_run_is_allowed(self, command: str) -> None:
+        assert OPEN.decide(command).verdict == "allow", command
