@@ -391,7 +391,7 @@ class TestCli:
                     "MC_UNSET_VAR",
                 ),
                 2,
-                "MC_UNSET_VAR",
+                "named by --api-key-env",
             ),
             (
                 ("--i-accept-spend", "--budget-usd", "9", "--base-url", "https://127.0.0.1/v1"),

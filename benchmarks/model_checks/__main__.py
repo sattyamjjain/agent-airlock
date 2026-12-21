@@ -182,7 +182,9 @@ def _paid_gate(args: argparse.Namespace, arm: Arm, n_tasks: int) -> tuple[str | 
     if worst > args.budget_usd:
         return f"worst case ${worst:.2f} exceeds --budget-usd {args.budget_usd}", 3
     if not os.environ.get(args.api_key_env):
-        return f"environment variable {args.api_key_env} is not set", 2
+        # The message leaves the variable's name out: it is the operator's own flag, and a
+        # name holding "api_key" reads to CodeQL as the key itself.
+        return "the environment variable named by --api-key-env is not set", 2
     return None, 0
 
 
