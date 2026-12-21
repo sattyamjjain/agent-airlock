@@ -84,6 +84,30 @@ Every door loads the same file; no door has a `--preset` flag of its own
   change: egress meters, AP2 spend, quarantines. A guard can define `settings_key()` for
   that comparison (`QuarantineGuard` does). A reload that dropped state would reset meters
   and revive revoked grants, which fails open.
+- A call can hold the policy it resolved while a reload replaces it. Every policy of a
+  reload lineage shares one `_successor` cell naming the newest. `_adopt_state` copies the
+  old policy's buckets and revocations and only then publishes itself in that cell, in one
+  hold of the old policy's lock (old before new is the only order the two locks are held
+  in), so a new agent's bucket or a revocation taken on an older policy lands on the
+  newest too and never meets a bucket the copy has not carried yet. `standing_grant_for`
+  also reads the newest policy's revocations. State a policy creates lazily must forward
+  the same way. Door copies share the cell (`_share_state`). Only a reload joins a
+  lineage: a preset copy passes `_adopt_state(replaces=False)` and links to nothing
+  ([why](../decisions/2026-12-21-preset-copies-stay-out-of-reload-lineage.md)).
+- A policy file is read twice through a descriptor opened without blocking (a FIFO or
+  device in its place does not load) and stat'ed again; one that changed while it was read
+  is not loaded and is read again at the next check (`_ChangedWhileRead`). The stamp a
+  check compares holds the file's ctime and SHA-256 too, is taken before the first load,
+  and hashes again unless the stat is unchanged and the last hash was taken three seconds
+  or more after the file's ctime (a hash taken inside a write's tick may have missed a
+  same-size rewrite in that tick: 1 s on HFS+ and ext3). A
+  changed file loads only once it has settled (the same bytes and mode at two checks, or an
+  mtime two seconds old), or after ten seconds pending, so a fresh change takes one more
+  `check_interval`; do not drop that wait to cut the latency, and do not compare whole
+  stamps (a file rewritten before every check never settles that way)
+  ([why](../decisions/2026-12-21-policy-file-loads-a-settled-change.md)). A reload loads
+  only the bytes the settled check saw. A failed reload is tried again at every check.
+  Writers should still rename a complete file into place.
 - `schemas/policy_v1.json` is generated from guard constructors (`airlock policy check
   --schema`) and byte-diffed by a test. Regenerate it whenever a guard's constructor
   changes; that is how it gained `store_path`.
@@ -107,7 +131,9 @@ Every door loads the same file; no door has a `--preset` flag of its own
   validator gives the schema's verdicts. Before 0.13.0 the docs cited a schema nothing read.
 - `attach()` returns a copy that keeps the policy's runtime state: revoked grants, rate
   buckets, amplification ledgers. Before the fix a revoked standing grant came back to life
-  in the copy. It refuses to replace a field the policy already sets.
+  in the copy. It refuses to replace a field the policy already sets. The copy takes the
+  state as it is when the preset attaches; after that each keeps its own, and the policy
+  it was made from is not changed (no reload lineage link).
 - A new guard preset ships in `warn` mode (`tool_arg_sink_defaults`,
   `reflection_sink_defaults`), so adopting it cannot break a host on day one. A preset
   denies from the start only where legitimate use never trips it, as

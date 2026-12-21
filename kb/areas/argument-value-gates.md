@@ -297,6 +297,11 @@ out: they reach internal addresses as routine work.
 
 ## URLs: SSRF guard and endpoint policy
 
+- `SSRFEgressGuard.check` reads a `SimpleNamespace`'s attributes since 1.3.10, through its
+  instance `__dict__`, and refuses one that holds itself as unreadable. It reads that class
+  only: a subclass of it, and an instance of any other class, is the host's (a logger, a
+  connection, a client), and reading one refused calls for what the host set
+  ([why](../decisions/2026-12-21-ssrf-reads-simplenamespace-only.md)).
 - `SSRFEgressGuard` judges the resolved address, not the host string, and refuses a host
   that does not resolve. It refuses loopback, link-local, metadata, RFC 1918, CGNAT,
   multicast and IPv6 site-local
@@ -482,7 +487,20 @@ out: they reach internal addresses as routine work.
   every later run reads a stored quote back as an instruction (a review fix). Tool names
   match whatever their case.
 - Egress volume: destinations are found in nested arguments, and data in the URL counts as
-  data sent. The meter is in memory per process; a one-shot door starts every call empty,
+  data sent. A buffer (`memoryview`, `mmap`, `array.array`, `PickleBuffer`, ctypes arrays)
+  counts its bytes on top of its text and is read for a URL where the argument walk reads
+  (mappings, sequences, sets, named tuples, dataclasses, pydantic models; no other object,
+  a `SimpleNamespace` included, which is 1.4.0's plain-object work). It is sized and read
+  through its built-in type's own export, never a subclass's `__buffer__`; an object whose
+  own `__buffer__` fails to export (a `TypeError` included, or no view returned), or exports
+  a different size to a plain request than to `memoryview()`, is refused as unreadable,
+  never read as "no buffer" or counted at the smaller size; a container that also exports a buffer is
+  walked as well; `u` / `w` arrays and ctypes wide buffers
+  are read by item size. Nothing is copied whole: a buffer up to 64 KiB is read for a URL
+  as a string is, a longer one only as far as the start of its text (a view that is not
+  contiguous a few rows at a time), and refused when that
+  starts `http:` or `https:` after the blanks a client skips. One that cannot be read is
+  refused. The meter is in memory per process; a one-shot door starts every call empty,
   so meter behind a long-running `airlock serve`
   ([why](../decisions/2026-12-06-one-shot-doors-refuse-stateful-policies.md)). A call
   another gate then refuses still counts, so the budget errs low. A value the meter cannot

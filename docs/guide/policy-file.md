@@ -98,8 +98,10 @@ policy, so `chmod go-w` it.
 
 `PolicyFile(path, refs=..., check_interval=2.0, on_reload_error="keep")` is a policy
 resolver. At most every `check_interval` seconds a call checks the file's size,
-modification time and inode; on a change the new policy is built and swapped in under a
-lock. What carries over:
+modification time and inode (since 1.3.10 also its device, mode and change time, and the
+SHA-256 of its bytes, hashed again unless its stat is unchanged and the last hash was taken
+three seconds or more after its last change); on a change the new policy is built and swapped in under a lock. What
+carries over:
 
 - every guard whose settings did not change, and every guard binding whose id, tools, mode
   and settings did not, keeps its object, so sequence traces, contradiction signals, effect
@@ -113,6 +115,45 @@ A guard whose settings changed starts fresh. A file that no longer loads keeps t
 good policy and logs `policy_file_reload_failed`; with `on_reload_error="deny"` every call
 is refused until the file loads again. The first load must succeed. `PolicyFile.reload()`
 reloads at once.
+
+Since 1.3.10:
+
+- a call that resolved the policy before a reload and takes a rate-limit token or revokes
+  a standing grant after it does so on the policy that replaced it too, and a grant
+  revoked on the policy that replaced it is not granted to that call either;
+- a changed file is loaded once it has settled: when a check finds the same bytes and mode
+  as the check before (whatever its modification time or inode), or it was last modified
+  two seconds ago or more. A change made a moment ago takes effect up to one
+  `check_interval` later (with `check_interval=0`, one call later); a check that waits logs
+  `policy_file_change_pending` once per change. A change still not settled after ten
+  seconds (a file rewritten before every check) is loaded as it then is, and logged as
+  `policy_file_loading_unsettled`. The first load and `PolicyFile.reload()` are not
+  delayed. A file rewritten, touched or copied over with the bytes it was loaded from is
+  not loaded again;
+- a reload loads only the bytes the check that found the change settled saw, and records
+  them as loaded; the file is read twice and its stat checked again, and a file that
+  changed in between is not loaded and is read again at the next check;
+- a save written in place (truncated, then written) is less likely to load part-written,
+  but it still can when two checks land in the same pause of the writer, and once a cut
+  file has loaded, the complete one waits one more settle, so the cut policy is served up
+  to one `check_interval` longer than in 1.3.9. The safe way to change the file is to
+  write the new policy to another file and rename it over this one. A reload after an
+  in-place change of size logs `policy_file_rewritten_in_place`;
+- a check that finds no readable file loads nothing until a later check sees the file
+  settle, so a file removed and written again is not loaded half-written;
+- a policy file that is not a regular file (a FIFO or a device put in its place) does not
+  load, as a broken file does: the last good policy stays, or with
+  `on_reload_error="deny"` calls are refused;
+- a reload that fails is tried again at every check, so a passing read error does not
+  keep the old policy until the file changes again; with `on_reload_error="deny"` calls
+  are refused only until a check loads it. `policy_file_reload_failed` is logged once per
+  error and file, not at every check, and the next change waits to settle afresh;
+- the file is stamped before its first load, so a change made during that load is loaded
+  at the next check;
+- the doors check each call under one load of the file: the policy and the `[airlock]`
+  config a check runs under come from the same version, however often the file changes
+  while it runs. A `PolicyFile` subclass that overrides `__call__` or `config` is asked
+  through them, as in 1.3.9.
 
 ## The schema
 

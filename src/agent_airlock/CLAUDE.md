@@ -189,7 +189,12 @@ src/agent_airlock/
 ├── policy_file.py a SecurityPolicy / AirlockConfig from a TOML or JSON file (0.13.0):
 │                  values converted by exact type hint, refs only through refs=, PolicyFile
 │                  resolver reloads (state carried by SecurityPolicy._with_guards_of and
-│                  _adopt_state)
+│                  _adopt_state; since 1.3.10 a change loads once its bytes settle or after
+│                  10 s pending, a reload loads only the bytes its check saw, the stamp
+│                  holds the file's ctime and SHA-256 (a hash is reused only while the stat
+│                  is unchanged and it was taken 3 s after the ctime), a FIFO in its place
+│                  does not load, a check finding no file loads nothing unsettled,
+│                  and a failed reload is tried at every check)
 ├── schemas/       preset_v1.json and policy_v1.json (0.13.0), shipped in the wheel; the
 │                  hand validators are held to them (policy_v1 is generated:
 │                  `airlock policy check --schema`); door/v1/ (0.14.0) the wire schemas,
@@ -205,7 +210,12 @@ src/agent_airlock/
 │                  for a value that carries none
 ├── doors/         the decision as a service (0.14.0): contract.py (JSON Schema to the
 │                  signature @Airlock checks; a non-identifier property travels through
-│                  **extra under its own name and is checked in the proxy body), engine.py
+│                  **extra under its own name and is checked in the proxy body; since
+│                  1.3.10 a string `pattern` is also read as ECMA-262 reads it,
+│                  `_ecma_pattern.py`: translated for pydantic-core's linear-time engine
+│                  and matched over UTF-16 code units, an untranslatable construct refused
+│                  at build; `DecisionEngine._ecma_patterns`, which `ToolCallGate` sets
+│                  False, keeps the in-process adapters on pydantic's reading), engine.py
 │                  (DecisionEngine: one @Airlock proxy per contract whose body records the
 │                  arguments and never runs a tool; refusals reach it through
 │                  core._REFUSAL_OBSERVER, set only around one check, in _log_blocked; an
@@ -213,7 +223,12 @@ src/agent_airlock/
 │                  becomes "ask" only when every later gate passed; a door's policy copy
 │                  shares the source's lock, rate buckets, revoked grants and amplification
 │                  guard by reference, `SecurityPolicy._share_state`; it follows a
-│                  `PolicyFile`'s `[airlock]` table across reloads, `_refresh_config`, and
+│                  `PolicyFile`'s `[airlock]` table across reloads (since 1.3.10 one load per
+│                  check, `_one_reading()` over `PolicyFile._current_load()`, both private
+│                  in 1.3.x, for a `PolicyFile` or a subclass overriding neither `__call__`
+│                  nor `config`, `_reads_one_load`; `config` is a property giving that
+│                  reading's, and assigning it sets the one the engine follows, as in
+│                  1.3.9), `_refresh_config`, and
 │                  `checks_paths()` tells the hook adapters whether to read paths
 │                  themselves; the hook routes, serve and the gateway plug-ins set the call's
 │                  base directory (`_base_dir`, 1.3.10) around `check` (the hook's cwd,

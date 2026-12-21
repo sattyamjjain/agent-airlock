@@ -50,6 +50,31 @@ dropped, and so is a `$ref` outside the document, which would make a lookup fetc
 A property whose name cannot be a Python parameter (`-A`, `target-org`) keeps its name:
 policies name it as the schema does.
 
+Since 1.3.10 a string `pattern` the contract enforces is also read as JSON Schema reads it,
+as an ECMA-262 regular expression without the `u` flag, and a value must match both that
+reading and pydantic's: `\d`, `\w` and `\b` are ASCII, `\s` is ECMA-262's white space and
+line terminators, `.` matches no line terminator (`\n`, `\r`, U+2028, U+2029), and a
+character outside the Basic Multilingual Plane counts as two UTF-16 code units. A pattern
+using a construct the check cannot read as ECMA-262 does refuses the tool's schema, whether
+or not the contract is strict, and the log line `door_contract_refused` names the
+construct: a lookahead or lookbehind, a backreference, `\p{..}` (literal text without the
+`u` flag), `(?` syntax such as `(?i)` or `(?P<name>...)`, `\A`, `\z` or `\Z`, any other
+escaped letter ECMA-262 reads as the letter (`\a`, `\e`, `\U...`), `\x{..}` or `\u{..}`, a
+`[` inside a class (`[[:alpha:]]`), an unescaped `{` that is no quantifier to ECMA-262
+(`a{1, 2}`, which pydantic reads as a count), or a quantifier with nothing to repeat (`^*`,
+`a++`). A pattern sits where the contract does not enforce it when a non-strict contract
+drops the keyword around it (a `pattern` beside a `$ref`, inside `allOf`, in a schema-valued
+`additionalProperties`, `patternProperties` or `propertyNames`): it is not read there,
+as in 1.3.9, and a strict contract refuses those keywords.
+
+The in-process framework adapters that decide through a `ToolCallGate` (LlamaIndex, Agno,
+Haystack, DSPy, Strands Agents, Semantic Kernel, Microsoft Agent Framework) read a pattern
+as pydantic does only, as in 1.3.9: a Python tool's schema is the one pydantic generated
+from its annotations, and the tool validates its arguments with pydantic's reading. An MCP
+server's own schema that such an adapter hands on (Strands' hooks, Agno's MCP toolkit,
+Haystack's `MCPTool`, DSPy's `Tool.from_mcp_tool`) is read the same way in 1.3.10;
+reading those as ECMA-262 is planned for 1.4.0.
+
 Since 1.3.6 `const` and `enum` compare the JSON values the tool receives (`enum: [1]`
 does not admit `true`, `const: 0` does not admit `false`), and a `const` or `enum` on the
 arguments object itself applies. A keyword in a schema with no `type` applies to the JSON

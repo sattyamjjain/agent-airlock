@@ -101,6 +101,16 @@ like every other ([why](../decisions/2026-12-20-logs-created-owner-only.md)).
 - SIGHUP and a changed file reload the policy, including its `[airlock]` table. Before the
   0.14.0 review a reload kept the old filesystem and network settings while logging that it
   had reloaded. Rate limits stay shared per policy.
+- A check reads a policy file once (`DecisionEngine._one_reading` over
+  `PolicyFile._current_load`): its policy, the config its proxies are built under and, for
+  a hook, whether paths are anchored and the door's own path readings all come from one
+  load, never from two versions. `engine.config` inside a reading is that reading's; the
+  engine follows only the newest load. A `PolicyFile` subclass that overrides `__call__` or
+  `config` (`_reads_one_load` compares both with `inspect.getattr_static`) is read through
+  them, as in 1.3.9: it may narrow the policy per call or give its own config, and the one
+  load would skip both. Assigning `engine.config` works as in 1.3.9: it holds
+  until the file loads another `[airlock]` table, never replaces a config passed to the
+  engine, and drops the cached proxies.
 - Every verdict carries `policy_digest` and `input_digest`.
 - `DecisionEngine.warm()` runs the startup-hook walk before serve prints "listening", so the
   first call does not pay it (24 ms of a 36 ms first call, measured 2026-12-08).
@@ -325,6 +335,24 @@ namespace package.
   pins, door-vector replay, and a docs row naming its gaps.
 - A new CVE fixture joins the door vectors only through a `Spec` in the exporter and
   `--write` (`tests/CLAUDE.md`).
+- A schema's `pattern` is read as ECMA-262 reads it without the `u` flag
+  (`doors/_ecma_pattern.py`) on top of pydantic's own check, so a change there can only
+  refuse more. The translation targets pydantic-core's linear-time engine; a construct it
+  cannot translate exactly refuses the schema when the contract is built, strict or not,
+  never dropped ([why](../decisions/2026-12-21-door-patterns-read-as-ecma-262.md)). A
+  pattern of one counted repetition among single units is checked by length
+  (`_uncounted`), so a long length cap builds where pydantic's own reading builds; the
+  decision lists the counts that still refuse a schema. Check a
+  change against Node's `RegExp` without the `u` flag (the `TestAgainstNode` differential).
+  This holds for every door whose schema comes from a client. The in-process adapters on
+  `ToolCallGate` set `DecisionEngine._ecma_patterns = False` and read a pattern as pydantic
+  does only, as in 1.3.9: a Python tool's schema is pydantic's own, from its annotations,
+  and the tool validates with pydantic's reading; an MCP server's schema such an adapter
+  hands on is read the same way until 1.4.0. A pattern inside a keyword a non-strict
+  contract drops is not read at all.
+- A new door path that reads the policy or `engine.config` around a check runs inside the
+  check's `_one_reading()`. It and `PolicyFile._current_load()` stay private in 1.3.x;
+  making them public belongs in a minor release (`RELEASES.md`).
 - Never add a capability claim for a host unless a test, or a dated live run, backs it
   ([claims](claims-docs-and-standards.md)).
 - Ask Sattyam before adding a kill-switch listener to serve or hooks, an Airlock gateway, a
