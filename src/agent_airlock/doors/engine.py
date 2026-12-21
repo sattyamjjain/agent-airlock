@@ -446,6 +446,11 @@ class DecisionEngine:
             lists. False, for an in-process adapter that hands each call the tool's
             declarations (``check(tags=)``, ``integrations._engine_hooks.ToolCallGate``),
             applies both as ``@Airlock`` does: neither is refused nor warned of.
+        rechecks_asked_calls: The caller checks a call answered ``ask`` again before it runs
+            it (``ToolCallGate``: Strands' interrupt resumes through ``check()``), so the
+            effect guard's record of an asked call is given back and the re-check is a
+            first attempt. False, the default: a door's host asks the person and runs the
+            tool without another check, so the record stays and a replay is refused.
 
     Raises:
         DoorPolicyError: With ``refuse_at_start`` (and ``tags_unseen``, for a setting), the
@@ -481,9 +486,11 @@ class DecisionEngine:
         _runs: RunStore | None = None,
         refuse_at_start: bool = True,
         tags_unseen: bool = True,
+        rechecks_asked_calls: bool = False,
     ) -> None:
         self._source = policy
         self._tags_unseen = tags_unseen
+        self._rechecks_asked = rechecks_asked_calls
         # A policy given as is, or a PolicyFile's last load, is judged here, so a door never
         # starts under what it refuses and says at once what it does not apply; another
         # resolver's policy, and a later one, per call (check()). Only a PolicyFile's .policy
@@ -634,6 +641,7 @@ class DecisionEngine:
                 # than fail to build.
                 refuse_at_start=False,
                 tags_unseen=self._tags_unseen,
+                rechecks_asked_calls=self._rechecks_asked,
             )
         finally:
             _SHARED_NOTICE.reset(token)
@@ -1244,9 +1252,11 @@ class DecisionEngine:
             raise
         if verdict.decision == "allow" and effect is not None and call_id is not None:
             self._runs.keep_effect(call.agent_id, session, call_id, _Admitted(effect))
-        elif verdict.decision != "allow":
-            # Asked or refused after the gates: the call has not run, so a retry under its
-            # tool_call_id is a first attempt.
+        elif verdict.decision == "deny" or self._rechecks_asked:
+            # Refused after the gates, or asked of a caller that checks the call again
+            # before it runs it: the call has not run, so a retry under its tool_call_id is
+            # a first attempt. A door's host asks the person and runs the tool with no
+            # second check, so an asked call keeps its record and its replay is refused.
             _give_back(effect)
         return verdict
 

@@ -411,6 +411,12 @@ class TestEveryEngineKeepsItsSettings:
             SecurityPolicy(allowed_tools=["*"]), state_dir=tmp_path / "adapter", tags_unseen=False
         )
         assert adapter.without_deferral()._tags_unseen is False
+        rechecking = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"]),
+            state_dir=tmp_path / "rechecking",
+            rechecks_asked_calls=True,
+        )
+        assert rechecking.without_deferral()._rechecks_asked is True
         assert set(inspect.signature(DecisionEngine).parameters) == {
             "policy",
             "config",
@@ -423,6 +429,7 @@ class TestEveryEngineKeepsItsSettings:
             "door_session_guards",
             "_runs",
             "tags_unseen",
+            "rechecks_asked_calls",
             # Not carried: the sibling, built lazily, never refuses at start; it refuses each
             # call while the policy sets what no door applies (test_unapplied_policy_refused).
             "refuse_at_start",

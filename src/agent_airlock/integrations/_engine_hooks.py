@@ -73,7 +73,9 @@ class ToolCallGate:
         strict_contracts: Refuse a tool whose schema uses a keyword the contract cannot
             enforce (the default), rather than drop the keyword.
         defer_to_host: Answer an escalation with no approver ``ask`` (the adapter asks a
-            person). False, the default, has the engine refuse it.
+            person). False, the default, has the engine refuse it. An adapter that answers
+            ``ask`` checks the call again before it runs it (Strands' interrupt resumes
+            through :meth:`check`), so the engine gives an asked call's effect record back.
     """
 
     def __init__(
@@ -101,6 +103,8 @@ class ToolCallGate:
             # gates that read them (data_flow_policy, capability_policy) apply as @Airlock
             # applies them, where a door refuses or warns of them.
             tags_unseen=False,
+            # A call answered ask is checked again on resume, not run as asked.
+            rechecks_asked_calls=True,
         )
 
     @property

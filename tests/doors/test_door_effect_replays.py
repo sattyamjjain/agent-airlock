@@ -145,13 +145,45 @@ class TestACallThatDidNotRun:
         assert _says(engine, "c7", schema=listed) == "contract"
         assert _says(engine, "c7", schema=listed, arguments={"to": "a"}) == "allow"
 
-    def test_asked_about_is_asked_again(self, tmp_path: Path) -> None:
+    def test_asked_about_by_a_door_keeps_its_record(self, tmp_path: Path) -> None:
+        guard = EffectGuard()
+        policy = SecurityPolicy(
+            allowed_tools=["*"],
+            escalate_tools={"send_email": "a person approves sends"},
+            effect_guard=guard,
+        )
+        engine = _engine(tmp_path, policy)
+        assert _says(engine, "k1") == "ask"
+        assert len(guard.store._records) == 1  # type: ignore[attr-defined]
+        # The host asked the person and ran the tool: a replay is refused.
+        assert _says(engine, "k1") == "door_replay_not_admitted"
+
+    def test_asked_about_through_the_hook_door_keeps_its_record(self, tmp_path: Path) -> None:
+        policy = SecurityPolicy(
+            allowed_tools=["*"],
+            escalate_tools={"Bash": "a person approves shell commands"},
+            effect_guard=EffectGuard(),
+        )
+        engine = _engine(tmp_path, policy)
+        payload = {
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_input": {"command": "make deploy"},
+            "session_id": "S",
+            "tool_use_id": "toolu_01",
+            "cwd": "/w",
+        }
+        first = decide_hook(engine, HOSTS["claude-code"], payload)
+        assert first.exit_code == 0 and '"ask"' in first.stdout
+        assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 2
+
+    def test_asked_about_by_an_engine_that_rechecks_is_asked_again(self, tmp_path: Path) -> None:
         policy = SecurityPolicy(
             allowed_tools=["*"],
             escalate_tools={"send_email": "a person approves sends"},
             effect_guard=EffectGuard(),
         )
-        engine = _engine(tmp_path, policy)
+        engine = _engine(tmp_path, policy, rechecks_asked_calls=True)
         assert _says(engine, "k1") == "ask"
         assert _says(engine, "k1") == "ask"
 
