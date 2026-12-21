@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import pickle
 import threading
 from collections.abc import Mapping
@@ -210,6 +211,17 @@ class _NoPathIn:
         return (not met, "a path in a refused place" if met else "")
 
 
+@dataclass
+class _OnlyUnder:
+    """A policy evaluator that allows only ``paths`` facts under ``root``."""
+
+    root: Path
+
+    def decide(self, facts: Mapping[str, Any]) -> tuple[bool, str]:
+        outside = [p for p in facts["paths"] if not p.startswith(f"{self.root}/")]
+        return (not outside, f"outside {self.root}: {outside}")
+
+
 def _policy_engine(tmp_path: Path, paths_policy: bool) -> DecisionEngine:
     """A ``paths`` rule; with ``paths_policy``, a filesystem policy whose roots hold both the
     agent's directory and the door's, so only the rule can refuse."""
@@ -244,6 +256,64 @@ class TestAPolicyEngineReadsAPathWhereTheHostOpensIt:
         engine = _policy_engine(tmp_path, False)
         assert _exit(engine, _mcp({"path": "docs/a.txt"}, None)) == 2
         assert _exit(engine, _mcp({"path": str(work / "docs" / "a.txt")}, None)) == 0
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            " out/secret.txt",
+            "\ufeffout/secret.txt",
+            "out/secret.txt\n",
+            " ../outside/secret.txt",
+            "file:out/secret.txt",
+            "file:///etc/passwd",
+            "file://localhost/etc/passwd",
+            "~/secret.txt",
+        ],
+    )
+    @pytest.mark.parametrize("shape", ["top", "nested"])
+    def test_every_form_a_tool_opens(
+        self, tmp_path: Path, work: Path, value: str, shape: str
+    ) -> None:
+        # a host that trims opens ``out/secret.txt``; a file: reader the URI's path; a tool
+        # that does not expand ``~`` opens ``~/secret.txt`` under its own directory
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "secret.txt").write_text("s\n")
+        (work / "out").symlink_to(outside)
+        (work / "~").symlink_to(outside)
+        binding = GuardBinding(ExternalPolicyGuard(_OnlyUnder(work)), tools=("*",))
+        engine = _engine(tmp_path, None, guards=(binding,))
+        arguments = {"path": value} if shape == "top" else {"opts": {"path": value}}
+        assert _exit(engine, _mcp(arguments, work)) == 2
+
+    @pytest.mark.parametrize("value", ["docs/a.txt", " docs/a.txt", "~/x.txt", "file:/x"])
+    def test_a_form_inside_is_allowed(self, tmp_path: Path, work: Path, value: str) -> None:
+        binding = GuardBinding(ExternalPolicyGuard(_OnlyUnder(work)), tools=("*",))
+        engine = _engine(tmp_path, None, guards=(binding,))
+        allowed = value != "file:/x"  # the URI names /x
+        assert (_exit(engine, _mcp({"path": value}, work)) == 0) is allowed
+
+    @pytest.mark.parametrize("host", ["claude-code", "amp"])
+    def test_with_no_working_directory_the_refusal_says_so(
+        self, tmp_path: Path, work: Path, host: str
+    ) -> None:
+        from agent_airlock._base_dir import RELATIVE_PATH_HINT
+
+        engine = _policy_engine(tmp_path, False)
+        payload = _mcp({"path": "docs/a.txt"}, None)
+        if host == "amp":
+            payload = {"hook_event_name": "tool.call", "tool": "mcp__srv__t",
+                       "input": {"path": "docs/a.txt"}}  # fmt: skip
+        answer = decide_hook(engine, HOSTS[host], payload)
+        assert answer.exit_code == 2
+        assert RELATIVE_PATH_HINT in answer.stderr + answer.stdout
+        assert "could not decide" not in answer.stderr + answer.stdout
+
+    def test_a_shadow_policy_still_refuses_it(self, tmp_path: Path, work: Path) -> None:
+        binding = GuardBinding(ExternalPolicyGuard(_NoPathIn("/.ssh/")), tools=("*",))
+        engine = _engine(tmp_path, None, guards=(binding,), enforcement="shadow")
+        assert _exit(engine, _mcp({"path": "docs/a.txt"}, None)) == 2
+        assert _exit(engine, _mcp({"path": "lnk/config"}, work)) == 0  # shadowed, as before
 
 
 class TestStepThreeReadsARelativePathUnderTheWorkingDirectory:
@@ -371,7 +441,31 @@ class TestTheReadersOfABaseDirectory:
             checked_facts(call)
         guard = ExternalPolicyGuard(_NoPathIn("/nowhere/"))
         with reading_under(""):
-            assert not guard.check_call(call).allowed
+            refused = guard.check_call(call)
+        assert (refused.allowed, refused.rule, refused.retryable) == (False, "relative_path", True)
+
+    def test_every_form_of_a_path_is_a_fact(self, work: Path) -> None:
+        from agent_airlock._base_dir import reading_under
+        from agent_airlock.policy_engines import checked_facts
+
+        def facts(value: str) -> dict[str, Any]:
+            call = GuardCall(tool="t", arguments={"path": value}, session_id=None, metadata={})
+            return checked_facts(call)
+
+        home = str(work / "home")
+        with reading_under(str(work)):
+            assert facts(" docs/a.txt")["paths"] == [
+                str(work / " docs" / "a.txt"), str(work / "docs" / "a.txt")
+            ]  # fmt: skip
+            uri = facts("file:///etc/passwd")
+            assert os.path.realpath("/etc/passwd") in uri["paths"]
+            assert uri["schemes"] == ["file"]
+            assert facts("~/x")["paths"] == sorted([f"{home}/x", str(work / "~" / "x")])
+        # outside a door: a ~ path expanded only, a file: URI's path, as before 1.3.10 bar it
+        assert facts("~/x")["paths"] == [f"{home}/x"]
+        assert os.path.realpath("/etc/passwd") in facts("file:///etc/passwd")["paths"]
+        with reading_under(str(work)), pytest.raises(ValueError, match="relative file: URI"):
+            facts("file:docs/a.txt")
 
     def test_a_write_lease(self, work: Path) -> None:
         from agent_airlock._base_dir import reading_under

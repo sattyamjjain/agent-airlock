@@ -27,7 +27,31 @@ from dataclasses import dataclass
 
 from .exceptions import AirlockError
 
-__all__ = ["BaseDirectory", "NoBaseDirectory", "current_base", "reading_under", "under_base"]
+__all__ = [
+    "RELATIVE_PATH_HINT",
+    "TRIM",
+    "BaseDirectory",
+    "NoBaseDirectory",
+    "current_base",
+    "reading_under",
+    "trimmed",
+    "under_base",
+]
+
+#: The fix hint of every refusal of a relative path no directory was named for.
+RELATIVE_PATH_HINT = (
+    "This path is relative and the call names no working directory to read it from; "
+    "use an absolute path"
+)
+
+# (1.3.9) What a host that trims a path drops from its ends: every character Python counts
+# as whitespace (none lies past U+3000) and U+FEFF, which JavaScript's trim() drops too.
+TRIM = "".join(char for char in map(chr, range(0x3001)) if char.isspace()) + "\ufeff"
+
+
+def trimmed(text: str) -> str:
+    """``text`` as a host that trims a path reads it (:data:`TRIM`)."""
+    return text.strip(TRIM)
 
 
 @dataclass(frozen=True)

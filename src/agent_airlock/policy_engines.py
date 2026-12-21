@@ -10,8 +10,12 @@ differently from the tool), but **checked facts**, normalised by Airlock first:
   resolved (``~``, ``..`` and symlinks), so ``/srv/data/../../etc/passwd`` arrives as
   ``/etc/passwd``. A relative path resolves under the call's base directory, the directory
   a door's host opens it in (``_base_dir``, 1.3.10), and the call is refused when the host
-  named none; with no base directory set (``@Airlock`` in process) it resolves against
-  this process's working directory;
+  named none (rule ``relative_path``); with no base directory set (``@Airlock`` in
+  process) it resolves against this process's working directory. Since 1.3.10 each value
+  is a fact in every form a tool may open it in: as written; trimmed of the whitespace and
+  U+FEFF a host that trims it drops; the path a ``file:`` URI names (a relative one is
+  refused: a tool may open it in more than one place), the URI's scheme being a fact too;
+  and a ``~`` path both expanded and, under a base directory, as written there;
 - ``hosts``: the lower-cased host of every http(s) URL anywhere in the arguments (URL
   objects too), read as every common parser reads it (``_url_host``), so a policy compares
   hosts, not URL strings. Since 1.3.8 a host clients read as another name than it is
@@ -57,7 +61,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from ._arg_walk import iter_argument_values, path_text, url_text
-from ._base_dir import under_base
+from ._base_dir import RELATIVE_PATH_HINT, NoBaseDirectory, current_base, trimmed, under_base
 from ._url_host import (
     UnreadableURL,
     host_spellings,
@@ -68,6 +72,7 @@ from ._url_host import (
     whatwg_ipv4,
     whatwg_trimmed,
 )
+from .core import _file_uri_path
 from .guards import GuardCall, GuardResult
 
 __all__ = [
@@ -133,12 +138,45 @@ def _fact_host(url: str) -> str | None:
     return host
 
 
+def _path_facts(text: str) -> list[str]:
+    """(1.3.10) Every place a tool may open the path ``text``, resolved: as written; as a
+    host that trims it reads it (``_base_dir.trimmed``); the path a ``file:`` URI names,
+    and the URI as written; a ``~`` path expanded and, when the call has a base directory,
+    as written under it. A relative one is read under the call's base directory
+    (:func:`~agent_airlock._base_dir.under_base`).
+
+    Raises:
+        UnreadableURL: A relative ``file:`` URI, which a tool may open in more than one
+            place.
+        NoBaseDirectory: A relative reading, and the call's host named no directory.
+    """
+    facts: list[str] = []
+    for form in dict.fromkeys((text, trimmed(text))):
+        if not form:
+            continue
+        uri = _file_uri_path(form)
+        if uri is not None:
+            if not os.path.isabs(uri):
+                raise UnreadableURL(
+                    "a relative file: URI, which a tool may open in more than one place"
+                )
+            facts.append(os.path.realpath(uri))
+        expanded = os.path.expanduser(form)
+        facts.append(os.path.realpath(under_base(expanded)))
+        if expanded != form and current_base() is not None:
+            facts.append(os.path.realpath(under_base(form)))  # a tool that does not expand ~
+    return facts
+
+
 def checked_facts(call: GuardCall) -> dict[str, Any]:
     """What a policy decides on: the call's tool, caller and arguments, with paths resolved
     and URL hosts parsed (see the module docstring).
 
     Raises:
-        UnreadableURL: A URL whose host cannot be read the way a client would read it.
+        UnreadableURL: A URL whose host cannot be read the way a client would read it, or
+            (1.3.10) a relative ``file:`` URI in a path argument.
+        NoBaseDirectory: (1.3.10) A relative path, and the call's host named no directory
+            to read it under (``_base_dir``).
         ArgumentNestingError: Input nested too deep, or holding itself.
     """
     arguments = {str(getattr(k, "key", k)): v for k, v in call.arguments.items()}
@@ -149,6 +187,7 @@ def checked_facts(call: GuardCall) -> dict[str, Any]:
     for leaf in iter_argument_values(call.arguments):
         value = leaf.value
         role = roles.get(leaf.argument)
+        is_path = role == "path" or (role is None and _PATH_NAME.search(leaf.key) is not None)
         url = url_text(value) if not isinstance(value, str) else str.__str__(value)
         if url is None and isinstance(value, bytes | bytearray):
             # (1.3.8) a URL in bytes (a memoryview is walked as its bytes) is a URL fact too:
@@ -163,7 +202,9 @@ def checked_facts(call: GuardCall) -> dict[str, Any]:
                 host = _fact_host(url)
                 if host is not None:
                     hosts.append(host)
-                continue
+                if not (is_path and scheme == "file"):
+                    continue
+                # (1.3.10) a file: URI in a path argument names a path, a fact too
             # (1.3.8) a URL a WHATWG client reads that the reading above does not: one
             # after a leading control character or space (`\x01http://...`), or a web scheme
             # with no `//` (`http:169.254.169.254/`, `ws:127.0.0.1/`). Its scheme is a fact,
@@ -179,12 +220,12 @@ def checked_facts(call: GuardCall) -> dict[str, Any]:
                     if host is not None:
                         hosts.append(host)
         path = value if isinstance(value, str) else path_text(value)
+        if path is None and isinstance(url, str) and _file_uri_path(url) is not None:
+            path = url  # a file: URL object
         if not path:
             continue
-        if role == "path" or (role is None and _PATH_NAME.search(leaf.key)):
-            # (1.3.10) a relative path under the call's base directory, where its host
-            # opens it; refused (NoBaseDirectory) when the host named none
-            paths.append(os.path.realpath(under_base(os.path.expanduser(path))))
+        if is_path:
+            paths.extend(_path_facts(path))
         elif role == "url":
             raise UnreadableURL(f"{leaf.path} is declared a URL but is not one Airlock can read")
     return {
@@ -323,6 +364,17 @@ class ExternalPolicyGuard:
     def check_call(self, call: GuardCall) -> GuardResult:
         try:
             allowed, reason = self.evaluator.decide(checked_facts(call))
+        except NoBaseDirectory as exc:
+            # (1.3.10) a relative path its host named no directory for: the model can retry
+            # with an absolute one; refused under a shadow-mode policy too (unreadable input)
+            return GuardResult.deny(
+                "relative_path",
+                "A path in this call is relative, and the call names no working directory "
+                "to read it from, so it is refused.",
+                detail=f"{self.name}: {exc}",
+                fix_hints=(RELATIVE_PATH_HINT,),
+                retryable=True,
+            )
         except Exception as exc:  # noqa: BLE001 - a policy that cannot decide never allows
             return GuardResult.deny(
                 "policy_unevaluable",

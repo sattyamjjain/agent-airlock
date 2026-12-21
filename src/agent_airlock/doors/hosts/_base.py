@@ -20,6 +20,7 @@ from importlib import resources
 from typing import Any, ClassVar
 
 from ..._arg_walk import ArgumentValue
+from ..._base_dir import trimmed as _trimmed
 from ..._log import structlog
 from ...core import _file_uri_path, _filesystem_path, _looks_like_path
 from ...exceptions import AirlockError
@@ -236,15 +237,6 @@ def _relative_path_argument(key: str, value: Any, role: Any) -> bool:
     if isinstance(value, list):
         return any(_relative(item) and _looks_like_path(key, item) for item in value)
     return _relative(value) and _looks_like_path(key, value)
-
-
-# (1.3.9) What a host that trims a path drops from its ends: every character Python counts
-# as whitespace (none lies past U+3000) and U+FEFF, which JavaScript's trim() drops too.
-_TRIM = "".join(char for char in map(chr, range(0x3001)) if char.isspace()) + "\ufeff"
-
-
-def _trimmed(text: str) -> str:
-    return text.strip(_TRIM)
 
 
 # (1.3.9) The walker stops here: the value gates refuse input nested deeper than 32.

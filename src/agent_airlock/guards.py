@@ -456,6 +456,8 @@ UNDECIDABLE_REASONS = frozenset(
         "unreadable_host",
         "egress_unreadable",
         "policy_unevaluable",
+        # (1.3.10) a relative path whose host named no directory to read it under
+        "relative_path",
     }
 )
 

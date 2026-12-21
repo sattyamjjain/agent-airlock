@@ -1075,10 +1075,10 @@ class TestAPathIsReadTrimmedAtBothEnds:
         assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 2
 
     def test_the_trimmed_characters_are_every_whitespace_and_the_mark(self) -> None:
-        from agent_airlock.doors.hosts import _base
+        from agent_airlock import _base_dir
 
         expected = {chr(c) for c in range(0x110000) if chr(c).isspace()} | {"\ufeff"}
-        assert set(_base._TRIM) == expected
+        assert set(_base_dir.TRIM) == expected
 
 
 def _unparsable_door(tmp_path: Path, ssrf: bool) -> tuple[DecisionEngine, Path]:

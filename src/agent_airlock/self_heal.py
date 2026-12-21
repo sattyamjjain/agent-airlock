@@ -14,6 +14,7 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
+from ._base_dir import RELATIVE_PATH_HINT
 from ._log import structlog
 from ._pq import PQ_KEY_EXCHANGE_GROUPS
 from .validator import GhostArgumentError, format_validation_error
@@ -1055,10 +1056,7 @@ _STATIC_PATH_FIX_HINTS: dict[str, list[str]] = {
         "This path does not exist; check the name",
     ],
     # (1.3.10) a door's host named no working directory to read a relative path under
-    "relative_path": [
-        "This path is relative and the call names no working directory to read it from; "
-        "use an absolute path",
-    ],
+    "relative_path": [RELATIVE_PATH_HINT],
 }
 
 
