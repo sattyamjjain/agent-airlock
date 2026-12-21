@@ -342,6 +342,19 @@ def _rebuilt(source: SecurityPolicy, **changes: Any) -> SecurityPolicy:
     return copy
 
 
+def _as_frozen(source: SecurityPolicy, copy: SecurityPolicy) -> bool:
+    """Whether ``copy``, built from ``source`` by :func:`_rebuilt`, still stands for it on
+    the freeze: both verify, or neither does. A frozen ``source`` changed since the copy
+    was built (or put back since) needs a copy built anew."""
+    if not source.is_frozen():
+        return True
+    try:
+        source.verify_frozen()
+    except PolicyMutationError:
+        return copy._frozen_digest is None or copy._frozen_digest.startswith(_CHANGED_AFTER_FREEZE)
+    return not (copy._frozen_digest or "").startswith(_CHANGED_AFTER_FREEZE)
+
+
 def default_state_dir() -> Path:
     """Where a door keeps its audit log and pins: created owner-only on first use."""
     configured = os.environ.get("AIRLOCK_STATE_DIR")
@@ -723,6 +736,9 @@ class DecisionEngine:
         class, its freeze, a change since ``freeze()`` still refused), sharing the source's
         runtime state by reference (``SecurityPolicy._share_state``), so a resolver that
         alternates between policies, or a reloaded one, never hands a call a fresh bucket.
+        A frozen source is verified at each call, as ``@Airlock`` verifies it: a change
+        since ``freeze()`` made after the copy was built is refused in a copy built anew
+        (``frozen_policy_digest``), not decided by the copy built before it.
 
         Raises:
             DoorPolicyError: ``source`` is a subclass whose constructor does not take
@@ -731,10 +747,10 @@ class DecisionEngine:
         """
         if source.approver is not None or not self._defer_to_host:
             return source
+        entry = self._derived.get(id(source))
+        if entry is not None and entry[0]() is source and _as_frozen(source, entry[1]):
+            return entry[1]
         with self._lock:
-            entry = self._derived.get(id(source))
-            if entry is not None and entry[0]() is source:
-                return entry[1]
             derived = _rebuilt(source, approver=_DeferToHost())
             self._derived = {k: v for k, v in self._derived.items() if v[0]() is not None}
             self._derived[id(source)] = (weakref.ref(source), derived)

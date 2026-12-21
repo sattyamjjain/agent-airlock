@@ -1433,6 +1433,27 @@ class TestAFrozenPolicyChangedAfterFreeze:
         refused = engine.check(_request())
         assert (refused.decision, refused.rule_id) == ("deny", "frozen_policy_digest")
 
+    @pytest.mark.parametrize("defer_to_host", [True, False])
+    def test_a_door_refuses_a_change_after_its_first_call(
+        self, tmp_path: Path, defer_to_host: bool
+    ) -> None:
+        frozen = SecurityPolicy(allowed_tools=["*"], denied_tools=["send_email"]).freeze()
+        engine = DecisionEngine(frozen, state_dir=tmp_path / "state", defer_to_host=defer_to_host)
+        assert engine.check(_request("read")).decision == "allow"
+        frozen.denied_tools.clear()
+        for tool in ("read", "send_email"):
+            refused = engine.check(_request(tool))
+            assert (refused.decision, refused.rule_id) == ("deny", "frozen_policy_digest")
+        frozen.denied_tools.append("send_email")  # put back: the digest verifies again
+        assert engine.check(_request("read")).decision == "allow"
+        assert engine.check(_request("send_email")).decision == "deny"
+
+    def test_an_unchanged_frozen_policy_keeps_its_copy(self, tmp_path: Path) -> None:
+        frozen = SecurityPolicy(allowed_tools=["*"]).freeze()
+        engine = DecisionEngine(frozen, state_dir=tmp_path / "state")
+        first = engine._with_deferral(frozen)
+        assert engine._with_deferral(frozen) is first
+
     def test_an_unchanged_frozen_policy_still_verifies(self, tmp_path: Path) -> None:
         frozen = SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy()).freeze()
         stripped, _ = engine_module._without_unapplied(frozen)
