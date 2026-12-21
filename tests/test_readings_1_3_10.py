@@ -813,16 +813,18 @@ class TestAFileReadWhileItChanges:
     ) -> None:
         """The first read of ``path`` returns what ``change`` gives, the file being changed
         under it, as a writer does while a reader reads."""
-        real = Path.read_bytes
+        import agent_airlock.policy_file as policy_file
+
+        real = policy_file._read_bytes
         first = [True]
 
-        def read_bytes(self: Path) -> bytes:
-            if self == path and first[0]:
+        def read_bytes(where: Path) -> bytes:
+            if where == path and first[0]:
                 first[0] = False
                 return change()
-            return real(self)
+            return real(where)
 
-        monkeypatch.setattr(Path, "read_bytes", read_bytes)
+        monkeypatch.setattr(policy_file, "_read_bytes", read_bytes)
 
     def test_a_mix_of_two_versions_is_not_loaded(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -941,16 +943,18 @@ def _denies_deploy(files: PolicyFile) -> bool:
 
 def _failing_reads(monkeypatch: pytest.MonkeyPatch, path: Path, times: int) -> None:
     """The next ``times`` loads of ``path`` fail to read it, as a busy process does."""
-    real = Path.read_bytes
+    import agent_airlock.policy_file as policy_file
+
+    real = policy_file._read_bytes
     left = [times]
 
-    def read_bytes(self: Path) -> bytes:
-        if self == path and left[0]:
+    def read_bytes(where: Path) -> bytes:
+        if where == path and left[0]:
             left[0] -= 1
             raise OSError(errno.EMFILE, "Too many open files")
-        return real(self)
+        return real(where)
 
-    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    monkeypatch.setattr(policy_file, "_read_bytes", read_bytes)
 
 
 class TestAFailedReloadIsTriedAgain:
@@ -1146,6 +1150,47 @@ class TestHashingAtACheck:
             handle.write(TIGHT)
         os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
         assert _denies_deploy(files)
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no FIFOs here")
+class TestAFileThatIsNotRegular:
+    """A FIFO put in the policy file's place: the load opened it for reading and blocked,
+    holding ``PolicyFile``'s lock, so every call hung. It is refused as a file that does not
+    load (1.3.10 round 2; the hang predates 1.3.10)."""
+
+    def _fifo_in_place(self, tmp_path: Path, mode: str) -> PolicyFile:
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0, on_reload_error=mode)  # type: ignore[arg-type]
+        path.unlink()
+        os.mkfifo(path, 0o600)
+        return files
+
+    def _within(self, files: PolicyFile, seconds: float = 3.0) -> list[str]:
+        out: list[str] = []
+        thread = threading.Thread(target=lambda: out.append(_served(files)), daemon=True)
+        thread.start()
+        thread.join(seconds)
+        if thread.is_alive():  # free the reader stuck in open() or read()
+            with contextlib.suppress(OSError):
+                os.close(os.open(files.path, os.O_WRONLY | os.O_NONBLOCK))
+            thread.join(seconds)
+        return out
+
+    def test_the_last_good_policy_is_kept(self, tmp_path: Path) -> None:
+        files = self._fifo_in_place(tmp_path, "keep")
+        assert self._within(files) == ["open"]
+        assert files._broken
+
+    def test_refused_under_deny(self, tmp_path: Path) -> None:
+        files = self._fifo_in_place(tmp_path, "deny")
+        assert self._within(files) == ["refused"]
+
+    def test_a_load_refuses_it(self, tmp_path: Path) -> None:
+        path = tmp_path / "policy.toml"
+        os.mkfifo(path, 0o600)
+        with pytest.raises(PolicyFileError, match="not a regular file"):
+            load_policy_file(path)
 
 
 class TestAModeChangeAlone:

@@ -290,6 +290,29 @@ def _stamp(info: os.stat_result) -> tuple[int, int, int, int, int, int]:
     )
 
 
+def _read_bytes(path: Path) -> bytes:
+    """The bytes of the regular file at ``path``, read through a descriptor opened without
+    blocking (1.3.10): a FIFO or a device put in its place is refused, not waited on with
+    ``PolicyFile``'s lock held. At most ``MAX_FILE_BYTES + 1`` bytes are read.
+
+    Raises:
+        OSError: It cannot be opened or read.
+        PolicyFileError: It is not a regular file.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    handle = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(handle).st_mode):
+            raise PolicyFileError(f"{path}: not a regular file")
+        chunks, left = [], MAX_FILE_BYTES + 1
+        while left > 0 and (chunk := os.read(handle, min(left, 1 << 20))):
+            chunks.append(chunk)
+            left -= len(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(handle)
+
+
 def _read(path: Path) -> tuple[dict[str, Any], str]:
     """The file's document and the SHA-256 of its bytes.
 
@@ -301,6 +324,8 @@ def _read(path: Path) -> tuple[dict[str, Any], str]:
         info = path.stat()
     except OSError as exc:
         raise PolicyFileError(f"{path}: cannot read: {exc.strerror or exc}") from exc
+    if not stat.S_ISREG(info.st_mode):
+        raise PolicyFileError(f"{path}: not a regular file")
     if os.name == "posix" and info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
         raise PolicyFileError(
             f"{path}: writable by group or others, so anyone who can write it sets the "
@@ -309,11 +334,11 @@ def _read(path: Path) -> tuple[dict[str, Any], str]:
     if info.st_size > MAX_FILE_BYTES:
         raise PolicyFileError(f"{path}: over {MAX_FILE_BYTES} bytes")
     try:
-        raw = path.read_bytes()
+        raw = _read_bytes(path)
         # 1.3.10: read twice and stat again. A file rewritten in place while it was read
         # gave a mix of two versions, a policy neither of them spells; a file swapped
         # after the check above was read unchecked.
-        again = path.read_bytes()
+        again = _read_bytes(path)
         after = path.stat()
     except OSError as exc:
         raise PolicyFileError(f"{path}: cannot read: {exc.strerror or exc}") from exc
