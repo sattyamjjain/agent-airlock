@@ -1546,16 +1546,24 @@ class SecurityPolicy:
         self.guards = tuple(carried)
         return self
 
-    def _adopt_state(self, previous: SecurityPolicy) -> None:
+    def _adopt_state(self, previous: SecurityPolicy, *, replaces: bool = True) -> None:
         """Carry ``previous``'s runtime state into this policy (0.13.0, a reload).
 
         Rate-limit buckets of every pattern whose limit is unchanged (per agent too),
         every revoked standing grant, and the run ledgers of an unchanged amplification
         budget. None of it is in the digest, so a frozen policy can take it. Without it a
-        reload would hand every agent a full rate-limit bucket. Since 1.3.10 this policy also
-        becomes the newest of ``previous``'s lineage, so what a call still holding an older
-        policy takes after the reload is carried too: call this last, once the replacement
-        is certain to be used.
+        reload would hand every agent a full rate-limit bucket. Since 1.3.10 a policy that
+        ``replaces`` ``previous`` (a policy-file reload) also becomes the newest of
+        ``previous``'s lineage, so what a call still holding an older policy takes after
+        the reload is carried too: call this last, once the replacement is certain to be
+        used.
+
+        Args:
+            previous: The policy whose state this one takes.
+            replaces: False for a copy that stands beside ``previous`` rather than
+                replacing it (a preset attached, ``policy_presets._policy_with``): it takes
+                the state as it is now and links to nothing, so neither policy is changed
+                by what the other takes afterwards, as in 1.3.9.
         """
         unchanged = {
             pattern
@@ -1585,8 +1593,9 @@ class SecurityPolicy:
                         if key[0] in unchanged:
                             self._agent_limiters.setdefault(key, bucket)
                 self._revoked_grants |= previous._revoked_grants
-            self._successor = previous._successor
-            self._successor[:] = [self]
+            if replaces:
+                self._successor = previous._successor
+                self._successor[:] = [self]
 
     def _share_state(self, source: SecurityPolicy) -> None:
         """Use ``source``'s runtime state as this policy's own, by reference (0.14.0).

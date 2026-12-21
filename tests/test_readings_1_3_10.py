@@ -1,7 +1,7 @@
 """1.3.10: a buffer is metered as its bytes; a policy-file reload keeps what a call in flight
-takes, a door check reads one load, a file read while it changes is not loaded, and an
-engine's config can be assigned; the SSRF guard reads a SimpleNamespace's attributes and
-leaves other objects unread."""
+takes (a preset copy links to nothing), a door check reads one load, a file read while it
+changes is not loaded, and an engine's config can be assigned; the SSRF guard reads a
+SimpleNamespace's attributes and leaves other objects unread."""
 
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ from typing import Any
 import pytest
 
 from agent_airlock import Airlock, AirlockConfig, SecurityPolicy
+from agent_airlock.approvals import StandingGrant
 from agent_airlock.doors.engine import DecisionEngine
 from agent_airlock.doors.hosts import HOSTS, decide_hook
 from agent_airlock.egress_volume_guard import EgressVolumeGuard
@@ -38,6 +39,7 @@ from agent_airlock.guards import GuardBinding, GuardCall, GuardResult
 from agent_airlock.identity import AgentIdentity
 from agent_airlock.policy import PolicyViolation
 from agent_airlock.policy_file import PolicyFile, PolicyFileError, load_policy_file
+from agent_airlock.policy_presets import attach_presets, build_preset, ssrf_egress_guard_defaults
 from agent_airlock.ssrf_egress_guard import SSRFEgressGuard, SSRFEgressVerdict
 
 URL = "https://example.com/upload"
@@ -724,6 +726,81 @@ class TestAReloadKeepsWhatACallInFlightTakes:
             assert send(to="dev") == "sent"
             refused = send(to="dev")
         assert isinstance(refused, dict) and refused["success"] is False
+
+
+def _granting() -> SecurityPolicy:
+    return SecurityPolicy(
+        allowed_tools=["*"],
+        rate_limits={"send": "1/hour"},
+        rate_limit_scope="agent",
+        standing_grants=[StandingGrant(tool="send", arguments={"to": "ops"}, grant_id="sg-ops")],
+    )
+
+
+def _attached(policy: SecurityPolicy, how: str) -> SecurityPolicy:
+    if how == "attach":
+        return ssrf_egress_guard_defaults().attach(policy)
+    built = build_preset("ssrf_egress_guard_defaults")
+    return attach_presets(policy, [("ssrf_egress_guard_defaults", built)])
+
+
+_HOW = pytest.mark.parametrize("how", ["attach", "attach_presets"])
+
+
+class TestAPresetCopyKeepsItsOwnState:
+    """A preset attached to a policy gives a copy that takes the policy's state as it is
+    then and links to nothing, as in 1.3.9: the original is not changed, and what either
+    takes afterwards stays its own. Only a policy-file reload links the policy it replaces
+    to the replacement (:class:`TestAReloadKeepsWhatACallInFlightTakes`)."""
+
+    AGENT = AgentIdentity(agent_id="agent-1")
+    OPS = {"to": "ops"}
+
+    @_HOW
+    def test_the_original_is_not_linked(self, how: str) -> None:
+        original = _granting()
+        _attached(original, how)
+        assert original._newest() is None
+
+    @_HOW
+    def test_a_revocation_on_the_copy(self, how: str) -> None:
+        original = _granting()
+        copy = _attached(original, how)
+        assert copy.revoke_standing_grant("sg-ops")
+        assert original.standing_grant_for("send", self.OPS) is not None
+
+    @_HOW
+    def test_a_revocation_on_the_original(self, how: str) -> None:
+        original = _granting()
+        copy = _attached(original, how)
+        assert original.revoke_standing_grant("sg-ops")
+        assert copy.standing_grant_for("send", self.OPS) is not None
+
+    @_HOW
+    def test_an_agents_bucket(self, how: str) -> None:
+        original = _granting()
+        copy = _attached(original, how)
+        original.check_rate_limit("send", self.AGENT)
+        copy.check_rate_limit("send", self.AGENT)  # its own bucket
+
+    @_HOW
+    def test_sibling_copies(self, how: str) -> None:
+        original = _granting()
+        first, second = _attached(original, how), _attached(original, how)
+        first.check_rate_limit("send", self.AGENT)
+        second.check_rate_limit("send", self.AGENT)
+        assert first.revoke_standing_grant("sg-ops")
+        assert second.standing_grant_for("send", self.OPS) is not None
+
+    def test_what_the_original_held_carries_over(self) -> None:
+        """State taken before the preset attached is the copy's too (0.13.0)."""
+        original = _granting()
+        original.check_rate_limit("send", self.AGENT)
+        original.revoke_standing_grant("sg-ops")
+        copy = _attached(original, "attach")
+        assert copy.standing_grant_for("send", self.OPS) is None
+        with pytest.raises(PolicyViolation):
+            copy.check_rate_limit("send", self.AGENT)
 
 
 class TestAFileReadWhileItChanges:

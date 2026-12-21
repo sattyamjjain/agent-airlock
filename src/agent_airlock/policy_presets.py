@@ -394,11 +394,13 @@ def _policy_with(policy: SecurityPolicy, changes: Mapping[str, Any]) -> Security
     """A new policy: ``policy``'s public fields with ``changes``, frozen if it was, and its
     runtime state carried over (``_adopt_state``): revoked standing grants stay revoked,
     rate-limit buckets and amplification ledgers stay spent. Until the 0.13.0 review a
-    revoked grant came back to life in the copy."""
+    revoked grant came back to life in the copy. The copy stands beside ``policy`` rather
+    than replacing it, so it links to nothing (1.3.10): what either takes afterwards stays its
+    own, and ``policy`` is not changed."""
     copy = SecurityPolicy(**{**policy._public_kwargs(), **changes})
     if policy.is_frozen():
         copy = copy.freeze()
-    copy._adopt_state(policy)
+    copy._adopt_state(policy, replaces=False)
     return copy
 
 
