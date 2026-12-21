@@ -10,6 +10,7 @@ Provides RBAC (Role-Based Access Control) for AI agents with:
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import fnmatch
 import hashlib
@@ -850,9 +851,18 @@ class SecurityPolicy:
     def standing_grant_for(
         self, tool_name: str, arguments: Mapping[str, Any]
     ) -> StandingGrant | None:
-        """The first unrevoked standing grant that admits this call, or None."""
+        """The first unrevoked standing grant that admits this call, or None.
+
+        A grant revoked on the policy a reload put in place of this one is revoked here
+        too (1.3.10): the operator revokes on the current policy, while a call may still
+        hold this one.
+        """
         with self._lock:
             revoked = set(self._revoked_grants)
+            newest = self._newest()
+        if newest is not None:
+            with newest._lock:
+                revoked |= newest._revoked_grants
         for grant in self.standing_grants:
             if grant.grant_id not in revoked and grant.matches(tool_name, arguments):
                 return grant
@@ -1547,33 +1557,36 @@ class SecurityPolicy:
         policy takes after the reload is carried too: call this last, once the replacement
         is certain to be used.
         """
-        with previous._lock:
-            limiters = dict(previous._rate_limiters)
-            agent_limiters = dict(previous._agent_limiters)
-            revoked = set(previous._revoked_grants)
-            # 1.3.10: in the same hold, so a bucket or revocation ``previous`` (or any older
-            # policy of the lineage) takes from now on reaches this policy
-            # (``_limiter_for``, ``revoke_standing_grant``).
-            self._successor = previous._successor
-            self._successor[:] = [self]
         unchanged = {
             pattern
             for pattern, limit in self.rate_limits.items()
             if previous.rate_limits.get(pattern) == limit
         }
-        with self._lock:
-            for pattern in unchanged & set(limiters):
-                self._rate_limiters[pattern] = limiters[pattern]
-            if self.rate_limit_scope == previous.rate_limit_scope:
-                for key, bucket in agent_limiters.items():
-                    if key[0] in unchanged:
-                        self._agent_limiters.setdefault(key, bucket)
-            self._revoked_grants |= revoked
+        same_scope = self.rate_limit_scope == previous.rate_limit_scope
         if (
             previous._amplification_guard is not None
             and self.amplification_budget is previous.amplification_budget
         ):
             self._amplification_guard = previous._amplification_guard
+        # One hold of ``previous``'s lock (1.3.10): its state is copied here first and this
+        # policy published as the lineage's newest last, so a call that an older policy
+        # forwards (``_limiter_for``, ``revoke_standing_grant``) either reaches ``previous``
+        # before the copy, which the copy then carries, or this policy after it, never this
+        # policy without ``previous``'s buckets. Older before newer is the only order these
+        # two locks are ever held in together.
+        # A copy that shares ``previous``'s state (``_share_state``) shares its lock too.
+        own = contextlib.nullcontext() if self._lock is previous._lock else self._lock
+        with previous._lock:
+            with own:
+                for pattern in unchanged & set(previous._rate_limiters):
+                    self._rate_limiters[pattern] = previous._rate_limiters[pattern]
+                if same_scope:
+                    for key, bucket in previous._agent_limiters.items():
+                        if key[0] in unchanged:
+                            self._agent_limiters.setdefault(key, bucket)
+                self._revoked_grants |= previous._revoked_grants
+            self._successor = previous._successor
+            self._successor[:] = [self]
 
     def _share_state(self, source: SecurityPolicy) -> None:
         """Use ``source``'s runtime state as this policy's own, by reference (0.14.0).

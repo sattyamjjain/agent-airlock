@@ -589,6 +589,89 @@ class TestAReloadKeepsWhatACallInFlightTakes:
         assert in_flight.revoke_standing_grant("sg-ops")
         assert replaced.standing_grant_for("send", {"to": "ops"}) is None
 
+    def test_a_revocation_on_the_replacement(self, limited: PolicyFile) -> None:
+        """The operator revokes on the current policy; a call holding the one it replaced
+        is refused the grant too, however many reloads back it holds."""
+        in_flight = limited()
+        assert in_flight is not None
+        for n in range(2):
+            _write(limited.path, LIMITED + f"# edit {n}\n")
+            limited()
+        current = limited()
+        assert current is not None and current is not in_flight
+        assert in_flight.standing_grant_for("send", {"to": "ops"}) is not None
+        assert current.revoke_standing_grant("sg-ops")
+        assert in_flight.standing_grant_for("send", {"to": "ops"}) is None
+        assert current.standing_grant_for("send", {"to": "ops"}) is None
+
+    def test_a_call_in_flight_while_the_reload_adopts(self) -> None:
+        """A call holding a policy two reloads back takes its agent's first bucket while
+        the second reload carries state over: it is counted against the agent's spent
+        bucket, and the agent gets one call, not two."""
+        limits = {"rate_limits": {"send": "1/hour"}, "rate_limit_scope": "agent"}
+        oldest, first, second = (SecurityPolicy(allowed_tools=["*"], **limits) for _ in "abc")
+        first._adopt_state(oldest)
+        first.check_rate_limit("send", self.AGENT)  # the agent's one call this hour
+        admitted: list[str] = []
+
+        def in_flight() -> None:
+            try:
+                oldest.check_rate_limit("send", self.AGENT)
+                admitted.append("in flight")
+            except PolicyViolation:
+                pass
+
+        class _During(dict[str, str]):
+            """Read while the reload carries state over: the call lands then."""
+
+            fired = False
+
+            def get(self, key: str, default: Any = None) -> Any:
+                if not _During.fired:
+                    _During.fired = True
+                    in_flight()
+                return super().get(key, default)
+
+        first.rate_limits = _During(first.rate_limits)
+        second._adopt_state(first)
+        with pytest.raises(PolicyViolation):
+            second.check_rate_limit("send", self.AGENT)
+        assert _During.fired and admitted == []
+
+    def test_the_state_is_copied_before_the_replacement_is_published(self) -> None:
+        """The copy reads the replaced policy's buckets under its lock, before any call can
+        reach the replacement through the lineage."""
+        limits = {"rate_limits": {"send": "1/hour"}, "rate_limit_scope": "agent"}
+        previous, replacement = (SecurityPolicy(allowed_tools=["*"], **limits) for _ in "ab")
+        previous.check_rate_limit("send", self.AGENT)
+        seen: list[tuple[bool, bool]] = []
+
+        class _Watched(dict[tuple[str, str], Any]):
+            def items(self) -> Any:
+                published = bool(previous._successor) and previous._successor[0] is replacement
+                seen.append((previous._lock.locked(), published))
+                return super().items()
+
+        previous._agent_limiters = _Watched(previous._agent_limiters)
+        replacement._adopt_state(previous)
+        assert seen == [(True, False)]
+        assert previous._successor == [replacement]
+        with pytest.raises(PolicyViolation):
+            replacement.check_rate_limit("send", self.AGENT)
+
+    def test_a_policy_sharing_the_lock_adopts_without_waiting_on_itself(self) -> None:
+        previous = SecurityPolicy(allowed_tools=["*"], rate_limits={"send": "1/hour"})
+        sharing = SecurityPolicy(allowed_tools=["*"], rate_limits={"send": "1/hour"})
+        sharing._share_state(previous)
+        done = threading.Event()
+
+        def adopt() -> None:
+            sharing._adopt_state(previous)
+            done.set()
+
+        threading.Thread(target=adopt, daemon=True).start()
+        assert done.wait(5.0)
+
     def test_a_doors_copy(self, limited: PolicyFile, tmp_path: Path) -> None:
         engine = DecisionEngine(limited, state_dir=tmp_path / "state")
         in_flight = limited()
