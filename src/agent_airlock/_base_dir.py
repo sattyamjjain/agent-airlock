@@ -98,14 +98,20 @@ class NoBaseDirectory(AirlockError):
         )
 
 
+#: A control character (Unicode category Cc: C0, DEL and C1), which no directory a door
+#: reads under holds.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
 def usable_directory(directory: object) -> str:
     """``directory`` when a relative path can be read under it, else ``""``: it must be an
-    absolute path with no control character (as ``--cwd`` and ``X-Airlock-Cwd`` must) and
-    no ``..`` segment, under which a path joined onto it reads, as text, as inside a
-    directory it is not in (a lease's pattern matches it so)."""
+    absolute path with no control character (C0, DEL or C1, as ``--cwd`` and
+    ``X-Airlock-Cwd`` must not hold) and no ``..`` segment, under which a path joined onto
+    it reads, as text, as inside a directory it is not in (a lease's pattern matches it
+    so)."""
     if not isinstance(directory, str) or not os.path.isabs(directory):
         return ""
-    if any(ord(char) < 32 for char in directory):
+    if _CONTROL.search(directory):
         return ""
     text = directory.replace(os.altsep, os.sep) if os.altsep else directory
     return "" if ".." in text.split(os.sep) else directory

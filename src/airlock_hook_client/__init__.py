@@ -229,13 +229,20 @@ def forward(
     Raises:
         HookClientError: Anything but a well-formed 200 answer within ``timeout`` seconds.
     """
-    headers = {"Content-Type": "application/json", "Content-Length": str(len(body))}
+    headers: dict[str, str | bytes] = {
+        "Content-Type": "application/json",
+        "Content-Length": str(len(body)),
+    }
     if token:
         headers["Authorization"] = f"Bearer {token}"
     if cwd:
-        if not os.path.isabs(cwd) or any(ord(c) < 32 for c in cwd):
+        if not os.path.isabs(cwd) or any(ord(c) < 32 or 0x7F <= ord(c) <= 0x9F for c in cwd):
             raise HookClientError("--cwd must be an absolute path")
-        headers["X-Airlock-Cwd"] = cwd
+        try:
+            # (1.3.10) as UTF-8 bytes, which serve reads; http.client sends a str as Latin-1
+            headers["X-Airlock-Cwd"] = cwd.encode("utf-8")
+        except UnicodeEncodeError:
+            raise HookClientError("--cwd must be text UTF-8 can carry") from None
 
     def send(connection: http.client.HTTPConnection) -> None:
         connection.request("POST", f"/v1/hooks/{host}", body=body, headers=headers)

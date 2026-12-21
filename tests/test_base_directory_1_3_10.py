@@ -1172,3 +1172,79 @@ class TestAGuardReadsARelativePathArgumentUnderTheBase:
         engine = _engine(tmp_path, work, guards=(GuardBinding(guard),))
         assert _exit(engine, _mcp(inside, work)) == 0
         assert _exit(engine, _mcp(climbing, work, "mcp__srv__u")) == 2
+
+
+class TestTheCwdHeaderIsReadAsItsBytesSay:
+    """(1.3.10) ``X-Airlock-Cwd`` is read as UTF-8 (``http.server`` decodes a header as
+    Latin-1, which names another directory), and every control character names none."""
+
+    @pytest.fixture
+    def accented(self, tmp_path: Path) -> Any:
+        work = (tmp_path / "wörk").resolve()
+        (work / ".ssh").mkdir(parents=True)
+        (work / ".ssh" / "config").write_text("Host x\n")
+        (work / "docs").mkdir()
+        (work / "docs" / "a.txt").write_text("x\n")
+        (work / "lnk").symlink_to(work / ".ssh")
+        server = _Serve(_fs_engine(tmp_path, work))
+        yield server, work
+        server.door.shutdown()
+
+    def test_a_utf8_directory_is_read(self, accented: Any) -> None:
+        serve, work = accented
+        header = str(work).encode("utf-8")
+        for route, body in _EVERY_ROUTE:
+            status, answer = serve.post_headers(route, body("docs/a.txt"), [header])
+            assert status == 200 and _allowed_or_hook(route, answer), (route, answer)
+            status, answer = serve.post_headers(route, body("lnk/config"), [header])
+            assert status == 200 and not _allowed_or_hook(route, answer), (route, answer)
+
+    @pytest.mark.parametrize(
+        "header",
+        [
+            "{work}".encode("latin-1"),  # not UTF-8
+            "{plain}\x7f",  # DEL
+            "{plain}\u0080",  # a C1 control, sent as UTF-8
+            "{plain}\u009f",
+        ],
+        ids=["latin-1", "del", "c1-80", "c1-9f"],
+    )
+    def test_a_header_that_names_no_directory_is_400(
+        self, accented: Any, work: Path, header: bytes | str
+    ) -> None:
+        serve, accented_work = accented
+        if isinstance(header, bytes):
+            sent = header.decode("latin-1").format(work=accented_work).encode("latin-1")
+        else:
+            sent = header.format(plain=work).encode("utf-8")
+        for route, body in _EVERY_ROUTE:
+            status, answer = serve.post_headers(route, body("docs/a.txt"), [sent])
+            assert status == 400 and "X-Airlock-Cwd" in answer["error"], (route, sent)
+
+    def test_the_hook_client_sends_it_as_utf8(self, accented: Any) -> None:
+        from airlock_hook_client import forward
+
+        serve, work = accented
+        url = f"http://127.0.0.1:{serve.door.server.server_address[1]}"
+
+        def allowed(path: str) -> bool:
+            payload = {"Params": {"name": "read", "arguments": {"path": path}}}
+            body = json.dumps(payload).encode()
+            code, out, _ = forward("docker-mcp", body, url, _TOKEN, 10.0, str(work))
+            return code == 0 and not out  # the gateway reads a refusal from stdout
+
+        assert allowed("docs/a.txt")
+        assert not allowed("lnk/config")
+
+    @pytest.mark.parametrize("directory", ["/a\x7fb", "/a\x85b", "/a\x9fb"])
+    def test_every_control_character_names_no_directory(self, directory: str) -> None:
+        from agent_airlock._base_dir import usable_directory
+
+        assert usable_directory(directory) == ""
+        assert usable_directory("/a\xa0b") == "/a\xa0b"  # not a control character
+
+
+def _allowed_or_hook(route: str, body: dict[str, Any]) -> bool:
+    if route.startswith("/v1/hooks/"):
+        return bool(body["exit_code"] == 0 and not body["stdout"])
+    return _allowed(route, body)

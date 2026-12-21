@@ -456,6 +456,19 @@ class DoorServer:
 _Route = Callable[[Any, str | None, str | None], tuple[int, dict[str, Any]]]
 
 
+_NOT_UTF8 = "X-Airlock-Cwd must be UTF-8"
+
+
+def _cwd_header_values(values: list[str]) -> list[str] | None:
+    """The ``X-Airlock-Cwd`` values as their bytes say, read as UTF-8 (1.3.10), or None for
+    one that is not UTF-8. ``http.server`` decodes a header's bytes as Latin-1, which names
+    no directory a client with a non-ASCII path meant (``/home/jörg`` sent as UTF-8)."""
+    try:
+        return [value.encode("latin-1").decode("utf-8") for value in values]
+    except UnicodeError:
+        return None
+
+
 def _cwd_header_problem(values: list[str]) -> str | None:
     """Why the ``X-Airlock-Cwd`` values a request carries name no directory, else None
     (1.3.10): a repeated header, or one that is not an absolute path, or holds surrounding
@@ -604,11 +617,12 @@ def _handler_for(door: DoorServer) -> type[BaseHTTPRequestHandler]:
             # sends no working directory), and since 1.3.10 /v1/check and the standards
             # routes read it too. Serve never reads a relative path from its own directory:
             # with no header one is refused.
-            values = (self.headers.get_all("X-Airlock-Cwd") if self.headers else None) or []
-            problem = _cwd_header_problem([str(value) for value in values])
-            if problem is not None:
+            sent = (self.headers.get_all("X-Airlock-Cwd") if self.headers else None) or []
+            values = _cwd_header_values([str(value) for value in sent])
+            problem = _cwd_header_problem(values) if values is not None else _NOT_UTF8
+            if problem is not None or values is None:
                 return lambda _document, _principal: (400, {"error": problem})
-            cwd = str(values[0]) if values else None
+            cwd = values[0] if values else None
             return lambda document, principal: route(document, principal, cwd)
 
         def _known_route(self) -> _Route | None:
