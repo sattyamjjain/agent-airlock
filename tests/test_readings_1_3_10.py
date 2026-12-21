@@ -1149,6 +1149,46 @@ class TestARewriteInTheSameTick:
         assert _denies_deploy(files)
 
 
+class TestAFailedReloadEndsTheWait:
+    """A failed reload ends the wait for the change it tried: the next change waits to
+    settle afresh. Until round 3 the wait's start was kept, so the next change was past
+    ``_PENDING_LIMIT_SECONDS`` at its first check and loaded as it was, a save caught
+    mid-write included."""
+
+    BROKEN = 'schema_version = 1\nallowed_tools = ["*"]\ndenied_tools = ["deploy"\n'
+
+    @pytest.mark.parametrize("mode", ["keep", "deny"])
+    def test_a_save_caught_mid_write_after_one_waits(self, tmp_path: Path, mode: str) -> None:
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        now = [0.0]
+        files = PolicyFile(
+            path,
+            check_interval=1.0,
+            on_reload_error=mode,  # type: ignore[arg-type]
+            clock=lambda: now[0],
+        )
+        path.write_text(self.BROKEN, encoding="utf-8")  # a bad save, in place
+        now[0] = 1.0
+        _served(files)  # seen: it waits
+        now[0] = 2.0
+        assert _served(files) == ("refused" if mode == "deny" else "open")  # tried, failed
+        now[0] = 60.0
+        with open(path, "w", encoding="utf-8") as handle:  # the fix, caught mid-write
+            handle.write(TIGHT[: TIGHT.index("denied_tools")])
+            handle.flush()
+            try:
+                caught = files().denied_tools  # type: ignore[union-attr]
+            except PolicyFileError:
+                caught = "refused"
+            handle.write(TIGHT[TIGHT.index("denied_tools") :])
+        assert caught == ("refused" if mode == "deny" else ["noop__"])  # never the cut, []
+        now[0] = 61.0
+        _served(files)
+        now[0] = 62.0
+        assert _served(files) == "deploy"
+
+
 class _CoarseStat:
     """A stat result whose times all read ``at``: a file system that keeps timestamps to a
     tick (1 s on HFS+ and ext3), every write of the test landing in one tick."""

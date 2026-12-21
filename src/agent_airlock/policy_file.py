@@ -1180,6 +1180,9 @@ class PolicyFile:
         except Exception as exc:  # noqa: BLE001 - any failed reload is a broken file
             self._broken = True
             self._hashed = None  # the next check reads the bytes again, whatever its stat
+            # The wait ends with the attempt: a later change waits to settle afresh (left
+            # set, the next change was past the limit at first sight and loaded cut short).
+            self._pending_since = None
             # 1.3.10: tried again at the next check, whatever failed (a passing read
             # error, a write in progress), and without waiting for it to settle again.
             self._stamp = _NONE_SEEN
