@@ -264,8 +264,8 @@ def _path_reading(
 ) -> tuple[str, ...]:
     """The paths step 3 reads in one string of the call's arguments, if any.
 
-    A ``path`` role makes a top-level string a path as written, and (1.3.10) the paths a
-    ``file:`` URI form of it names, as step 3 reads it; ``free_text`` and ``command`` make
+    A ``path`` role makes a string of the argument a path as written (1.3.10: at any
+    depth, as step 3 reads it), and (1.3.10) the paths a ``file:`` URI form of it names; ``free_text`` and ``command`` make
     nothing one, and every other role is read as step 3 reads it (1.3.9; until then only
     None and ``path`` were). Elsewhere a ``file:`` URI is read as each path it names
     (``_base_dir.file_uri_paths``), and a string is a path when step 3 reads one there
@@ -278,7 +278,7 @@ def _path_reading(
     if role in ("free_text", "command"):
         return ()
     uris = file_uri_paths(text)
-    if depth == 0 and role == "path" and not is_key:
+    if role == "path" and not is_key:
         return (text, *(uris or ()))
     if uris is not None:
         return uris

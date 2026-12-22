@@ -1084,8 +1084,10 @@ def _path_and_text(item: ArgumentValue, role: str | None = None) -> tuple[str, s
     0.10.28 a URL object never did, so ``FileUrl("file:///etc/shadow")`` skipped this gate.
     A URL object of any other scheme names no path; step 5 reads it as a URL. A top-level
     string does when :func:`_looks_like_path` says so (unchanged); a nested string or a
-    mapping key when :func:`_looks_like_nested_path` does. A ``path`` role makes a
-    top-level string one whatever its shape; ``free_text`` or ``command`` means none
+    mapping key when :func:`_looks_like_nested_path` does. A ``path`` role makes every
+    string of the argument one whatever its shape (until 1.3.10 only a top-level one, so
+    ``["xy://creds"]`` under it was read by the nested rule); a mapping key in it is read
+    by the nested rule. ``free_text`` or ``command`` means none
     (``roles.py``, 0.14.0). Bytes are read by :func:`_bytes_paths`, not here. Since 1.3.7
     a string is read by its own text (``str.__str__``), whatever a subclass's methods say,
     and a string or key nested anywhere in a path-named argument is read as one under a
@@ -1101,7 +1103,7 @@ def _path_and_text(item: ArgumentValue, role: str | None = None) -> tuple[str, s
         return None  # 0.14.0: text the tool stores or a command line, not a path
     if isinstance(value, str):
         value = str.__str__(value)  # (1.3.7) its own text, whatever a subclass overrides
-    if role == "path" and item.depth == 0 and not item.is_key and isinstance(value, str):
+    if role == "path" and not item.is_key and isinstance(value, str):
         return value, value
     pathlike = path_text(value)
     if pathlike is not None:

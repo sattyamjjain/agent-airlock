@@ -569,6 +569,39 @@ class TestTheDoorsReadItWhereTheHostOpensIt:
             for other in ({"note": "xy://creds"}, {"o": {"note": "xy://creds.txt"}}):
                 assert engine.check({**request, "arguments": other}).decision == "allow"
 
+    @pytest.mark.parametrize(
+        "doc",
+        [["xy://creds"], ["xy:/creds"], {"a": "xy://creds"}, [["xy://creds"]]],
+        ids=["list", "list-plain", "object", "nested-list"],
+    )
+    def test_every_string_of_a_path_role_argument(
+        self, ws: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, doc: Any
+    ) -> None:
+        # ``x-airlock-role: path`` (serve's /v1/check, a gateway) makes every string of the
+        # argument a path, not only a top-level one; a mapping key in it is read by the
+        # nested rule
+        monkeypatch.chdir(tmp_path)
+        engine = _engine(tmp_path, ws)
+        kind = "array" if isinstance(doc, list) else "object"
+        schema = {"type": "object", "properties": {"doc": {"type": kind, "x-airlock-role": "path"}}}
+
+        def request(value: Any) -> dict[str, Any]:
+            return {
+                "schema": "airlock.check/v1",
+                "tool": {"name": "get", "input_schema": schema},
+                "arguments": {"doc": value},
+            }
+
+        inside = json.loads(json.dumps(doc).replace("xy://creds", str(ws / "o.txt")))
+        inside = json.loads(json.dumps(inside).replace("xy:/creds", str(ws / "o.txt")))
+        with reading_under(str(ws)):
+            assert engine.check(request(doc)).decision == "deny"
+            assert engine.check(request(inside)).decision == "allow"
+        with reading_under(""):
+            verdict = engine.check(request(doc))
+            assert (verdict.decision, verdict.rule_id) == ("deny", "relative_path")
+            assert engine.check(request(inside)).decision == "allow"
+
     def test_the_permission_prompt_reads_its_session_directory(
         self, ws: Path, tmp_path: Path
     ) -> None:
