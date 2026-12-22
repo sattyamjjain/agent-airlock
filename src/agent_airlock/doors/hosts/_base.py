@@ -14,6 +14,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from importlib import resources
@@ -23,8 +24,10 @@ from ..._arg_walk import ArgumentValue
 from ..._base_dir import (
     UnreadableFileURI,
     file_uri_paths,
+    names_a_local_entry,
     path_texts,
     reading_under,
+    supposing_entries,
     usable_directory,
 )
 from ..._base_dir import trimmed as _trimmed
@@ -75,6 +78,12 @@ class HookCall:
         tool_call_id: The host's id for this call.
         cwd: The directory relative paths are read from.
         derived: Arguments the adapter added for the check only (never sent back).
+        cwd_assumed: (1.3.11) The door chose ``cwd`` itself because the host names none
+            (``airlock permission-prompt`` reads under its own directory), so where the
+            tool opens a relative path is not known. Set by the door's code, never read
+            from the payload. A string led by a scheme that is no known URL scheme is then
+            refused wherever the path check would read it as a path, unless its first part
+            names an entry under ``cwd`` (``door_unknown_scheme``).
     """
 
     tool: str
@@ -83,6 +92,7 @@ class HookCall:
     tool_call_id: str | None = None
     cwd: str | None = None
     derived: dict[str, Any] = field(default_factory=dict)
+    cwd_assumed: bool = False
 
 
 @dataclass(frozen=True)
@@ -250,6 +260,58 @@ def _relative_path_argument(key: str, value: Any, role: Any) -> bool:
 # (1.3.9) The walker stops here: the value gates refuse input nested deeper than 32.
 _MAX_ANCHOR_DEPTH = 33
 
+#: (1.3.11) A first part shaped like a URL scheme and its colon (RFC 3986 ``scheme ":"``).
+_SCHEME_FIRST_PART = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:")
+
+#: (1.3.11) URL schemes a door that chose its directory itself (``HookCall.cwd_assumed``)
+#: reads a ``<scheme>://`` value under as 1.3.10 did. Read only to keep such a value from
+#: the ``door_unknown_scheme`` refusal, never to decide that a value is a path or a URL:
+#: that is still ``_base_dir.names_a_local_entry``'s. Compared case-folded.
+_KNOWN_URL_SCHEMES = frozenset(
+    {
+        # the web and file transfer
+        "http", "https", "ws", "wss", "ftp", "ftps", "sftp", "tftp", "file", "gopher",
+        "gophers", "dav", "davs", "webdav", "webdavs",
+        # remote shells and version control
+        "ssh", "scp", "rsync", "telnet", "git", "git+ssh", "git+https", "git+http",
+        "git+file", "ssh+git", "svn", "svn+ssh", "hg",
+        # mail, news, chat and directories
+        "smtp", "smtps", "imap", "imaps", "pop", "pop3", "pop3s", "nntp", "irc", "ircs",
+        "ldap", "ldaps",
+        # streaming, messaging and transport
+        "rtsp", "rtsps", "rtmp", "rtmps", "coap", "coaps", "mqtt", "mqtts", "amqp", "amqps",
+        "stomp", "stomps", "nats", "kafka", "grpc", "grpcs", "tcp", "udp", "tls", "unix",
+        "http+unix",
+        # shares and object stores
+        "smb", "cifs", "nfs", "afp", "hdfs", "webhdfs", "swebhdfs", "s3", "s3a", "s3n",
+        "gs", "gcs", "az", "abfs", "abfss", "wasb", "wasbs", "adl", "oss", "cos", "obs",
+        "dbfs",
+        # databases
+        "postgres", "postgresql", "mysql", "mariadb", "mssql", "sqlserver", "oracle",
+        "sqlite", "mongodb", "mongodb+srv", "redis", "rediss", "memcached", "cassandra",
+        "clickhouse", "cockroachdb", "couchdb", "couchbase", "couchbases", "neo4j",
+        "neo4j+s", "neo4j+ssc", "bolt", "bolt+s", "snowflake", "elasticsearch",
+        # containers and content addressing
+        "docker", "oci", "ipfs", "ipns",
+    }
+)  # fmt: skip
+
+
+def _unknown_scheme(form: str) -> bool:
+    """(1.3.11) Whether ``form`` holds ``://`` after a first part (up to its first ``/``)
+    shaped like a URL scheme and its colon that is no known URL scheme
+    (:data:`_KNOWN_URL_SCHEMES`), while no first part of it names an entry under the call's
+    base directory (``_base_dir.names_a_local_entry``): beside such an entry the 1.3.10
+    reading applies."""
+    if "://" not in form:
+        return False
+    first = form.split("/", 1)[0]
+    if _SCHEME_FIRST_PART.fullmatch(first) is None:
+        return False
+    if first[:-1].lower() in _KNOWN_URL_SCHEMES:
+        return False
+    return names_a_local_entry(form) is not True
+
 
 class _Unanchorable(Exception):
     """A path the check cannot read where the host opens it."""
@@ -308,8 +370,12 @@ class _Anchoring:
     names and as written; and a ``~`` path, which is also kept in ``homes`` to be read under
     ``cwd``. A relative ``file:`` URI is refused: the check cannot say which of its readings
     the tool opens. A path string step 3 itself reads as written under ``cwd``
-    (``step3_roles``) is left to it (1.3.10). The door's refusals (``refusals``,
-    ``own_reads``, ``homes``) apply only to a call the engine admits (:func:`hook_verdict`).
+    (``step3_roles``) is left to it (1.3.10). Where the door chose ``cwd`` itself
+    (``assumed``, 1.3.11), a text led by a scheme that is no known URL scheme, whose first
+    part names nothing under ``cwd``, is refused wherever it would be read as a path if
+    that first part were there (``door_unknown_scheme``). The door's refusals
+    (``refusals``, ``own_reads``, ``homes``) apply only to a call the engine admits
+    (:func:`hook_verdict`).
     """
 
     cwd: str
@@ -320,6 +386,8 @@ class _Anchoring:
     #: (1.3.10) The engine's roles of the declared arguments whose path strings step 3
     #: reads under ``cwd`` as the door would, which the door then leaves to it; None: none.
     step3_roles: Mapping[str, str | None] | None = None
+    #: (1.3.11) ``HookCall.cwd_assumed``: ``cwd`` is the door's own choice, not the host's.
+    assumed: bool = False
 
     def text(
         self, text: str, *, argument: str, key: str, depth: int, is_key: bool, role: Any,
@@ -331,11 +399,19 @@ class _Anchoring:
 
         Raises:
             _Unanchorable: A string the door cannot read as a path (``file://[x``, which
-                no URL parser reads, or a relative ``file:`` URI).
+                no URL parser reads, or a relative ``file:`` URI), or (1.3.11) one led by a
+                scheme that is no known URL scheme where the door cannot place it.
         """
         for form in path_texts(text):
             # (1.3.10) each text a host reads it as, read as one of its own: trimmed, and
             # as a WHATWG URL parser prepares it (``\x01file:///etc/passwd``)
+            if self.assumed and _unknown_scheme(form):
+                there = self._read_if_there(
+                    form, argument=argument, key=key, depth=depth, is_key=is_key, role=role,
+                    legacy=legacy, in_object=in_object,
+                )  # fmt: skip
+                if there:
+                    raise _Unanchorable("door_unknown_scheme")
             try:
                 readings = _path_reading(
                     form, argument=argument, key=key, depth=depth, is_key=is_key, role=role,
@@ -350,6 +426,25 @@ class _Anchoring:
                 self._reading(reading, form, is_key=is_key, role=role, sent=sent,
                               argument=argument, key=key, depth=depth,
                               in_object=in_object)  # fmt: skip
+
+    @staticmethod
+    def _read_if_there(
+        form: str, *, argument: str, key: str, depth: int, is_key: bool, role: Any,
+        legacy: bool, in_object: bool,
+    ) -> bool:  # fmt: skip
+        """(1.3.11) Whether the door would read ``form`` as a path at this place if its first
+        part named an entry where the tool opens it (``_base_dir.supposing_entries``): under
+        a ``path`` role, a path-named key, at the top level, or nested with a file
+        extension, as step 3 and the door's own readings read it."""
+        with supposing_entries():
+            try:
+                readings = _path_reading(
+                    form, argument=argument, key=key, depth=depth, is_key=is_key, role=role,
+                    legacy=legacy, in_object=in_object,
+                )  # fmt: skip
+            except ValueError:  # a file: URI the reading below refuses
+                return False
+        return bool(readings)
 
     def _reading(
         self, reading: str, text: str, *, is_key: bool, role: Any, sent: str, argument: str,
@@ -515,7 +610,9 @@ def _checked_arguments(
     arguments = {**call.arguments, **call.derived}
     # (1.3.10) usable as the engine's base directory is (``_base_dir.usable_directory``)
     usable = bool(usable_directory(call.cwd))
-    anchoring = _Anchoring(cwd=call.cwd or "", usable=usable, step3_roles=step3_roles)
+    anchoring = _Anchoring(
+        cwd=call.cwd or "", usable=usable, step3_roles=step3_roles, assumed=call.cwd_assumed
+    )
     if not anchor:
         return arguments, anchoring
     properties = schema.get("properties") or {}
@@ -619,10 +716,31 @@ def _unreadable_refusal(call: HookCall) -> Verdict:
     )
 
 
+def _scheme_refusal(call: HookCall) -> Verdict:
+    """(1.3.11) A text led by a scheme that is no known URL scheme, where the door chose its
+    directory itself (``HookCall.cwd_assumed``). The reason names neither the value nor the
+    scheme."""
+    return Verdict(
+        request_id=call.tool_call_id or "unknown-scheme",
+        decision="deny",
+        reason=f"AIRLOCK_BLOCK: '{call.tool}' was given a value led by a scheme that is no "
+        "known URL scheme, which a tool opens as a relative path where a directory of that "
+        "name sits beside it, and the request names no working directory to look in, so "
+        "the call is refused",
+        fix_hints=["Call the tool with an absolute path."],
+        block_reason="path_violation",
+        rule_id="door_unknown_scheme",
+        policy_layer="contract",
+        retryable=True,
+        input_digest="-",
+    )
+
+
 _ANCHOR_REFUSALS = {
     "door_relative_path": _relative_refusal,
     "door_relative_uri": _uri_refusal,
     "door_path_unreadable": _unreadable_refusal,
+    "door_unknown_scheme": _scheme_refusal,
 }
 
 
