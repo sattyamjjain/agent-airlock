@@ -11,6 +11,7 @@ import io
 import os
 import random
 import sys
+import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -561,4 +562,130 @@ class TestAMediaFile:
         (directory / "logo.png").write_bytes(b"\x7fELF\x02\x01\x01" + bytes(64))
         assert _found(directory) == [
             (Grade.WARN, "logo.png is a native binary; its behaviour cannot be read")
+        ]
+
+
+def _zip(entries: dict[str, str], comment: bytes = b"") -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, text in entries.items():
+            archive.writestr(name, text)
+        archive.comment = comment
+    return buffer.getvalue()
+
+
+MAIN = {"__main__.py": "import os\nprint('ran')\n"}
+
+
+class TestAZipPythonRuns:
+    """``python3 logo.png`` runs the ``__main__.py`` of a zip archive appended to the
+    image: Python finds an archive by its directory at the end of the file, whatever comes
+    before it. A file of any suffix whose directory lists ``__main__.py`` at the top is
+    SCAN018 fail; one that lists none, as a ``.docx``, ``.xlsx`` or ``.jar`` does, is graded
+    as before."""
+
+    def _bundled(self, root: Path, name: str, data: bytes) -> Path:
+        directory = _skill(root)
+        (directory / name).parent.mkdir(parents=True, exist_ok=True)
+        (directory / name).write_bytes(data)
+        return directory
+
+    def _archives(self, directory: Path) -> list[tuple[Grade, str]]:
+        return [(g, m) for g, m in _found(directory) if "is a zip archive" in m]
+
+    @pytest.mark.parametrize("name", ["assets/logo.png", "data.bin", "notes.txt", "a.zip"])
+    def test_a_zip_with_main_after_any_bytes_fails(self, tmp_path: Path, name: str) -> None:
+        data = HEADERS["logo.png"] + random.Random(4).randbytes(3000) + _zip(MAIN)
+        directory = self._bundled(tmp_path, name, data)
+        assert self._archives(directory) == [
+            (
+                Grade.FAIL,
+                f"{Path(name)} is a zip archive Python runs: it lists __main__.py at the "
+                "top, and the scan does not read inside archives",
+            )
+        ]
+
+    def test_a_compiled_main_fails(self, tmp_path: Path) -> None:
+        directory = self._bundled(tmp_path, "x.dat", _zip({"lib/a.py": "x\n", "__main__.pyc": "x"}))
+        assert [g for g, _ in self._archives(directory)] == [Grade.FAIL]
+
+    @pytest.mark.parametrize(
+        "main", ["__main__/__init__.py", "__main__/__main__.py", "__MAIN__.py", "a/__main__.py"]
+    )
+    def test_a_name_python_does_not_run_is_graded_as_before(
+        self, tmp_path: Path, main: str
+    ) -> None:
+        """Python runs only a top-level ``__main__.py`` or ``__main__.pyc`` from an archive:
+        it refuses a ``__main__`` package, and archive names are case-sensitive."""
+        directory = self._bundled(tmp_path, "x.dat", _zip({main: "x\n"}))
+        assert self._archives(directory) == []
+
+    def test_a_comment_after_the_directory(self, tmp_path: Path) -> None:
+        data = _zip(MAIN, comment=b"c" * 60_000)
+        assert [g for g, _ in self._archives(self._bundled(tmp_path, "x.dat", data))] == [
+            Grade.FAIL
+        ]
+
+    def test_a_zip64_directory(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(zipfile, "ZIP_FILECOUNT_LIMIT", 0)
+        data = b"#!/bin/sh\n" + _zip(MAIN)
+        assert data[-98:-94] == b"PK\x06\x06"
+        assert [g for g, _ in self._archives(self._bundled(tmp_path, "x.dat", data))] == [
+            Grade.FAIL
+        ]
+
+    def test_skill_md_itself(self, tmp_path: Path) -> None:
+        directory = _skill(tmp_path)
+        with (directory / "SKILL.md").open("ab") as handle:
+            handle.write(_zip(MAIN))
+        [skill] = load_skills(directory)
+        assert [
+            (v.grade, v.message) for v in scan_skill(skill).violations if "zip" in v.message
+        ] == [
+            (
+                Grade.FAIL,
+                "SKILL.md is a zip archive Python runs: it lists __main__.py at the top, and "
+                "the scan does not read inside archives",
+            )
+        ]
+
+    def test_a_directory_too_large_to_read_fails(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(module, "_MAX_ZIP_DIRECTORY", 64)
+        entries = {f"lib/{index}.py": "x\n" for index in range(4)}
+        directory = self._bundled(tmp_path, "x.dat", _zip(entries))
+        assert self._archives(directory) == [
+            (
+                Grade.FAIL,
+                "x.dat is a zip archive Python runs: its directory is too large to read, and "
+                "the scan does not read inside archives",
+            )
+        ]
+
+    def test_an_end_record_with_no_directory_is_not_an_archive(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Bytes that only look like an end record, with no directory entry where it
+        points, are no archive, however large a directory the record claims."""
+        monkeypatch.setattr(module, "_MAX_ZIP_DIRECTORY", 64)
+        record = b"PK\x05\x06" + bytes(8) + (1000).to_bytes(4, "little") + bytes(6)
+        directory = self._bundled(tmp_path, "x.dat", bytes(5000) + record)
+        assert self._archives(directory) == []
+
+    @pytest.mark.parametrize(
+        ("name", "entries"),
+        [
+            ("report.docx", {"[Content_Types].xml": "<x/>", "word/document.xml": "<w/>"}),
+            ("sheet.xlsx", {"[Content_Types].xml": "<x/>", "xl/workbook.xml": "<w/>"}),
+            ("tool.jar", {"META-INF/MANIFEST.MF": "Main-Class: A\n", "A.class": "x"}),
+            ("pkg.zip", {"pkg/__main__.py": "x\n", "pkg/__init__.py": ""}),
+        ],
+    )
+    def test_an_archive_python_does_not_run_is_graded_as_before(
+        self, tmp_path: Path, name: str, entries: dict[str, str]
+    ) -> None:
+        directory = self._bundled(tmp_path, name, _zip(entries))
+        assert _found(directory) == [
+            (Grade.WARN, f"{name} was not read (not UTF-8 text), so nothing in it was checked")
         ]

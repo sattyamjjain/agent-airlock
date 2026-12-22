@@ -360,7 +360,7 @@ class TestAFileThatIsNotRegular:
         [skill] = _finishes(lambda: load_skills(bare), [bare / "SKILL.md"])
         assert [grade for grade, _ in found] == [Grade.FAIL]
         assert skill.warnings == ["SKILL.md: not a regular file (a FIFO), not read"]
-        assert opened == [directory / "SKILL.md"]
+        assert set(opened) == {directory / "SKILL.md"}
 
     def test_a_file_swapped_for_a_fifo_after_the_check(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

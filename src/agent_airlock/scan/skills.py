@@ -26,8 +26,8 @@ path and grades it with the same report ``scan-tools`` uses:
 - **SCAN018**: a symlink that leaves the skill or (1.3.11) cannot be resolved, a loop or
   too long a chain, or leads into ``.git``, which the scan does not read (fail); (1.3.11,
   fail) a file under ``.git`` that ``SKILL.md`` or a bundled file names, a folder the scan could not list, a file that is
-  not a regular file, a FIFO, socket or device, which is never opened, a file the scan
-  could not look up, or an error that stopped the scan of the skill; a native binary
+  not a regular file, a FIFO, socket or device, which is never opened, a file of any name
+  ending in a zip archive Python runs (:func:`_zip_main`), a file the scan could not look up, or an error that stopped the scan of the skill; a native binary
   (warn), a body
   link outside the skill root (warn), or a bundled file the scan could not read (over the
   size limit, not UTF-8, unreadable, or past the bundled-file limit; media, read since
@@ -44,11 +44,13 @@ not that the skill is safe. Nothing is executed.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import itertools
 import os
 import re
 import stat
+import struct
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -206,6 +208,18 @@ _SPECIAL = (
     (stat.S_ISDIR, "a folder"),
     (stat.S_ISLNK, _SYMLINK),
 )
+#: A zip archive's end records and directory entries (1.3.11), read as Python 3.12's and
+#: 3.13's ``zipimport`` read them: the end record in the file's last 64 KiB and 98 bytes,
+#: the directory entries from where it says until one does not start like an entry.
+_ZIP_END = b"PK\x05\x06"
+_ZIP64_END = b"PK\x06\x06"
+_ZIP_ENTRY = b"PK\x01\x02"
+_ZIP_TAIL = 65_535 + 22 + 56 + 20
+#: Bytes of a zip directory read; one larger is graded as not read.
+_MAX_ZIP_DIRECTORY = 16 * 1024 * 1024
+#: The names ``python3 FILE`` runs from an archive, at its top: Python refuses a ``__main__``
+#: package, and archive names are case-sensitive.
+_ZIP_MAINS = frozenset({b"__main__.py", b"__main__.pyc"})
 _BINARY_MAGIC = (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"MZ")
 _BROAD_SHELL = re.compile(r"^(Bash|Shell|Exec|Terminal)(\((\*|\*:\*|:\*)\))?$", re.I)
 _RISKY_SHELL = re.compile(
@@ -789,6 +803,7 @@ def _check_contents(root: Path, path: Path, relative: str, out: list[ContractVio
         _NotRegular: The file opened is not a regular file (1.3.11), by ``fstat`` on the
             descriptor.
     """
+    _check_zip(path, relative, out)
     try:
         with open(_open_regular(path), "rb") as handle:
             head = handle.read(4)
@@ -843,6 +858,87 @@ def _check_contents(root: Path, path: Path, relative: str, out: list[ContractVio
                     )
                 )
     _check_git_names(root, (root, path.parent), text, relative, out)
+
+
+def _check_zip(
+    path: Path, relative: str, out: list[ContractViolation], *, follow: bool = False
+) -> None:
+    """SCAN018 fail for a file of any suffix that ends in a zip archive Python runs (1.3.11):
+    ``python3 logo.png`` runs the ``__main__.py`` of an archive appended to an image, and the
+    scan does not read inside archives. One whose directory lists no such name (a ``.docx``,
+    ``.xlsx`` or ``.jar``) is graded as before.
+
+    Raises:
+        _NotRegular: ``path`` is not a regular file.
+    """
+    try:
+        why = _zip_main(path, follow=follow)
+    except OSError:  # the read that follows reports a file it cannot open
+        return
+    if why is not None:
+        out.append(
+            _v(
+                "SCAN018",
+                Grade.FAIL,
+                f"{relative} is a zip archive Python runs: {why}, and the scan does not read "
+                "inside archives",
+                "Ship the Python source unpacked, or drop the archive.",
+                relative,
+            )
+        )
+
+
+def _zip_main(path: Path, *, follow: bool = False) -> str | None:
+    """Why ``python3`` would run ``path`` as a zip archive, or None: an end record in the
+    last :data:`_ZIP_TAIL` bytes whose directory lists a :data:`_ZIP_MAINS` name at the top,
+    or whose directory is too large to read. Both Python 3.12's reading (the standard end
+    record) and 3.13's (a zip64 end record just before it) count."""
+    with open(_open_regular(path, follow), "rb") as handle:
+        size = os.fstat(handle.fileno()).st_size
+        start = max(0, size - _ZIP_TAIL)
+        handle.seek(start)
+        tail = handle.read(_ZIP_TAIL)
+        for at, directory_size in _zip_directories(tail):
+            first = start + at - directory_size
+            if first < 0:
+                continue
+            handle.seek(first)
+            if handle.read(4) != _ZIP_ENTRY:
+                continue
+            if size - first > _MAX_ZIP_DIRECTORY:
+                return "its directory is too large to read"
+            handle.seek(first)
+            name = _zip_main_name(handle.read(size - first))
+            if name is not None:
+                return f"it lists {name} at the top"
+    return None
+
+
+def _zip_directories(tail: bytes) -> Iterator[tuple[int, int]]:
+    """Each end record in ``tail`` that a ``zipimport`` reads, as its offset in ``tail``
+    and the directory size it gives."""
+    places: dict[int, int] = {}
+    for at in {len(tail) - 22, tail.rfind(_ZIP_END)}:
+        if at >= 0 and tail[at : at + 4] == _ZIP_END and len(tail) - at >= 22:
+            places[at] = struct.unpack_from("<I", tail, at + 12)[0]
+    end = tail.rfind(_ZIP_END)
+    at64 = tail.rfind(_ZIP64_END)
+    if at64 >= 0 and end >= 0 and at64 + 56 + 20 == end:
+        places[at64] = struct.unpack_from("<Q", tail, at64 + 40)[0]
+    yield from sorted(places.items())
+
+
+def _zip_main_name(directory: bytes) -> str | None:
+    """The first :data:`_ZIP_MAINS` name at the top of the directory entries ``directory``
+    starts with, or None."""
+    at = 0
+    while directory[at : at + 4] == _ZIP_ENTRY and at + 46 <= len(directory):
+        name_size, extra_size, comment_size = struct.unpack_from("<3H", directory, at + 28)
+        name = directory[at + 46 : at + 46 + name_size]
+        if name in _ZIP_MAINS:
+            return name.decode("utf-8", errors="replace")
+        at += 46 + name_size + extra_size + comment_size
+    return None
 
 
 def _check_git_names(
@@ -1134,6 +1230,10 @@ def scan_skill(skill: Skill) -> ToolScanResult:
     """Grade one skill."""
     violations: list[ContractViolation] = []
     _check_manifest(skill, violations)
+    # ``python3 SKILL.md`` reads through a link, as the scan read the file; one that is not
+    # a regular file load_skills reported.
+    with contextlib.suppress(_NotRegular):
+        _check_zip(skill.root / skill.manifest, skill.manifest, violations, follow=True)
     unlisted: list[OSError] = []
     files = _bundled_files(skill.root, unlisted)
     for count, path in enumerate(files):
