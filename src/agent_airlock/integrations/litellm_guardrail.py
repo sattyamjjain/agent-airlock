@@ -32,8 +32,9 @@ replays another's, while the policy still sees ``airlock_agent_id``. A call whos
 names a session (the ``x-litellm-session-id`` header, else MCP's ``mcp-session-id``, read
 from the request's headers LiteLLM passes on) belongs to that session's run under its key:
 the run carries from call to call and a refusal halts it as other doors halt theirs. A call
-naming no session, or made with no key, is decided in a run of its own, so per-run limits
-count per key; its refusals are recorded, and halt nothing. Without LiteLLM installed the module imports, and the
+naming no session, or made with no key (whatever session its headers name, since 1.3.11), is
+decided in a run of its own, so per-run limits count per key; its refusals are recorded, and
+halt nothing. Without LiteLLM installed the module imports, and the
 class refuses to be built (``pip install 'litellm[proxy]'``).
 
 Checked against LiteLLM 1.112.2 (``litellm/proxy/utils.py`` ``_convert_mcp_to_llm_format``,
@@ -127,10 +128,13 @@ def _call_metadata(data: Mapping[str, Any]) -> dict[str, Any]:
 def _key_session(data: Mapping[str, Any]) -> tuple[str | None, str | None]:
     """The tenant a call is kept under (its virtual key's hash, ``litellm-key:<32>``) and the
     session its request names, either None: each key's runs, bounds, guard keys and effect
-    records are its own, and a call naming no session is decided in a run of its own."""
+    records are its own, and a call naming no session is decided in a run of its own. A call
+    made with no key names no session whatever its headers say (1.3.11): with no tenant to
+    keep it under, its session would name a run every keyless caller naming it shares."""
     key_hash = data.get("user_api_key_hash")
-    key = f"litellm-key:{key_hash[:32]}" if isinstance(key_hash, str) and key_hash else None
-    return key, _client_session(data)
+    if not isinstance(key_hash, str) or not key_hash:
+        return None, None
+    return f"litellm-key:{key_hash[:32]}", _client_session(data)
 
 
 def _hooks(event_hook: Any) -> set[str]:
