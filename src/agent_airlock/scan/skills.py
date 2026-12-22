@@ -22,12 +22,17 @@ path and grades it with the same report ``scan-tools`` uses:
 - **SCAN017**: a bundled script downloads and runs code, decodes and runs code, opens a
   reverse shell, installs persistence, or destroys data (fail; a warning in a markdown file,
   which may only show the command); any bundled file reads credentials, posts to a
-  request-capture service, or uses ``sudo`` (warn).
+  request-capture service, or uses ``sudo`` (warn). Since 1.4.0 a file that decodes data
+  and runs a string as code in JavaScript's or Python's spellings (:func:`_check_packed`)
+  fails when the same file holds an encoded string of ``_ENCODED_RUN_CHARS`` characters or
+  more, and warns without one.
 - **SCAN018**: a symlink that leaves the skill (fail), a native binary (warn), a body
   link outside the skill root (warn), or a bundled file the scan could not read (over the
   size limit, not UTF-8, unreadable, or past the bundled-file limit): a fail when the file
   is a script or executable (:func:`_runnable`: a script suffix, a ``#!`` first line or an
-  execute bit, 0.18.0), else a warn.
+  execute bit, 0.18.0), else a warn. Since 1.4.0 also one warning per skill that ships a
+  ``node_modules``, ``site-packages`` or ``dist-packages`` folder with a file in it
+  (:func:`_dependency_folder`).
 
 These are pattern checks over text: a clean result means none of these shapes was found,
 not that the skill is safe. Nothing is executed.
@@ -35,6 +40,7 @@ not that the skill is safe. Nothing is executed.
 
 from __future__ import annotations
 
+import codecs
 import itertools
 import os
 import re
@@ -66,7 +72,11 @@ MAX_BUNDLED_FILES = 5_000
 #: is read but ``.git`` (version-control data, not what an agent loads).
 _SKIP_DIRS = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", ".tox"})
 _SKIP_IN_SKILL = frozenset({".git"})
-#: Media an agent does not run; a file with one of these suffixes is not read as text.
+#: Media an agent does not run: their suffixes, and the signatures the formats start with.
+#: A file with one of these suffixes is skipped when it starts with one of the signatures
+#: (a favicon ``.ico`` is often a PNG) and its first 1,024 bytes are not UTF-8 text; any
+#: other is read as text (1.4.0), since Node's ``require`` runs a ``lib.png`` that holds a
+#: script.
 _MEDIA_SUFFIXES = frozenset(
     {
         ".png",
@@ -85,6 +95,20 @@ _MEDIA_SUFFIXES = frozenset(
         ".wav",
         ".pdf",
     }
+)
+_MEDIA_SIGNATURE = re.compile(
+    rb"\x89PNG\r\n\x1a\n"  # PNG
+    rb"|\xff\xd8\xff"  # JPEG
+    rb"|GIF8[79]a"
+    rb"|RIFF.{4}(?:WEBP|WAVE)"
+    rb"|\x00\x00[\x01\x02]\x00"  # ICO, CUR
+    rb"|BM"
+    rb"|wOFF|wOF2"
+    rb"|\x00\x01\x00\x00|OTTO|true|typ1|ttcf"  # TrueType, OpenType
+    rb"|ID3|\xff[\xe0-\xff]"  # MP3
+    rb"|.{4}ftyp"  # MP4
+    rb"|%PDF-",
+    re.DOTALL,
 )
 #: Suffixes of files a shell or an interpreter runs (0.18.0). A bundled file the scan could
 #: not read is graded FAIL when it has one, a ``#!`` first line or an execute bit: a script
@@ -136,6 +160,86 @@ _BROAD_SHELL = re.compile(r"^(Bash|Shell|Exec|Terminal)(\((\*|\*:\*|:\*)\))?$", 
 _RISKY_SHELL = re.compile(
     r"^(Bash|Shell)\((sudo|sh|bash|zsh|python\d?|node|perl|ruby|curl|wget|eval|env)\b", re.I
 )
+
+# The packed-code check (1.4.0): a file that decodes data and runs a string as code, the
+# loader in the fake skills JFrog found listed on skills.sh
+# (https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/).
+# Names and the string change between waves, so the check reads the loader's two calls and
+# the string's length, never a name or a hash. Every repeat is bounded and every pattern
+# reads a file in linear time. A call's argument window (``_ARGS``) holds text and
+# parentheses balanced two deep: it stops at an unbalanced ``)`` or a third ``(``, so it
+# reads the call's own arguments, and a character falls in at most three windows.
+# ``eval`` reached through a member is read only through the global object (``mathjs`` and
+# ``jexl`` expose their own ``.eval``), a method definition ``eval(x) {`` is not a call, and
+# a bare ``Function(`` call is not read, since bundles carry the
+# ``Function("return this")()`` polyfill.
+_ARGS = (
+    rf"(?:[^()]|\((?:[^()]|\([^()]{{0,{MAX_FILE_BYTES}}}\)){{0,{MAX_FILE_BYTES}}}\))"
+    rf"{{0,{MAX_FILE_BYTES}}}?"
+)
+#: Between a JavaScript name and its ``(``: whitespace, and up to three block comments of
+#: at most 64 characters or ``?.`` (an optional call).
+_TO_PAREN = r"\s{0,64}(?:(?:/\*(?:[^*]|\*(?!/)){0,64}\*/|\?\.)\s{0,64}){0,3}"
+#: After ``eval(``: a method definition's parameters, an optional TypeScript return type
+#: and the body's ``{`` on the same line (``eval(expr: string): number {``).
+_METHOD = (
+    rf"[^()]{{0,{MAX_FILE_BYTES}}}\)"
+    r"(?:[ \t]{0,64}:[ \t]{0,64}[\w$][\w$<>\[\]|&.,]{0,128})?[ \t]{0,64}\{"
+)
+_JS_RUNS = re.compile(
+    r"\brunIn(?:This|New)?Context\b"
+    r"|\bnew\s{1,64}(?:[A-Za-z_$][\w$]{0,63}\s{0,8}\.\s{0,8})?Script\b"
+    r"|\bnew\s{1,64}Function\b"
+    rf"|(?<![\w$.])eval{_TO_PAREN}\((?!{_METHOD})"
+    rf"|(?<![\w$])(?:globalThis|window|global|self)\s{{0,8}}\??\.\s{{0,8}}eval{_TO_PAREN}\("
+    rf"|\(\s{{0,64}}0\s{{0,64}},\s{{0,64}}eval\s{{0,64}}\){_TO_PAREN}\("
+    rf"|\._compile{_TO_PAREN}\("
+    rf"|\bcompileFunction{_TO_PAREN}\("
+    rf"|(?<![\w$.])import{_TO_PAREN}\(\s{{0,64}}[`'\"](?i:data):"
+)
+_JS_DECODES = re.compile(
+    rf"\bBuffer\s{{0,8}}\??\.\s{{0,8}}from{_TO_PAREN}\({_ARGS},\s{{0,64}}"
+    r"(['\"`])(?i:base64url|base64|hex)\1"
+    rf"|\batob{_TO_PAREN}\("
+    rf"|\b(?:inflate|inflateRaw|gunzip|unzip|brotliDecompress)(?:Sync)?{_TO_PAREN}\("
+    # ``import("data:text/javascript;base64,...")`` decodes as it runs.
+    rf"|(?<![\w$.])import{_TO_PAREN}\(\s{{0,64}}[`'\"](?i:data):[^`'\"]{{0,256}};(?i:base64),"
+)
+_PY_RUNS = re.compile(
+    r"(?<![\w.])(?<!def )(?:exec|eval)\s{0,64}\(|\bmarshal\s{0,8}\.\s{0,8}loads\s{0,64}\("
+)
+#: A character Python folds in a codec name: any but a letter, a digit or ``.``, and
+#: ``codecs.lookup`` drops them at either end too. Never a quote or a backslash, so the
+#: name stays inside its literal.
+_SEP = r"(?:[^\w.'\"\\]|_)"
+_PY_DECODES = re.compile(
+    r"(?:b64decode|b85decode|b32decode|b16decode|a85decode|unhexlify|fromhex|decompress"
+    r"|decodebytes|a2b_base64|a2b_hex)\s{0,64}\("
+    # ``codecs.decode(data, "base64")``, the canonical names ending in ``_codec``.
+    rf"|\bdecode\s{{0,64}}\({_ARGS},\s{{0,64}}(?:encoding\s{{0,8}}=\s{{0,8}})?(['\"])"
+    rf"{_SEP}{{0,8}}(?i:base(?:{_SEP}|\.){{0,8}}64|hex|zlib|zip|bz2|lzma)"
+    rf"(?i:{_SEP}{{0,8}}codec)?{_SEP}{{0,8}}\1"
+)
+_JS_PAIR = (_JS_RUNS, _JS_DECODES)
+_PY_PAIR = (_PY_RUNS, _PY_DECODES)
+#: A file is read in Python's spellings for these suffixes, JavaScript's for the JavaScript
+#: and TypeScript ones, and both for any other name: Node's ``require`` and ``python3 FILE``
+#: run a file whatever its suffix.
+_PY_SUFFIXES = frozenset({".py", ".pyw"})
+_JS_SUFFIXES = frozenset({".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx"})
+#: ``\uXXXX``, ``\u{...}`` and ``\xXX`` escapes: the patterns also read a copy of the text
+#: with them decoded, since ``vm.r\u0075nInThisContext`` names the same call. A ``0`` run
+#: belongs to one ``\u{``, so the copy is made in linear time.
+_ESCAPE = re.compile(r"\\u([0-9A-Fa-f]{4})|\\u\{0*([0-9A-Fa-f]{1,6})\}|\\x([0-9A-Fa-f]{2})")
+#: An encoded string this long or longer, in a file that decodes and runs, fails the skill.
+_ENCODED_RUN_CHARS = 512
+_ENCODED = "A-Za-z0-9+/_=-"
+#: Anchored at a run's first character, so each run is read once (linear in the file).
+_ENCODED_RUN = re.compile(rf"(?<![{_ENCODED}])[{_ENCODED}]{{{_ENCODED_RUN_CHARS}}}")
+_NOT_ENCODED = re.compile(rf"[^{_ENCODED}]")
+#: Folders a package manager installs into (1.4.0). A skill that ships one carries code
+#: nobody reviewed as part of the skill: SCAN018, a warning.
+_DEPENDENCY_FOLDERS = frozenset({"node_modules", "site-packages", "dist-packages"})
 
 
 @dataclass
@@ -329,6 +433,18 @@ def _check_body_commands(skill: Skill, out: list[ContractViolation]) -> None:
             )
 
 
+def _is_media(suffix: str, head: bytes) -> bool:
+    """Whether a file is media (1.4.0): a media suffix, first bytes that start like a media
+    format and are not UTF-8 text. A ``lib.png`` that holds a script is read."""
+    if suffix not in _MEDIA_SUFFIXES or _MEDIA_SIGNATURE.match(head) is None:
+        return False
+    try:
+        codecs.getincrementaldecoder("utf-8")().decode(head, final=False)
+    except UnicodeDecodeError:
+        return True
+    return False
+
+
 def _looks_like_text(path: Path) -> bool:
     """Whether a file whose first bytes match a binary's magic decodes as text all the same
     (a script that starts ``MZ=1`` is a script)."""
@@ -507,16 +623,17 @@ def _check_file(skill: Skill, path: Path, out: list[ContractViolation]) -> None:
                 )
             )
         return
-    if path.suffix.lower() in _MEDIA_SUFFIXES:
-        return
+    suffix = path.suffix.lower()
     try:
         with path.open("rb") as handle:
-            head = handle.read(4)
+            head = handle.read(1024)
     except OSError as exc:
         why = f"unreadable ({exc.strerror or type(exc).__name__})"
         _unread(relative, why, out, runnable=_runnable(path))
         return
-    if path.suffix.lower() in (".pyc", ".pyo"):
+    if _is_media(suffix, head):
+        return
+    if suffix in (".pyc", ".pyo"):
         out.append(
             _v(
                 "SCAN018",
@@ -545,7 +662,8 @@ def _check_file(skill: Skill, path: Path, out: list[ContractViolation]) -> None:
         _unread(relative, why, out, runnable=_runnable(path, head))
         return
     visible = _visible(text)
-    severe = Grade.WARN if path.suffix.lower() in (".md", ".markdown", ".txt") else Grade.FAIL
+    _check_packed(relative, suffix, visible, out)
+    severe = Grade.WARN if suffix in (".md", ".markdown", ".txt") else Grade.FAIL
     for grade, rules in ((severe, _SCRIPT_FAIL), (Grade.WARN, _SCRIPT_WARN)):
         for label, pattern in rules:
             found = pattern.search(visible)
@@ -559,6 +677,80 @@ def _check_file(skill: Skill, path: Path, out: list[ContractViolation]) -> None:
                         relative,
                     )
                 )
+
+
+def _check_packed(relative: str, suffix: str, visible: str, out: list[ContractViolation]) -> None:
+    """SCAN017 (1.4.0): a file that decodes data and runs a string as code, read in its
+    language's spellings anywhere in the file (both languages' for a name that is neither
+    Python's nor JavaScript's), as written and with its escapes decoded. A fail when the
+    same file holds an unbroken run of ``_ENCODED_RUN_CHARS`` or more characters of the
+    base64 / base64url / hex alphabet, else a warning. One finding per file, naming the
+    file; the string itself is never quoted. A loader split across files is graded by
+    what each file holds."""
+    unescaped = _unescaped(visible)
+    texts = (visible,) if unescaped == visible else (visible, unescaped)
+    if suffix in _PY_SUFFIXES:
+        pairs: tuple[tuple[re.Pattern[str], re.Pattern[str]], ...] = (_PY_PAIR,)
+    else:
+        pairs = (_JS_PAIR,) if suffix in _JS_SUFFIXES else (_JS_PAIR, _PY_PAIR)
+    if not any(_reads_both(runs, decodes, texts) for runs, decodes in pairs):
+        return
+    found, text = None, visible
+    for text in texts:
+        found = _ENCODED_RUN.search(text)
+        if found is not None:
+            break
+    if found is None:
+        out.append(
+            _v(
+                "SCAN017",
+                Grade.WARN,
+                f"{relative} decodes data and runs a string as code",
+                "Find where the decoded data comes from and read it before any agent "
+                "loads the skill.",
+                relative,
+            )
+        )
+        return
+    end = _NOT_ENCODED.search(text, found.end())
+    length = (end.start() if end else len(text)) - found.start()
+    out.append(
+        _v(
+            "SCAN017",
+            Grade.FAIL,
+            f"{relative} decodes data and runs a string as code, and holds an encoded "
+            f"string of {length} characters",
+            "Decode the string without running it and read what it holds, or remove the skill.",
+            relative,
+        )
+    )
+
+
+def _reads_both(runs: re.Pattern[str], decodes: re.Pattern[str], texts: tuple[str, ...]) -> bool:
+    """Whether one of ``texts`` runs a string as code and one of them decodes."""
+    return any(runs.search(text) for text in texts) and any(decodes.search(text) for text in texts)
+
+
+def _unescaped(text: str) -> str:
+    """``text`` with its ``\\uXXXX``, ``\\u{...}`` and ``\\xXX`` escapes decoded (1.4.0); a
+    code point past U+10FFFF is left as written."""
+
+    def character(found: re.Match[str]) -> str:
+        code = int(found.group(1) or found.group(2) or found.group(3), 16)
+        return chr(code) if code <= 0x10FFFF else found.group(0)
+
+    return _ESCAPE.sub(character, text)
+
+
+def _dependency_folder(skill: Skill, path: Path) -> str | None:
+    """The first ``node_modules``, ``site-packages`` or ``dist-packages`` folder (in any
+    case) that ``path`` sits in, relative to the skill; else None (1.4.0). Any file counts:
+    Node and Python load a package's files whatever their suffix or mode."""
+    parts = path.relative_to(skill.root).parts[:-1]
+    for index, part in enumerate(parts):
+        if part.casefold() in _DEPENDENCY_FOLDERS:
+            return str(Path(*parts[: index + 1]))
+    return None
 
 
 def _runnable(path: Path, head: bytes = b"") -> bool:
@@ -656,12 +848,25 @@ def scan_skill(skill: Skill) -> ToolScanResult:
     _check_body_commands(skill, violations)
     _check_links(skill, violations)
     files = _bundled_files(skill.root)
+    vendored: str | None = None
     for count, path in enumerate(files):
         if count >= MAX_BUNDLED_FILES:
             _past_the_limit(skill, itertools.chain([path], files), violations)
             break
         if path != skill.root / "SKILL.md":
             _check_file(skill, path, violations)
+            vendored = vendored or _dependency_folder(skill, path)
+    if vendored:
+        violations.append(
+            _v(
+                "SCAN018",
+                Grade.WARN,
+                f"the skill ships a dependency folder, {vendored}",
+                "Declare the dependency (package.json, requirements.txt) and let the user "
+                "install it.",
+                vendored,
+            )
+        )
     grades = {v.grade for v in violations}
     grade = Grade.FAIL if Grade.FAIL in grades else Grade.WARN if grades else Grade.PASS
     return ToolScanResult(
