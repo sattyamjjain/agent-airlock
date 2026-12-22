@@ -7853,6 +7853,13 @@ ghost argument, and Haystack then fills the parameter from <code>State</code>.</
 with <code>require_agent_id=True</code> refuses a call with neither. The call's <code>ToolCall.id</code> is its
 <code>tool_call_id</code>; set <code>AirlockContext(session_id=...)</code> around <code>agent.run</code> to scope the
 policy's per-run state to one run.</p>
+<p>Since 1.3.10 the call is decided inside that context, as <code>@Airlock</code> decides one: its
+identity, metadata and run state (the halt latch, loops, data-flow taint, reauth counts,
+<code>authorize_once</code> grants, delegation chain) apply, and so do the declarations on the tool's
+own function (<code>@requires</code>, <code>@source</code> / <code>@sink</code>, <code>@lease_scoped</code>, <code>@reversibility</code>,
+<code>@argument_roles</code>). A context that names another agent lends only its metadata and
+delegation ceiling. A tool whose declarations cannot be read is refused, with an audit
+record.</p>
 <h2 id="approvals">Approvals<a class="headerlink" href="#approvals" title="Permanent link">&para;</a></h2>
 <p>An escalation needs the policy's own <code>approver</code>; without one the call is refused. In an
 async run (<code>agent.run_async</code>) Haystack runs the hook in a worker thread, so an approver

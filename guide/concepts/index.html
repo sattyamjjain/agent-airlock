@@ -1533,6 +1533,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Filesystem Paths and the Open That Follows">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-string-holding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A string holding ://
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -7984,6 +8001,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Filesystem Paths and the Open That Follows">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-string-holding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A string holding ://
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -8311,6 +8345,20 @@ path through a denied directory that is itself a link. A path whose places spend
 of 8.3 short-name spellings is refused as <code>SHORT_NAME_LIMIT</code>. On Windows, where a path
 resolves through <code>os.path.realpath</code>, the patterns read the written and the resolved path
 only.</p>
+<p>Since 1.3.10 step 3 reads a path in each form a tool may open it: as sent, as a host that
+trims it reads it (surrounding whitespace or a byte-order mark gone), as a WHATWG URL parser
+prepares it (tabs and newlines removed, leading control characters stripped), and, for a
+<code>file:</code> URI, each path the URI names to Python and to a WHATWG client such as Node
+(<code>file:etc/passwd</code> is <code>/etc/passwd</code> to Node). A value one of those forms makes a path is
+read as one. Each must pass, a relative one read where the tool opens it (under a door's
+base directory, else the working directory), and a refusal names the path as sent. A
+<code>file:</code> URI that names no single absolute path (a relative or empty one, one with a host
+other than <code>localhost</code>, one the two readers read differently) is refused, and so is a value
+step 3 cannot read at all, under a soft-blocking honeypot too: the call gets a refusal
+(<code>uninspectable_argument</code>, naming the argument), never an error. Outside an argument with
+the <code>path</code> role or a path-named key, text with whitespace right after <code>file:</code> (<code>File:
+report.pdf attached</code>) is prose, not a URI: a WHATWG client would open it only under a
+directory named by that whitespace, never the path written after it.</p>
 <p>That check is not atomic. <code>validate_path</code> checks a path as it resolves when the check runs
 and holds nothing open, so a component swapped between the check and the tool's own
 <code>open()</code> (a directory replaced by a symlink to somewhere outside the root,
@@ -8327,9 +8375,10 @@ GHSA-52hc-jp32-qrr3) is followed by that <code>open()</code>. Two settings close
 <li><strong><code>FilesystemPolicy(bind_resolved_paths=True)</code>.</strong> The tool receives the absolute path each
   top-level <code>str</code> or <code>pathlib</code> argument resolved to when it was checked, not the value as
   passed, so a relative path, or a <code>~</code> the tool would expand, opens what was checked. Nested
-  values (in a list, a dict or a model) are passed as given, and so are a <code>file:</code> URI and
-  an <code>os.PathLike</code> that is not a <code>pathlib</code> path. This binds the path; it does not make the
-  open atomic.</li>
+  values (in a list, a dict or a model) are passed as given, and so are a <code>file:</code> URI, an
+  <code>os.PathLike</code> that is not a <code>pathlib</code> path and (1.3.10) an <code>http://</code> or <code>https://</code> value.
+  Since 1.3.10, in a door's call, a relative path that resolves to the very place its host
+  opens as sent is passed as sent. This binds the path; it does not make the open atomic.</li>
 </ul>
 <p><code>open_contained</code> needs <code>os.open</code> and <code>os.stat</code> with <code>dir_fd</code>, and <code>O_NOFOLLOW</code>: Linux, macOS
 and the BSDs have them. Where they are missing (Windows), it raises <code>PathValidationError</code>
@@ -8347,6 +8396,51 @@ with <code>violation_type="atomic_open_unsupported"</code> rather than fall back
 <a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a><span class="n">fd</span> <span class="o">=</span> <span class="n">open_contained</span><span class="p">(</span><span class="s2">"/srv/app/data/reports/out.md"</span><span class="p">,</span> <span class="n">policy</span><span class="p">,</span> <span class="n">os</span><span class="o">.</span><span class="n">O_RDONLY</span><span class="p">)</span>
 <a id="__codelineno-10-12" name="__codelineno-10-12" href="#__codelineno-10-12"></a><span class="n">os</span><span class="o">.</span><span class="n">close</span><span class="p">(</span><span class="n">fd</span><span class="p">)</span>
 </code></pre></div>
+<h3 id="a-string-holding">A string holding <code>://</code><a class="headerlink" href="#a-string-holding" title="Permanent link">&para;</a></h3>
+<p>On Linux and macOS a directory may be named <code>xy:</code>, and <code>open("xy://creds")</code> opens
+<code>xy:/creds</code> inside it. Since 1.3.10 step 3 reads a string holding <code>://</code> as a path when the
+text before its first <code>/</code> (or its first <code>/</code> or <code>\</code>) names a directory or a link, a dangling
+one too, where the tool opens a relative path: under the door's base directory, else the
+working directory. The coding-agent hooks read it the same way. Nothing else decides: there
+is no list of schemes, so <code>https://</code>, <code>s3://</code> or <code>postgres://</code> text is read as a URL, as in
+1.3.9, unless such a directory or link sits beside the tool, and a regular file so named
+does not count. Step 5 still reads the value as a URL too, unless the argument has the
+<code>path</code> role. A string read this way meets the usual shape rules: nested under a key that
+names no path, it is a path only with a separator and a file extension
+(<code>{"note": "xy://creds.txt"}</code>), as any nested string is.</p>
+<p>Where Airlock has nowhere to look, such a string is read as follows:</p>
+<ul>
+<li><strong>A door whose host named no working directory:</strong> under a <code>path</code> role or a path-named key
+  (the key nearest the value) it is a relative path, refused as <code>relative_path</code>; under any
+  other key it is a URL, so <code>{"source": {"url": "https://..."}}</code> is a URL.</li>
+<li><strong>A base directory that is missing, or that this process may not search:</strong> a URL under a
+  key that names no path. So when the host's directory is closed to Airlock (EACCES),
+  <code>{"document": "xy://creds"}</code> is admitted even where <code>xy:</code> there is a link; under a <code>path</code>
+  role or a path-named key the string stays a path.</li>
+<li><strong>In process, a working directory this process may not search:</strong> a URL under every key,
+  since no tool there opens a relative path either. A top-level argument named like a path
+  (<code>path</code>, <code>file</code>, <code>target</code>) is still read as a path by its name, as before.</li>
+<li><strong>A base directory that is a symlink loop:</strong> every first part counts as an entry, so a
+  string holding <code>://</code> that step 3 reads by its shape (an <code>https://</code> URL as a top-level
+  argument, say) is read as a path and refused.</li>
+<li><strong>A base directory too deep to look up:</strong> each first part is looked up before its
+  directory, so one under it still counts; a relative path under such a directory is refused
+  as <code>resolution_failed</code>.</li>
+</ul>
+<p>Three habits follow from this reading:</p>
+<ul>
+<li>A tool that creates the directories a path needs, as <code>mkdir -p</code> does, can write under a
+  first part that does not exist yet, which step 3 reads as a URL. Give such an argument
+  the <code>path</code> role or a path-named key: a string there is a path whatever its first part.</li>
+<li>A top-level argument of prose whose text up to its first <code>/</code> names a directory, and that
+  holds a URL further on (<code>src/core.py: ... see https://x.io</code>), is read as a path, and is
+  refused once it is longer than a file name can be. Give such an argument the
+  <a href="../argument-roles/"><code>free_text</code> role</a>.</li>
+<li>Under <code>bind_resolved_paths=True</code> an <code>http://</code> or <code>https://</code> value is passed to the tool
+  as sent, even where step 3 read it as a path beside a directory so named: that reading is
+  not pinned to what the tool opens. A string of any other scheme read as a path is rebound
+  like any other path.</li>
+</ul>
 <h2 id="unknown-arguments-mode-v040">Unknown Arguments Mode (V0.4.0)<a class="headerlink" href="#unknown-arguments-mode-v040" title="Permanent link">&para;</a></h2>
 <p>The <code>UnknownArgsMode</code> enum replaced the boolean <code>strict_mode</code>, which 1.0.0 removed:</p>
 <table>

@@ -7663,6 +7663,12 @@ calls through the same decision every door uses, and executes nothing.</p>
 incomplete: the tools or the policy could not be read, a tool could not be tested or was
 skipped, or a rate limit or budget decided some attacks. A clean run exits 0 only when every
 attack was actually tried and stopped.</p>
+<p>Each attack goes through the door engine, which applies neither <code>data_flow_policy</code> nor
+<code>capability_policy</code> (they read declarations on the tool's own Python function). Since
+1.3.10 a policy that sets <code>data_flow_policy</code> is attacked without it, <code>capability_policy</code>
+stays unapplied, and one warning names both. The SARIF report puts such caveats, and a run
+with no policy, in <code>toolConfigurationNotifications</code>, carries the run's <code>exitCode</code>, and sets
+<code>executionSuccessful</code> to false for an incomplete run.</p>
 <h2 id="what-it-sends">What it sends<a class="headerlink" href="#what-it-sends" title="Permanent link">&para;</a></h2>
 <p>Each tool first gets a plain call: every required argument with an ordinary value, a path
 under the policy's first allowed root and a host its network policy allows. A tool the

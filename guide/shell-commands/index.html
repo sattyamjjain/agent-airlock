@@ -8339,7 +8339,21 @@ an allow rule for <code>cat</code> does not admit <code>/./bin/cat</code>.</p>
   with each interpreter's own option grammar (attached and separate values, bundles and
   long options as the interpreter reads them: <code>perl -le 'print 1'</code>, <code>ruby --disable gems -e
   1</code> and <code>node --stack-size 100 -e 1</code> are refused), also when a version follows the name
-  (<code>perl5.34</code>, <code>ruby3.3</code>, <code>node22</code>) and for PyPy. A perl <code>-M</code>, <code>-m</code> or <code>-d:</code> argument that
+  (<code>perl5.34</code>, <code>ruby3.3</code>, <code>node22</code>) and for PyPy. Since 1.3.10 an interpreter named by a
+  path the policy keeps whole (<code>.venv/bin/python -c 1</code>, <code>./node_modules/.bin/node -e 1</code>)
+  or a free-threaded Python's name (<code>python3.13t</code>) is read as the interpreter its name is,
+  refused where that name is and what it runs judged beside it; an allow rule reads the
+  command as written, and the commands its module runs as it reads <code>python3</code>'s (<code>allow
+  ./venv/bin/python *</code> admits <code>./venv/bin/python x.py</code>, not <code>./venv/bin/python -m runpy sh
+  -c id</code>). So is a Python named in these other ways: in another case
+  (<code>PYTHON3</code>, which macOS's default file system runs), with a Windows suffix, path or
+  drive letter (<code>python.exe</code>, <code>'C:\Python312\python.exe'</code>, <code>C:python.exe</code>), as the
+  windowed or a debug build (<code>pythonw</code>, <code>pythonw3.12</code>, <code>python3-dbg</code>, <code>python3.12d</code>,
+  <code>python3.13td</code>), as zsh's <code>=python3</code>, and the Windows launcher <code>py</code> or <code>pyw</code>, whose first
+  word when it picks a Python (<code>-3</code>, <code>-3.12</code>, <code>-3.12-64</code>, <code>-V:3.12</code>, <code>-V:Company/Tag</code>) is
+  not read as an option of that Python's, also when a <code>$</code> value gives it (<code>X=-3.12-arm64;
+  py $X -c 1</code>), and whose listing on its own (<code>py -0</code>, <code>py --list</code>) starts none. One fold
+  reads these names for the shell policy and the install checks. A perl <code>-M</code>, <code>-m</code> or <code>-d:</code> argument that
   is more than a module name with <code>=</code> arguments, a <code>-F</code> pattern that leaves its quotes,
   interpolates or holds a code group, and a node <code>-r</code>, <code>--import</code> or <code>--loader</code> value that
   is a <code>data:</code> URL (after any spaces a URL parser drops) are inline code too. An option
@@ -8350,12 +8364,33 @@ an allow rule for <code>cat</code> does not admit <code>/./bin/cat</code>.</p>
   <code>-c</code> line's arguments) and a variable <code>read</code>, <code>printf -v</code>, a nameref or a sourced file sets
   are refused where the line's words may make them an option (<code>true -e1; node $_</code>); an unset
   variable is empty (<code>node $NOPE -e1</code> runs <code>node -e1</code>), and so is one the line sets without
-  exporting it, in the shell <code>bash -c</code> starts; a computed form of a special or positional
-  parameter (<code>node ${1:+-p} 41+1</code>) and an <code>IFS</code> set by arithmetic or a subscript are
-  refused. A word <code>nullglob</code>, zsh's <code>NULL_GLOB</code> (also turned on by <code>setopt -m</code>) or bash's
-  <code>{,}</code> may remove before an option is held (<code>shopt -s nullglob; node x* -p 1</code>).
+  exporting it, in the shell <code>bash -c</code> starts, and since 1.3.10 a reading with them empty
+  whose <code>python -m</code> modules nest past the limit is refused, as that line written out is; a
+  computed form of a special or positional parameter (<code>node ${1:+-p} 41+1</code>) and an <code>IFS</code>
+  set by arithmetic or a subscript are refused. A word <code>nullglob</code>, zsh's <code>NULL_GLOB</code> (also
+  turned on by <code>setopt -m</code>) or bash's <code>{,}</code> may remove before an option is held (<code>shopt -s
+  nullglob; node x* -p 1</code>).
   <code>python -m timeit</code>, <code>code</code>, <code>asyncio</code>, <code>pdb</code>, <code>_pyrepl</code> and <code>idlelib -c</code> are inline code,
-  and <code>runpy</code>, <code>trace --module</code> and the profilers' <code>-m</code> are judged as the module they run;</li>
+  and <code>runpy</code>, <code>trace --module</code> and the profilers' <code>-m</code> are judged as the module they run.
+  Since 1.3.10 the modules a reading with the variables empty or given the line's values
+  runs are judged where the interpreter sits, in the directory the line has changed to, on
+  the stdin it feeds or a program that starts it feeds (<code>split --filter</code>, a git pager), and
+  where <code>find -execdir</code> runs it, its writes held there (<code>cd .git &amp;&amp; python3 $NOPE -m venv
+  hooks</code>); a line with more such readings, or more work in them, than the policy reads is
+  refused where one may run a module, a module written before those words included
+  (<code>python3 -m trace $A $B $C $D --module timeit CODE</code>). A reading where Python reads stdin
+  or opens a console is still judged on what runs first (a profiler's <code>-o</code> file, <code>-i</code>'s
+  module with every console letter left out, <code>-ii</code> and <code>-i -i</code> too, a script named as an
+  option after <code>--</code>). A <code>$</code> word that names the module, or a module <code>runpy</code>, <code>trace</code>
+  or a profiler runs, is read as an option's is; so are <code>$!</code> (empty before a background
+  job), a value assigned after a keyword (<code>{ X=-e1; }; ! node $X x.js</code>), and the words of
+  an interpreter named by a path or another spelling of Python's name. The text <code>xargs -I</code>
+  replaces, where an interpreter reads an option or its module, is refused as a value
+  <code>read</code> gives is, and so is find's <code>{}</code> there when a start may be an option (BSD's <code>find
+  -f -c</code>, or a start the shell decides: <code>D=-c; find -f "$D"</code>, a glob), and under
+  <code>-execdir</code> or <code>-okdir</code>, where BSD find passes the bare name, unless every name test of
+  the action gives a name that cannot start with <code>-</code> (<code>find . -name 'test_*.py' -execdir
+  python3 {} \;</code> is allowed, <code>find . -execdir python3 {} \;</code> is not);</li>
 <li>a shell or interpreter with no program to read but stdin or a terminal: <code>sh</code> in a pipe,
   <code>bash -s</code>, <code>sudo -i</code>, <code>doas -s</code>, <code>chroot</code> with no command, since 1.2.1 <code>su</code>,
   <code>runuser</code>, <code>newgrp</code> and <code>sg</code> opening a shell on a line with a pipe or an input
@@ -8632,7 +8667,10 @@ denied. So are a bare host with a query (<code>curl '169.254.169.254/latest/meta
 a percent-encoded or full-width-dot host (<code>l%6fcalhost</code>), a backslash before the user
 information, and every address of a <code>--resolve</code> or <code>--connect-to</code> list. A host no reading
 decides is denied as unreadable (<code>url (unreadable host)</code>) before any other rule, and shadow
-mode enforces that refusal. Request data (curl's <code>-d</code> family and <code>-e</code>, wget's
+mode enforces that refusal. Since 1.3.10 that holds where another command on the line is
+refused too, before the URL or after it (<code>python3 -c 1; curl http://[::1]x/</code>), inside a
+shell's text as well (<code>sh -c 'python3 -c 1; curl http://[::1]x/'</code>), or meets a shape a
+reader does not expect: the rest of the line is still read for the hosts it names. Request data (curl's <code>-d</code> family and <code>-e</code>, wget's
 <code>--post-data</code>, httpie's and xh's request items) is read as data, as 1.3.5 read it.</p>
 <ul>
 <li>A host that curl's own URL globbing could change (<code>http://169.254.169.[250-254]/</code>,
@@ -8680,6 +8718,10 @@ a rule cannot put a word after an option, so it cannot name an option's value.</
   would say yes, gets the same answer.</li>
 <li>An <code>ask</code> rule escalates to the policy's <code>approver</code> (rule <code>shell_command</code>). With none
   registered, the call is refused as <code>escalation_required</code>.</li>
+<li>Under <code>SecurityPolicy(enforcement="shadow")</code> a refused command is recorded and the call
+  runs, as for any refusal <a href="../shadow-mode/">shadow mode</a> records; a command the rules
+  answer "ask" goes to the policy's approver, as it does when the policy enforces, and a
+  URL whose host no reading can judge stays refused.</li>
 <li>Otherwise every innermost command must match an <code>allow</code> rule, or be named by an <code>ask</code>
   rule. Anything else gets <code>default</code>.</li>
 </ul>
@@ -8707,11 +8749,36 @@ the word; a computed form (<code>${X%m}</code>, <code>${X:1}</code>) is not read
 joins it (<code>X=r; $X'm'</code> is <code>rm</code>), and each command the value makes is decided as a written
 one, with the same readings, so <code>X=bash; $X -c 'rm -rf /tmp/x'</code>, <code>X=su; $X -c 'rm -rf
 /tmp/x' root</code> and <code>X=builtin; $X eval 'rm -rf /tmp/x'</code> meet the rm rule, and <code>eval $X -rf
-/tmp/x</code> too. Still not read: a <code>$X</code> inside another shell's
-double-quoted text (<code>bash -c "$X -rf /tmp/x"</code>), a value that is itself another variable
-(<code>Y=$X; $Y</code>), a value set by <code>printf -v</code>, <code>set --</code> or an array, an assignment inside a
-compound command, and a <code>$X</code> that is an argument rather than the command word
-(<code>X=-rf; rm $X /tmp/x</code>).</p>
+/tmp/x</code> too. Since 1.3.10 it reads the stdin the line feeds, as a written one does
+(<code>X=sqlite3; echo x | $X db</code>), and a value naming a wrapper (env, nice, timeout, sudo, a
+shell, find, xargs) runs its command where the <code>$X</code> sits, in the directory the line has
+changed to (<code>X=env; cd .git &amp;&amp; $X python3 -m venv hooks</code>), and so does a value that is a
+precommand word or <code>eval</code> (<code>X=command</code>, <code>X='time -p'</code>, <code>X='exec -a n'</code>, <code>X=eval</code>) or one
+assigned after a keyword (<code>if :; then X=env; fi</code>). A program value assigned after a
+keyword is read for the paths a writer names and as a command of its own too (<code>{ X=cp;
+}; cd .git &amp;&amp; $X a hooks/pre-commit</code>, <code>{ X=python3; }; $X -c 1</code>). What such a wrapper
+runs, and what an interpreter named by a path or another spelling of Python's name runs,
+is a child process: it leaves the line's variables as they were (<code>D=.git/hooks;
+./venv/bin/python -m mapfile D; cp x $D/pre-commit</code> is refused as a write into
+<code>.git/hooks</code>). What a precommand word or <code>eval</code> runs runs in the line's own shell: its
+text is read as <code>eval</code>'s own text is, and what it assigns stays assigned, though, as the
+<code>$X</code> may hold another of its values, it makes no value sure (<code>D=.git/hooks; X=eval; $X
+'D=(x)'; cp x $D/pre-commit</code> is still refused as a write into <code>.git/hooks</code>). Deny and ask
+rules also read a command with the values the line gives its <code>$</code> words (<code>X=-R; chmod $X
+777 /tmp/x</code> meets <code>chmod -*[rR]*</code>), with a value assigned after a keyword (<code>{ X=-R; }</code>)
+and with a literal array's elements (<code>A=(-R); chmod "${A[@]}" ...</code>, <code>${A[1]}</code>, <code>${A[-1]}</code>
+from the end). A command whose <code>$</code> words take more values or combinations than the rules
+read (counted as the values are put in: each <code>$</code> word as written or as one of its values,
+at most 32 forms), an array with more than 32 literal assignments or 256 elements, an
+element holding a <code>$</code>, an index of more than nine digits, which the shell reads in its own
+integer range, or more value forms than the line's length allows for, is refused as
+unanalyzable where a deny rule names its program, and asked about where only ask rules
+name it. Still not read: a <code>$X</code> inside another shell's double-quoted text (<code>bash -c "$X
+-rf /tmp/x"</code>), a value that is itself another variable (<code>Y=$X; $Y</code>), a value set by
+<code>printf -v</code>, <code>set --</code>, <code>read</code> (<code>read X &lt;&lt;&lt; -R</code>), <code>${X:=WORD}</code> in another command (<code>:
+${X:=-R}; chmod $X ...</code>) or a computed form (<code>${X#x}</code>), a value joined to a variable the
+line does not set (<code>X=-rf; rm $X$NOPE /tmp/x</code>), an element an array gets after its literal
+(<code>A[1]=-R</code>), and an assignment inside a compound command.</p>
 <p>That reading also takes zsh's (it drops the backslash of an escape it does not know),
 stops at a NUL and wraps octal escapes past <code>\377</code> as both shells do, decodes a
 <code>NAME=value</code> word before its value is followed (<code>PAGER=$'...'</code>), and reads a command after
@@ -9011,8 +9078,23 @@ command.</p>
 <li>Codex's and Copilot's installed plugins, whose directories their docs do not name.</li>
 <li>What a program does with its input. An <code>allow</code> rule for an interpreter
   (<code>python *</code>) admits any script it runs.</li>
+<li>A builtin-named module or command run through a wrapper (<code>python3 -m mapfile D</code>, <code>env
+  read D</code>, <code>sh -c 'read D'</code>) can unsure a value the line set, as in 1.3.9: it runs in a
+  child process, which sets no variable of the line, but a later <code>$D</code> is held rather than
+  read as the value the line gave it.</li>
+<li>Some plausible lines are held, since a <code>$</code> word or an <code>xargs</code> / <code>find</code> replace string
+  in the place of a script may be an option: <code>ls *.py | xargs -I{} python3 {}</code>, <code>python3
+  $PYFLAGS $W $O $I -m pytest tests</code>, and <code>cProfile</code> given <code>$OUT</code> or <code>$SCRIPT</code>. So is a
+  line whose modules nest past the policy's budget for them.</li>
 <li>A wrapper not in the table is judged as the command itself. Only <code>deny</code> and <code>ask</code> rules
   look past it.</li>
+<li>A <code>$</code> program whose value is a program that starts another but is no wrapper the policy
+  follows there (<code>chrt</code>, <code>taskset</code>, <code>caffeinate</code>, <code>flock</code>, <code>valgrind</code>, <code>firejail</code>,
+  <code>unshare</code>, <code>nsenter</code>, <code>pkexec</code>, <code>systemd-run</code>, <code>toybox</code>, <code>script</code>, <code>gosu</code>, <code>su-exec</code>,
+  <code>s6-setuidgid</code>, <code>proxychains</code>, <code>torsocks</code>, <code>faketime</code>, <code>eatmydata</code>, <code>unbuffer</code>, <code>sg</code>,
+  <code>arch</code>), or an interpreter (<code>X=python3; cd .git &amp;&amp; $X -m runpy cp a hooks/pre-commit</code>),
+  is decided as a command of its own, not where the <code>$X</code> sits: the directory the line
+  changed to is not read for what it runs.</li>
 <li>A program that writes to a path in its own arguments and is not one of the writers read
   since 1.3.2, 1.3.3 and 1.3.4 is judged by its rules, not by <code>redirect_deny</code>: deny those
   programs if where they write matters. Of the writers it reads, the paths an archive's

@@ -7677,6 +7677,10 @@ their traffic. It does not check what a call's arguments say. Airlock plugs into
 gateway's own extension point so that every <code>tools/call</code> is decided before the gateway
 forwards it. Each section below follows that gateway's source, pinned to a commit, and
 says what the gateway cannot do: there, Airlock refuses rather than allows.</p>
+<p>None of these gateways sends the agent's working directory. A relative path that a path
+check needs (a filesystem policy, a policy engine's <code>paths</code>) is therefore refused, except
+under Docker MCP Gateway when <code>--cwd</code> names the directory the server reads it in: the
+plug-in's own directory says nothing about where a tool opens a path.</p>
 <h2 id="docker-mcp-gateway">Docker MCP Gateway<a class="headerlink" href="#docker-mcp-gateway" title="Permanent link">&para;</a></h2>
 <p>The gateway runs a <code>before</code> interceptor on every <code>tools/call</code> (every other MCP method
 passes untouched) and is configured by a flag only:</p>
@@ -7748,7 +7752,17 @@ decides it in the proxy's process under the policy file, which reloads when it c
   <code>modified_arguments</code>, so a call the checks would strip every argument from is refused.</li>
 <li><strong>An escalation</strong> is refused: no person can be asked.</li>
 <li><strong>Identity</strong>: <code>airlock_agent_id</code>; the LiteLLM key's user and team ids go into the call's
-  metadata and its key hash names the run, so per-run limits count per key.</li>
+  metadata. Since 1.3.10 each virtual key is a tenant of its own (<code>litellm-key:&lt;hash&gt;</code>):
+  its runs, their bounds, its halts and its effect records are its own, so no key's traffic
+  refuses or replays another's, while the policy and the audit record still see
+  <code>airlock_agent_id</code>.</li>
+<li><strong>Sessions</strong> (1.3.10): a call whose request names a session (the <code>x-litellm-session-id</code>
+  header, else <code>mcp-session-id</code>; one over 160 characters by its SHA-256) is decided in that
+  session's run under its key, so a <a href="../../guide/run-guard/#in-a-door">run guard</a> halts it
+  and loops count across its calls; the guardrail's own refusals there
+  (<code>litellm_check_failed</code>, <code>litellm_all_arguments_stripped</code>) halt it as a gate's do. A call
+  naming no session is decided in a run of its own, as in 1.3.9, so nothing it does halts
+  or carries to another call.</li>
 <li><strong>Results are not masked</strong> by this guardrail. Use LiteLLM's own <code>post_mcp_call</code>
   guardrails for that, or run the server under <a href="../mcp-run/"><code>airlock run</code></a>.</li>
 </ul>
@@ -7790,7 +7804,11 @@ is skipped and the gateway runs without it.</p>
 <li><strong>An escalation</strong> is refused, and so is a call Airlock cannot read or check; a hook other
   than <code>tool_pre_invoke</code> is an error, which fails the call under <code>on_error: fail</code>.</li>
 <li><strong>Identity</strong>: <code>--agent-id</code> (default <code>contextforge</code>); ContextForge's authenticated user
-  goes into the call's metadata and names the run, so per-run limits count per user.</li>
+  goes into the call's metadata and keys the per-run limits (sequence rules, the
+  amplification ledger, effect records), so they count per user. The plug-in's context
+  carries no session, so each call is decided in a run of its own, as in 1.3.9: a
+  <a href="../../guide/run-guard/#in-a-door">run guard</a>'s halt and loops do not carry from one call
+  to the next.</li>
 </ul>
 <p>Checked against cpex 0.1.4, the framework ContextForge 1.1.2 runs: its own
 <code>PluginManager</code> started the plugin, which allowed a call, stripped a ghost argument and

@@ -7799,7 +7799,11 @@ an injection path. The guard denies on:</p>
    (since 0.20.0, when it gained <code>&amp;</code>, <code>&lt;(</code> and <code>&gt;(</code>) and a lone <code>$</code> besides.</li>
 <li><strong>Path traversal</strong> (<code>../</code> resolving outside an operator-supplied
    <code>cwd_allowlist</code>). The traversal check is <strong>opt-in</strong> — empty
-   allowlist disables it.</li>
+   allowlist disables it.
+   Since 1.3.10 a relative path in a door's call is read under the
+   directory the door's host opens it in, as the filesystem step reads it;
+   with none named (in process too) it is read under a fixed made-up
+   base, as before.</li>
 <li><strong>A stop-parsing token</strong> (<code>--%</code>) as a whole element of <code>command</code> or
    <code>args</code> (CVE-2026-19591).</li>
 <li><strong>A cmd.exe expansion in a batch file's arguments</strong> (since 0.10.40):

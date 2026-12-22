@@ -1997,6 +1997,24 @@
         
       
       
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cedar, Rego and CEL policies
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
       <a href="./" class="md-nav__link md-nav__link--active">
         
   
@@ -2013,6 +2031,36 @@
   
 
       </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#how-paths-is-read" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How paths is read
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
       
     </li>
   
@@ -7517,6 +7565,25 @@
     
   
   
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#how-paths-is-read" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How paths is read
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
 </nav>
                   </div>
                 </div>
@@ -7554,7 +7621,7 @@ differently from the tool):</p>
 </tr>
 <tr>
 <td><code>paths</code></td>
-<td>every path value (in an argument with <code>x-airlock-role: path</code>, or named like one; nested values, lists and <code>os.PathLike</code> objects included), with <code>~</code>, <code>..</code> and symlinks resolved: <code>/srv/data/../../etc/passwd</code> arrives as <code>/etc/passwd</code>. A relative path resolves against the working directory of the process checking the call (a door that knows the agent's directory anchors it first)</td>
+<td>every path value, with <code>~</code>, <code>..</code> and symlinks resolved: <code>/srv/data/../../etc/passwd</code> arrives as <code>/etc/passwd</code>. Which values count, the forms each is read in and where a relative one resolves are below (<a href="#how-paths-is-read">how <code>paths</code> is read</a>)</td>
 </tr>
 <tr>
 <td><code>hosts</code></td>
@@ -7570,7 +7637,7 @@ differently from the tool):</p>
 </tr>
 <tr>
 <td><code>arguments</code></td>
-<td>the arguments, JSON-safe</td>
+<td>the arguments as the host sent them, JSON-safe: a relative path is not resolved here, so a rule that judges where a path lands reads <code>paths</code></td>
 </tr>
 </tbody>
 </table>
@@ -7581,6 +7648,49 @@ differently (a backslash, <code>%5c</code> or user information in its authority)
 <code>x-airlock-role: url</code> that is not a readable URL, or input nested too deep. A rule such as
 <code>paths.all(p, p.startsWith("/srv/"))</code> is true of an empty list, so a fact dropped would be
 a fact allowed.</p>
+<h2 id="how-paths-is-read">How <code>paths</code> is read<a class="headerlink" href="#how-paths-is-read" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Which values.</strong> Every value in an argument with <code>x-airlock-role: path</code> (since 1.3.10 its
+  value and the items of its lists whatever their shape, and a mapping key or an object's
+  property by the nested rule, so <code>{"doc": {"lnk": 1}}</code> gives none), or under a key holding
+  <code>path</code>, <code>file</code>, <code>dir</code> or <code>folder</code>, nested values, lists and <code>os.PathLike</code> objects
+  included. Since 1.3.10 also each value nested in an argument step 3 reads as a path's
+  (<code>{"files": [{"name": "lnk/creds"}]}</code>), and, under any key, a value that names a place
+  whatever the key: a <code>file:</code> URI, an <code>os.PathLike</code>, or an absolute, home-relative or
+  traversing path. A relative value shaped like a path only by a separator or an extension
+  (<code>owner/name</code>) is a fact only under a path role or a path-named key. Bytes are no fact (an
+  <code>os.PathLike</code> aside), though step 3 reads them under a path name or role.</li>
+<li><strong>A string holding <code>://</code></strong> is read as step 3 reads it
+  (<a href="../concepts/#a-string-holding">a string holding <code>://</code></a>). Under a path role or a name step
+  3 reads as a path's it is a relative path, so a policy sees <code>&lt;base&gt;/https:/x.io/a</code> for
+  <code>{"path": "https://x.io/a"}</code>. Under any other key an http(s) or ws(s) URL is a fact only
+  when its first part names a directory or link where the tool opens it. No URL's query or
+  fragment counts toward a traversing shape, and text holding a web URL is read with that
+  URL left out: <code>{"url": "https://example.com/a/../b"}</code>, <code>?next=../dashboard</code> and
+  <code>see https://x.io/a/../b</code> give none, while <code>zz://../../outside</code> and
+  <code>see ../../etc/passwd</code> give one.</li>
+<li><strong>Each form a tool may open</strong> (1.3.10): the value as sent, trimmed of whitespace and as a
+  WHATWG URL parser prepares it, a <code>~</code> path expanded and, in a door's call, also as a
+  directory named <code>~</code> under the host's working directory, and each path a <code>file:</code> URI
+  names to Python and to a WHATWG client such as Node. A <code>file:</code> URI that names no single
+  absolute path, a relative one among them, is refused. Text with whitespace right after
+  <code>file:</code> under a key that names no path is prose, not a URI.</li>
+<li><strong>Where a relative path resolves.</strong> Under a hook's <code>cwd</code> or <code>airlock serve</code>'s
+  <code>X-Airlock-Cwd</code> header (1.3.10), else, in process, against the working directory of the
+  process checking the call. A door call whose host named neither is refused as
+  <code>relative_path</code>, under a shadow-mode policy too, except for a plain word (letters, digits,
+  <code>_</code>, <code>-</code>) under a key no word of which names a path. A word that is or ends with file,
+  dir, path, folder, filename, directory, pathname or dirname names one (<code>keyfile</code>,
+  <code>workdir</code>, <code>SSL_KEYFILE</code>), except profile, direction, directive, redirect, xpath and
+  jsonpath, and a key that <code>url</code> or <code>uri</code> ends names a URL unless an <code>or</code> offers a path
+  beside it (<code>path_or_url</code>). So <code>{"direction": "north"}</code> gives no fact there, and
+  <code>{"key_file": "id_rsa"}</code> is refused. Under a base directory that is there but that this
+  process cannot search or resolve (EACCES, EPERM, ELOOP, or one too deep to look up), a
+  relative fact is refused as <code>policy_unevaluable</code>, as step 3 refuses it. A base directory
+  missing on the machine where Airlock runs (<code>airlock serve</code> in a container that does not
+  mount the host's directory) is read as written, its links unread: Airlock reads links
+  only in a file system it can see.</li>
+</ul>
 <p>On Python 3.15 the <code>[cel]</code> extra needs <code>google-re2</code> 1.1.20261208 or later, the first
 release with 3.15 wheels (it does not build from source there); the extra asks for it.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># CEL ([cel] extra): an expression that is true to allow</span>

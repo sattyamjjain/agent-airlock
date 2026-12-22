@@ -7637,7 +7637,9 @@ one <code>airlock.verdict/v1</code> line. The tool never runs.</p>
 <p>Each run is one process, so a setting that counts across calls (rate limits, sequence and
 run guards, budgets, the effect guard) would start fresh every time and never apply. Such
 a policy is refused unless <code>--stateless-ok</code> says you know; use
-<a href="../serve/"><code>airlock serve</code></a> for it. Logs go to stderr; stdout carries only the verdict.</p>
+<a href="../serve/"><code>airlock serve</code></a> for it. A relative path in the request is read in the
+directory <code>airlock check</code> runs in: run it where the tool will open the path. Logs go to
+stderr; stdout carries only the verdict.</p>
 <h2 id="options">Options<a class="headerlink" href="#options" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

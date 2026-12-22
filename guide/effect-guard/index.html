@@ -1991,6 +1991,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#in-a-door" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        In a door
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-it-does-not-do" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7682,6 +7693,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#in-a-door" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        In a door
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-it-does-not-do" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7839,6 +7861,26 @@ backend, which can then refuse a duplicate the guard never saw.</p>
 </tr>
 </tbody>
 </table>
+<h2 id="in-a-door">In a door<a class="headerlink" href="#in-a-door" title="Permanent link">&para;</a></h2>
+<p>A door decides a call its host runs, so it never holds a result to return. Since 1.3.10 a
+door keeps each call's record under its principal as well as its <code>tool_call_id</code> (the key is
+<code>door:</code> and the SHA-256 of the principal, a colon and the id as sent), so a replay under
+another session of the same principal is refused. A retry of a call the door admitted in
+that session is refused as <code>effect_replayed</code>, any other recorded id as
+<code>door_replay_not_admitted</code> (both <code>policy_violation</code>, with one audit record naming the
+session), and so is a record under the bare <code>tool_call_id</code> (a 1.3.9 door's in a durable
+store, an <code>@Airlock</code> call's in a shared one). <code>door_not_admitted</code> (<code>policy_indeterminate</code>)
+is a call the door saw neither admitted nor refused.</p>
+<p>A call refused after the gates gives its record back, so its retry is a first attempt, and
+so does a call AuthZEN answers <code>false</code> or ACS <code>deny</code> because the caller cannot apply its
+changed arguments. A call answered <code>ask</code> keeps its record, since the host runs the tool
+after asking. An engine adapter gives an asked call's record back instead, so a Strands
+call paused by an interrupt is checked again on resume under the same <code>toolUseId</code>, and
+recorded once the person approves it.</p>
+<p>A door run remembers its last 1,000 admitted calls. When one falls out, or the run is
+dropped, the effect guard keeps the record and a retry is <code>door_replay_not_admitted</code>: the
+default in-memory store grows for as long as the door runs, so give a long-lived door
+<code>[effect_guard] store_path</code>.</p>
 <h2 id="what-it-does-not-do">What it does not do<a class="headerlink" href="#what-it-does-not-do" title="Permanent link">&para;</a></h2>
 <ul>
 <li><code>InMemoryEffectStore</code> (the default) holds one process's calls. <code>SQLiteEffectStore</code> (or

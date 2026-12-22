@@ -7742,6 +7742,13 @@ schema or arguments it could not read, a result withheld after the tool ran) get
 record of its own; a record is the decision, not the tool's run.</p>
 <p>The call's <code>call_id</code> is its <code>tool_call_id</code>, and the agent session's <code>session_id</code> its run,
 unless the <code>AirlockContext</code> around the run names one.</p>
+<p>Since 1.3.10 the call is decided inside that context, as <code>@Airlock</code> decides one: its
+identity, metadata and run state (the halt latch, loops, data-flow taint, reauth counts,
+<code>authorize_once</code> grants, delegation chain) apply, and so do the declarations on the tool's
+own function (<code>@requires</code>, <code>@source</code> / <code>@sink</code>, <code>@lease_scoped</code>, <code>@reversibility</code>,
+<code>@argument_roles</code>). A context that names another agent lends only its metadata and
+delegation ceiling. A tool whose declarations cannot be read is refused, with an audit
+record.</p>
 <h2 id="what-it-checks">What it checks<a class="headerlink" href="#what-it-checks" title="Permanent link">&para;</a></h2>
 <p>Agent Framework validates a call's arguments against the tool's own model before any
 middleware runs, with Pydantic's lax rules: <code>"2"</code> becomes <code>2</code> and a key the tool does not

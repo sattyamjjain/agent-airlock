@@ -8507,7 +8507,7 @@
 <tr>
 <td><code>reauth_on_untrusted_reinvocation</code>, <code>untrusted_reinvocation_threshold</code></td>
 <td><code>bool</code>, <code>int</code></td>
-<td>Once a tool's output has flowed back into the model <code>threshold</code> times in a run, the next call to it needs <code>authorize_once(tool)</code> on the run's <code>AirlockContext</code>. The count lives on that context, so a call that belongs to no run is refused: one with no <code>AirlockContext</code> passed in and none set around it, or whose surrounding context names a different agent</td>
+<td>Once a tool's output has flowed back into the model <code>threshold</code> times in a run, the next call to it needs <code>authorize_once(tool)</code> on the run's <code>AirlockContext</code>. The count lives on that context, so a call that belongs to no run is refused: one with no <code>AirlockContext</code> passed in and none set around it, or whose surrounding context names a different agent. A door keeps the count on the session's run, for at most 256 tools a run (<a href="../../guide/run-guard/#in-a-door">In a door</a>)</td>
 </tr>
 <tr>
 <td><code>data_flow_policy</code></td>

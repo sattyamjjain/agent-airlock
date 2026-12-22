@@ -7537,7 +7537,9 @@
 
 <h1 id="argument-roles-say-what-each-argument-is">Argument roles: say what each argument is<a class="headerlink" href="#argument-roles-say-what-each-argument-is" title="Permanent link">&para;</a></h1>
 <p>The value gates decide by shape when they do not know what an argument is: a string with
-a separator and an extension is checked as a path, any <code>scheme://</code> as a URL. That is the
+a separator and an extension is checked as a path, and a <code>scheme://</code> string as a URL (since
+1.3.10 also as a path when the text before its first <code>/</code> names a directory or link where
+the tool opens it; see <a href="../concepts/#a-string-holding">a string holding <code>://</code></a>). That is the
 safe default, and it is wrong for prose. A <code>Write</code> tool's <code>content</code> that mentions
 <code>/etc/passwd</code>, or an <code>Edit</code>'s <code>old_string</code> holding a URL, is refused although nothing will
 open it. <code>@argument_roles</code> (0.14.0) says what each argument is:</p>
@@ -7558,11 +7560,11 @@ open it. <code>@argument_roles</code> (0.14.0) says what each argument is:</p>
 <tbody>
 <tr>
 <td><code>path</code></td>
-<td>a top-level string is checked as a filesystem path at step 3 whatever its shape, and never read as a URL</td>
+<td>a top-level string, and (1.3.10) bytes and each string or bytes item of its lists, is checked as a filesystem path at step 3 whatever its shape, and never read as a URL; a mapping key in it, and a value under an object's property, are read by the nested rule as under a path-named key, so <code>{"lnk": 1}</code> names no path and <code>{"a": "lnk/creds"}</code> does</td>
 </tr>
 <tr>
 <td><code>url</code></td>
-<td>a top-level string is checked as a URL at step 5 whatever its shape; step 3 reads it as a path only when it is a <code>file:</code> URI</td>
+<td>a top-level string is checked as a URL at step 5 whatever its shape; step 3 still reads it as a path where its shape makes one, as with no role (a <code>file:</code> URI, <code>/etc/passwd</code>, <code>../x</code>, and since 1.3.10 <code>xy://creds</code> beside a directory <code>xy:</code>)</td>
 </tr>
 <tr>
 <td><code>command</code></td>
@@ -7583,9 +7585,13 @@ open it. <code>@argument_roles</code> (0.14.0) says what each argument is:</p>
 </tbody>
 </table>
 <p>The skipping roles (<code>command</code>, <code>free_text</code>, <code>secret_ok</code>) cover the argument and everything
-nested in it; <code>path</code> and <code>url</code> force the check on a top-level string, and nested values
-are read by shape. An argument with no role is read by shape, as before. The decorator may
-sit above or below <code>@Airlock</code>.</p>
+nested in it; <code>url</code> forces the check on a top-level string, <code>path</code> on a top-level string and
+the items of its lists, and other nested values are read by shape. An argument with no role
+is read by shape, as before. The decorator may sit above or below <code>@Airlock</code>. Prose that
+starts with a directory's name and holds a URL further on (<code>src/core.py: ... see
+https://x.io</code>) is read as a path when it has no role, so give such an argument <code>free_text</code>.
+A policy engine's <code>paths</code> fact reads a <code>path</code> argument the same way, except that bytes are
+no fact there (<a href="../external-policies/">external policies</a>).</p>
 <p>Since 1.3.0 <code>path_segment</code> covers an ID a tool pastes into an API path. mcp-atlassian's
 <code>confluence_download_attachment</code> put <code>attachment_id</code> into a Confluence REST path, and a
 <code>../</code> in it reached other endpoints (CVE-2026-152952).
@@ -7619,8 +7625,11 @@ every argument it collects, as one on <code>*args</code> does. A role naming no 
 (<code>UserWarning</code>): it applies only where an adapter spreads the arguments into those names,
 as the Claude Agent SDK adapter does. The LangChain, PydanticAI, CrewAI, Claude Agent SDK,
 Google ADK and LangGraph adapters carry the tool function's roles onto the callable they
-guard, and the Claude Agent SDK and LangGraph adapters also read <code>x-airlock-role</code> in the
-tool's own schema (<code>input_schema</code>, <code>tool_call_schema</code>), as a door does.
+guard (since 1.3.10 with its other declarations: <code>@requires</code>, <code>@source</code> / <code>@sink</code>,
+<code>@lease_scoped</code>, <code>@reversibility</code>; LangGraph merges the roles of the tool, its functions
+and their <code>__wrapped__</code> chains), and the Claude Agent SDK and LangGraph adapters also read
+<code>x-airlock-role</code> in the tool's own schema (<code>input_schema</code>, <code>tool_call_schema</code>), as a door
+does.
 <code>FilesystemPolicy(bind_resolved_paths=True)</code> never rebinds a <code>path_segment</code> argument,
 one a <code>**kwargs</code> role covers included.</p>
 <p>In a <a href="../../doors/">door</a>, the tool's JSON Schema declares the same roles with

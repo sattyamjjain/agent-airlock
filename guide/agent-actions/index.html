@@ -7835,7 +7835,7 @@ like one, nested values and URL objects included, and of any string that starts 
 <tbody>
 <tr>
 <td><code>egress_call_bytes</code></td>
-<td>a call carrying more than <code>max_bytes_per_call</code> (every argument, the URL included, as UTF-8 JSON: data in a query string is data sent)</td>
+<td>a call carrying more than <code>max_bytes_per_call</code> (every argument, the URL included, as UTF-8 JSON: data in a query string is data sent; since 1.3.10 a buffer such as a <code>memoryview</code>, <code>mmap</code> or <code>array.array</code> also counts its bytes, when it is an argument or sits in a mapping, sequence, set, named tuple, dataclass or pydantic model an argument holds, sized from the bytes it holds)</td>
 </tr>
 <tr>
 <td><code>egress_bytes</code></td>
@@ -7851,7 +7851,7 @@ like one, nested values and URL objects included, and of any string that starts 
 </tr>
 <tr>
 <td><code>egress_unreadable</code></td>
-<td>a URL whose host parsers could read differently (a backslash, <code>%5c</code> or user information in its authority, no <code>//</code> before the host), input nested too deep to read, or a value it cannot measure as UTF-8 (a lone surrogate, a value that holds itself, one whose <code>str()</code> raises)</td>
+<td>a URL whose host parsers could read differently (a backslash, <code>%5c</code> or user information in its authority, no <code>//</code> before the host), input nested too deep to read, a value it cannot measure as UTF-8 (a lone surrogate, a value that holds itself, one whose <code>str()</code> raises), or (since 1.3.10) a buffer it cannot read: a released <code>memoryview</code>, a closed <code>mmap</code>, an object whose own <code>__buffer__</code> raises, returns no view or exports a different size to a plain request than to <code>memoryview()</code>, input the buffer reading cannot walk again, a buffer over 64 KiB whose text starts with <code>http:</code> or <code>https:</code>, or a URL in a ctypes unicode buffer (which ends in NUL)</td>
 </tr>
 </tbody>
 </table>

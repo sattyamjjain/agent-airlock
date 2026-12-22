@@ -7778,6 +7778,13 @@ a call Airlock already admitted.</p>
 <h2 id="identity">Identity<a class="headerlink" href="#identity" title="Permanent link">&para;</a></h2>
 <p>Pass <code>agent_id=</code> (and <code>agent_roles=</code>), or set an <code>AirlockContext</code> around the run; a
 policy with <code>require_agent_id=True</code> refuses a call with neither.</p>
+<p>Since 1.3.10 the call is decided inside that context, as <code>@Airlock</code> decides one: its
+identity, metadata and run state (the halt latch, loops, data-flow taint, reauth counts,
+<code>authorize_once</code> grants, delegation chain) apply, and so do the declarations on the tool's
+own function (<code>@requires</code>, <code>@source</code> / <code>@sink</code>, <code>@lease_scoped</code>, <code>@reversibility</code>,
+<code>@argument_roles</code>). A context that names another agent lends only its metadata and
+delegation ceiling. A tool whose declarations cannot be read is refused, with an audit
+record.</p>
 <h2 id="approvals">Approvals<a class="headerlink" href="#approvals" title="Permanent link">&para;</a></h2>
 <p>An escalation (<code>SecurityPolicy(escalate_tools={...})</code>) needs an approver. With the
 policy's own <code>approver</code>, Airlock asks it. Without one, the call is refused, unless you
@@ -7795,7 +7802,9 @@ named <code>airlock-approval</code>, and the run stops for a person.</p>
 "y", "yes", "approve", "approved", "allow" or <code>{"approved": True}</code>) and its input is the
 one the person was asked about. The answer is audited, approver <code>strands-interrupt</code>. The
 interrupt does not end the run: its sequence and budget carry on into the resumed
-invocation.</p>
+invocation. Under an effect guard the paused call's record is given back, so the resumed
+check is not refused as a replay of its <code>toolUseId</code>; once the person approves, the call is
+recorded and a later replay of that <code>toolUseId</code> is refused (1.3.10).</p>
 <h2 id="audit">Audit<a class="headerlink" href="#audit" title="Permanent link">&para;</a></h2>
 <p>The audit log goes where <code>AirlockConfig.audit_log_path</code> says, one record per decision.
 A refusal the decision never saw (a schema or arguments the hooks could not read, a result

@@ -7704,7 +7704,10 @@ before it starts the server. The command is read as the publish-window guard rea
 installer table on the guard's page (<code>npx</code>, <code>npm exec</code>, <code>pnpm dlx</code>, <code>yarn dlx</code>, <code>bunx</code>,
 <code>bun x</code> for npm; <code>uvx</code>, <code>pipx run</code>, <code>uv tool run</code>, <code>uv run --with</code> for PyPI). A program name is
 read case-folded with a <code>.exe</code>, <code>.cmd</code>, <code>.bat</code>, <code>.com</code> or <code>.ps1</code> suffix and trailing dots
-dropped, so <code>NPX.CMD</code> is <code>npx</code>. Under <code>--container</code> it is the command given to the image. The
+dropped, so <code>NPX.CMD</code> is <code>npx</code>; since 1.3.10 a Python is read the same way, with a Windows
+path or drive letter, the windowed and debug builds and the <code>py</code> launcher too, so
+<code>py -3.12 -m pip install x</code> and <code>C:\Python312\python.exe -m pip install x</code> name <code>x</code> as
+<code>python3 -m pip install x</code> does. Under <code>--container</code> it is the command given to the image. The
 check is the
 <a href="../../policies/npm-oidc-publish-window-guard/">publish-window guard</a>: the malware lists, the
 OSV malware lookup for the version the spec resolves to, the seven-day release age, and (the
@@ -7733,8 +7736,12 @@ dependency from one, refused. Since 0.19.3 the same OSV answer's other advisorie
   shell fed its commands from a pipe, an option a wrapper does not know) is refused after
   what it can read passes (<code>package_check_error</code>, "the check cannot follow what it runs"):
   until then it was read as one argv, so <code>sh -c 'npx pkg@1 $(x)'</code> fetched a package nobody
-  checked. A server started from inline code (<code>python -c</code>, <code>node -e</code>) and an <code>env</code> or
-  <code>sudo</code> in front of the command that sets <code>PATH</code>, <code>PYTHONPATH</code>, <code>PYTHONUSERBASE</code> or <code>HOME</code>
+  checked. A server started from inline code (<code>python -c</code>, <code>node -e</code>, since 1.3.10 also
+  through an interpreter named by a path or a free-threaded name, <code>.venv/bin/python -c</code>,
+  or a Python spelled another way, <code>py -3.12 -c</code>, <code>C:\Python312\python.exe -c</code>; only the
+  interpreter at the top of the command: inline code a command it starts runs, as in
+  <code>python3 -m runpy sh -c 'npx -y x; node -e 1'</code>, is a line the check cannot follow) and an
+  <code>env</code> or <code>sudo</code> in front of the command that sets <code>PATH</code>, <code>PYTHONPATH</code>, <code>PYTHONUSERBASE</code> or <code>HOME</code>
   (what the installed-command check follows) are read as before; any other loading variable
   there (<code>LD_PRELOAD</code>, <code>NODE_OPTIONS</code>), or such an assignment anywhere else (<code>time env
   PATH=...</code>, inside a shell line or <code>watch</code>), refuses the launch, and so does a program
@@ -7753,7 +7760,9 @@ see. It finds the program and follows its symlinks (a pipx or <code>uv tool</cod
 whose file list names it, in the <code>site-packages</code> or <code>dist-packages</code> of the interpreter its
 first line names (pip's Windows <code>.exe</code> launcher included) and of the prefix it sits in, so a
 shell script or compiled program a wheel installs is found too. It reads <code>python -m &lt;module&gt;</code>
-(the interpreter's site, <code>PYTHONPATH</code> and the user site), <code>uv run &lt;command&gt;</code> (the project's
+(the interpreter's site, <code>PYTHONPATH</code> and the user site; since 1.3.10 also for a Python
+spelled another way, <code>py -3.12 -m</code>, <code>python3-dbg -m</code>, and a first line naming one),
+<code>uv run &lt;command&gt;</code> (the project's
 <code>.venv</code>), and for npm a file under <code>node_modules</code> (a global bin link, or <code>node &lt;file&gt;</code>), by
 the <code>package.json</code> of every package from the outermost <code>node_modules</code> down to the file. Every
 owner it finds is judged, and the launch is refused if any is refused; when a distribution's

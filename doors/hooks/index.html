@@ -7896,25 +7896,33 @@ are tested against each host's documented hook contract. Claude Code (2026-12-06
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="gp">$ </span>airlock<span class="w"> </span>hook<span class="w"> </span>pins<span class="w"> </span>approve<span class="w"> </span>--host<span class="w"> </span>codex<span class="w"> </span>mcp__db__query<span class="w"> </span>--schema<span class="w"> </span>query.schema.json
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="gp">$ </span>airlock<span class="w"> </span>hook<span class="w"> </span>pins<span class="w"> </span>revoke<span class="w"> </span>--host<span class="w"> </span>claude-code<span class="w"> </span>mcp__github__create_issue
 </code></pre></div>
-<p>When the policy checks filesystem paths (<code>[airlock.filesystem]</code>), each path among a call's
-arguments is checked where the host will resolve it: against the hook's <code>cwd</code> (Cursor's
-first workspace root when it sends none). Since 1.3.9 that covers every place the path
-check reads one: an argument with the <code>path</code> role, and at any depth (nested objects and
-lists, mapping keys, an argument's own name) a value shaped like a path under any role but
-<code>free_text</code> and <code>command</code>. With no absolute <code>cwd</code> such a call is refused. A <code>~</code> path is read
-as a home path and under <code>cwd</code>, a string led or ended by whitespace or U+FEFF also
-trimmed, and a <code>file:</code> URI as the path it names and, as a tool that opens it as a path would, as
-written under <code>cwd</code> (a <code>url</code> role keeps only the first reading); a relative <code>file:</code> URI is
-refused, and so is one no URL parser reads (<code>file://[x</code>). The engine's checks run first,
-on the arguments 1.3.8 gave them (a top-level relative path made absolute against <code>cwd</code>),
-and these readings refuse only a call the engine admits, so a refusal the engine makes keeps
-its reason and its records (alerts, quarantine, run budget, sequence history, decision log).
-The host gets back the arguments as it sent them. A Codex <code>apply_patch</code> is checked by the
-files its headers name (<code>*** Add File:</code>, <code>Update File:</code>, <code>Delete File:</code>, <code>Move to:</code>, read
-after trimming the line), and so is a patch Codex's shell hands to <code>apply_patch</code> (argv or
-heredoc); a patch with a <code>***</code> line that is no known marker, or that names no file, is
-refused, and so is a call whose own argument of the same name differs from the files the
-patch names.</p>
+<p>Every argument reaches the checks as the host sent it. Whatever reads a path (the
+filesystem policy, <code>[airlock.filesystem]</code>, or a policy engine's <code>paths</code>) reads a relative
+one where the host will resolve it: under the hook's <code>cwd</code> (Cursor's first workspace root
+when it sends none). That covers an argument with the <code>path</code> role and, at any depth (nested
+objects and lists, mapping keys, an argument's own name), a value shaped like a path under
+any role but <code>free_text</code> and <code>command</code>. With no usable <code>cwd</code> (an absolute path with no
+control character and no <code>..</code> segment) such a call is refused. A <code>~</code> path is read as a home
+path and under <code>cwd</code>, a string led or ended by whitespace or U+FEFF also trimmed, and a
+<code>file:</code> URI as the path it names and, as a tool that opens it as a path would, as written
+under <code>cwd</code> (a <code>url</code> role keeps only the first reading); a relative <code>file:</code> URI is refused,
+and so is one no URL parser reads (<code>file://[x</code>): the engine's filesystem step refuses it
+with rule <code>uninspectable_argument</code> (1.3.9 answered <code>door_error</code>), the door's own reading
+with <code>door_relative_uri</code> or <code>door_path_unreadable</code>. These readings of the door's own refuse
+only a call the engine admits, so a refusal the engine makes keeps its reason and its
+records (alerts, quarantine, run budget, sequence history, decision log). The host gets
+back the path as it sent it, except under <code>bind_resolved_paths</code>: there a top-level path
+that resolves to something other than what was sent (written with <code>./</code>, <code>//</code>, <code>..</code>, <code>.</code>, a
+trailing <code>/</code> or <code>~</code>, or reached through a link) comes back as the absolute path it
+resolved to, so Claude Code asks with the changed call and every other host refuses it.
+A string holding <code>://</code> is a path where the text before its first <code>/</code> names a directory or
+link under <code>cwd</code> (<code>xy://creds</code> beside a directory <code>xy:</code>), and a URL otherwise
+(<a href="../../guide/concepts/#a-string-holding">a string holding <code>://</code></a>).
+A Codex <code>apply_patch</code> is checked by the files its headers name (<code>*** Add File:</code>,
+<code>Update File:</code>, <code>Delete File:</code>, <code>Move to:</code>, read after trimming the line), and so is a
+patch Codex's shell hands to <code>apply_patch</code> (argv or heredoc); a patch with a <code>***</code> line
+that is no known marker, or that names no file, is refused, and so is a call that carries
+an argument of its own named <code>files</code>, the name the door gives the files a patch names.</p>
 <p>Copilot's camelCase payloads name tools in lower case (<code>bash</code>, <code>edit</code>); those are not in
 the snapshot, so they are pinned and read by shape, and a policy written for <code>Bash</code> does not
 match <code>bash</code>.</p>

@@ -7833,6 +7833,13 @@ arguments named by it.</p>
 <p>Pass <code>agent_id=</code> (and <code>agent_roles=</code>), or set an <code>AirlockContext</code> around the run; a policy
 with <code>require_agent_id=True</code> refuses a call with neither. The call's session is the
 <code>AirlockContext</code>'s.</p>
+<p>Since 1.3.10 the call is decided inside that context, as <code>@Airlock</code> decides one: its
+identity, metadata and run state (the halt latch, loops, data-flow taint, reauth counts,
+<code>authorize_once</code> grants, delegation chain) apply, and so do the declarations on the tool's
+own function (<code>@requires</code>, <code>@source</code> / <code>@sink</code>, <code>@lease_scoped</code>, <code>@reversibility</code>,
+<code>@argument_roles</code>). A context that names another agent lends only its metadata and
+delegation ceiling. A tool whose declarations cannot be read is refused, with an audit
+record.</p>
 <h2 id="approvals">Approvals<a class="headerlink" href="#approvals" title="Permanent link">&para;</a></h2>
 <p>An escalation (<code>SecurityPolicy(escalate_tools={...})</code>) needs an approver: with the
 policy's own <code>approver</code>, Airlock asks it; without one, the call is refused and audited as

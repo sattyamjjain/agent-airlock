@@ -7728,6 +7728,8 @@ batch <code>-32600</code>. Per ACS, a client treats a method the guardian did no
 <code>methods_evaluated</code> as allowed: list only the hooks you route here.</p>
 <p>ACS-Core request signatures are not verified: run the guardian on a Unix socket or over
 loopback behind serve's bearer token.</p>
+<p>Both routes read a relative path under the request's <code>X-Airlock-Cwd</code> header and refuse
+one with none, as <code>/v1/check</code> does (<a href="../serve/#routes">relative paths</a>).</p>
 <h2 id="where-the-schema-comes-from">Where the schema comes from<a class="headerlink" href="#where-the-schema-comes-from" title="Permanent link">&para;</a></h2>
 <p>ACS carries no tool schema, and an AuthZEN resource need not. When the request has none
 (<code>resource.properties.input_schema</code>, or an <code>input_schema</code> beside the ACS tool's <code>name</code>),

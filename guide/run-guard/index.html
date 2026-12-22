@@ -1885,6 +1885,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#in-a-door" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        In a door
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#settings" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7638,6 +7649,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#in-a-door" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        In a door
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#settings" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7756,6 +7778,64 @@ to <code>max_loop_period</code> calls (5 by default) has just repeated <code>loo
 <p>So a single call made five times trips on the fifth, as does a three-call sequence on its
 fifteenth call. The same tool called with different arguments never trips. Only calls the
 policy admitted at step 2 are counted, and only those whose policy carries the <code>RunGuard</code>.</p>
+<h2 id="in-a-door">In a door<a class="headerlink" href="#in-a-door" title="Permanent link">&para;</a></h2>
+<p>A door has no <code>AirlockContext</code> around its calls. Since 1.3.10 a long-lived door
+(<code>airlock serve</code>, <code>airlock run</code>, the gateway doors) keeps one run per principal and
+<code>context.session_id</code>, and every call naming that pair joins it, so the halt latch, loops
+and <code>reauth_on_untrusted_reinvocation</code> counts apply across the door's calls. The
+<code>/v1/check</code>, hook and standards routes share the runs, and each <code>airlock run</code> process is
+one session. A call that names no session belongs to no run: a run guard or a reauth
+policy refuses it. The sequence guard, the amplification ledger and the action-contradiction
+gate keep one trace per principal and session, and one per principal for calls naming no
+session. A one-shot door (<code>airlock check</code>, <code>airlock hook</code> without <code>airlock serve</code>) keeps
+nothing between calls and refuses such a policy unless <code>--stateless-ok</code>.</p>
+<p>A refusal the door makes itself halts the run as a gate's does, by <code>halt_on</code> and
+<code>irreversible_tools</code>: arguments it cannot read, a schema it cannot build, <code>x-airlock</code>
+limits, a value a <code>const</code> or <code>enum</code> does not list, a check that failed, a hook's pin
+mismatch or path reading, <code>airlock run</code>'s unknown or app-only tool. A tool no listing
+showed, an app-only tool, an argument the door derives itself and the like reach the run
+guard as the reason they stand for (<code>policy_violation</code>, <code>validation_error</code>), so the
+default <code>halt_on</code> does not halt on them and <code>irreversible_tools</code> does; the audit record
+keeps <code>policy_indeterminate</code>. An engine adapter's refusals before the tool runs halt the
+host's run the same way; a result withheld after the tool ran halts nothing.</p>
+<p>The runs are bounded:</p>
+<table>
+<thead>
+<tr>
+<th>Bound</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Runs</td>
+<td>1,024 per principal, 4,096 in all; one more drops the least recently used run holding nothing among the principal's 64 oldest, else its oldest</td>
+</tr>
+<tr>
+<td>Idle</td>
+<td>a run unused for an hour is dropped</td>
+</tr>
+<tr>
+<td>Holds</td>
+<td>a dropped run's refusing state is kept by principal and session and comes back on the session's next call: a halt for a day from when it was set, however the session is used; loop trips, a reauth refusal and its counts for the idle hour</td>
+</tr>
+<tr>
+<td>Held sessions</td>
+<td>4,096 per principal and 65,536 in all, oldest entries holding no halt dropped first; a halt is never dropped</td>
+</tr>
+<tr>
+<td>Reauth counts</td>
+<td>256 tools per run; one more drops the least recently counted tool below the threshold, and with none below it the new tool needs a grant</td>
+</tr>
+</tbody>
+</table>
+<p>When a principal's own halts fill its bound, its new sessions are refused as
+<code>door_runs_full</code> (retryable) until its oldest halt expires, and a refusal in such a session
+is not held as a halt (logged <code>door_halt_not_held</code>). When the whole table holds only halts,
+only the principal holding the most is refused: another principal is never refused for one
+principal's traffic. An engine adapter's store has no per-principal bound and never refuses
+a session: a table full of halts drops its oldest, logged <code>run_halt_dropped</code>. A session id
+over 256 characters makes no run.</p>
 <h2 id="settings">Settings<a class="headerlink" href="#settings" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

@@ -7675,7 +7675,8 @@
 <p><code>airlock serve</code> decides tool calls for other processes: coding-agent hooks (through the
 <code>airlock-hook</code> client), gateways, and clients in other languages. One long-lived process
 means a policy's rate limits, sequence and run guards and budgets count across calls,
-which a hook run once per call cannot do. Command-line reference: <a href="../../cli/serve/"><code>airlock serve</code></a>.</p>
+which a hook run once per call cannot do: since 1.3.10 per principal and session, in runs
+the <code>/v1/check</code>, hook and standards routes share (<a href="../../guide/run-guard/#in-a-door">in a door</a>). Command-line reference: <a href="../../cli/serve/"><code>airlock serve</code></a>.</p>
 <h2 id="routes">Routes<a class="headerlink" href="#routes" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -7703,7 +7704,24 @@ which a hook run once per call cannot do. Command-line reference: <a href="../..
 </tr>
 </tbody>
 </table>
-<p>A client must treat any status but 200 as deny. <code>airlock-hook</code> does.</p>
+<p>A client must treat any status but 200 as deny. <code>airlock-hook</code> does, and its refusal says
+<code>airlock serve answered HTTP &lt;status&gt;</code>; its <code>--self-test</code> adds the body's <code>error</code> when it
+can read one, and since 1.3.10 reads a body nested too deep to read as none, so the status
+still shows.</p>
+<p>A relative path in a request is read in the directory the client's tool opens it in:
+the hook payload's own <code>cwd</code>, else the <code>X-Airlock-Cwd</code> header. The header is sent once,
+as UTF-8 bytes naming an absolute path with no surrounding whitespace, control character
+(C0, DEL or C1) or <code>..</code> segment; any other is 400, so the client sees why. This holds on
+every route since 1.3.10. With neither, a relative path that a path check needs (a
+filesystem policy, a policy engine's <code>paths</code>) is refused as <code>relative_path</code>: the service
+runs in a directory of its own, which says nothing about the client's. <code>airlock-hook
+--cwd</code> sends the header, as UTF-8.</p>
+<p>Serve reads that directory in its own file system. When it cannot see it (a container that
+does not mount the project), a relative path is read as written under it and the links on
+its way are not read: Airlock checks links only in a file system it can see, so mount the
+project at the same path for that check. A string holding <code>://</code> is then a URL under a key
+that names no path, and so it is under a directory serve may not search; see
+<a href="../../guide/concepts/#a-string-holding">a string holding <code>://</code></a> for how each case reads.</p>
 <h2 id="what-it-defends-against">What it defends against<a class="headerlink" href="#what-it-defends-against" title="Permanent link">&para;</a></h2>
 <p>The service decides whether code may run, so the requests it must not trust are other
 local processes and web pages, not the agent.</p>

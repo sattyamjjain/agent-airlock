@@ -7661,7 +7661,11 @@ limits, escalations) and answers allow, ask or deny.</p>
 </table>
 <p>All of them share one engine (<code>agent_airlock.doors.DecisionEngine</code>) and one wire format
 (<a href="decision-api/">decision API</a>), and load the policy from a
-<a href="../guide/policy-file/">policy file</a>.</p>
+<a href="../guide/policy-file/">policy file</a>.
+Since 1.3.10 the hooks, <code>airlock serve</code> and the gateway plug-ins set the directory a call's
+relative paths are read under (the hook's working directory, serve's <code>X-Airlock-Cwd</code>
+header, else none, which refuses them) around <code>DecisionEngine.check</code>, so a subclass that
+overrides <code>check</code> and calls the base class's <code>check</code> reads under it unchanged.</p>
 <h2 id="quick-start-claude-code">Quick start: Claude Code<a class="headerlink" href="#quick-start-claude-code" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="gp">$ </span>pip<span class="w"> </span>install<span class="w"> </span>agent-airlock
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="gp">$ </span>cat<span class="w"> </span>&gt;<span class="w"> </span>~/.config/airlock/policy.toml<span class="w"> </span>&lt;&lt;<span class="s1">'TOML'</span>
@@ -7689,6 +7693,10 @@ hook at all (Cline, Zed, Goose, Junie, Warp) are covered only where their MCP se
 behind <a href="mcp-run/"><code>airlock run</code></a>. <a href="hooks/#what-each-host-can-and-cannot-do">Hooks</a>
 lists each host's gaps; the <a href="../security/limits/">limits page</a> lists the problems no
 door solves.</p>
+<p>A door checks a call through a proxy built from the tool's JSON Schema, so it applies no
+gate keyed to the tool's own Python function: every door refuses a policy that sets
+<code>data_flow_policy</code> (<code>@source</code> / <code>@sink</code>), and runs one that sets <code>capability_policy</code>
+(<code>@requires</code>) without it, saying so once (<a href="../guide/data-flow/#in-a-door-and-in-an-adapter">Sources and sinks</a>).</p>
 
 
 

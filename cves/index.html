@@ -5343,6 +5343,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#cve-2026-91977" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CVE-2026-91977
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -9317,6 +9328,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#cve-2026-91977" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CVE-2026-91977
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -9823,6 +9845,12 @@ catalog and the tests stay in lockstep.</p>
 <td>Bifrost MCP client registration spawns an unauthenticated stdio command</td>
 <td>9.8 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H, CWE-284 + CWE-306</td>
 <td>Partial</td>
+</tr>
+<tr>
+<td><a href="#cve-2026-91977">CVE-2026-91977</a></td>
+<td>ZeroClaw: a path holding <code>://</code> skipped by the shell tool's path check</td>
+<td>7.1 (HIGH), CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:P/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N, CWE-22</td>
+<td>Strong</td>
 </tr>
 </tbody>
 </table>
@@ -11984,6 +12012,38 @@ a new guard</strong>. A deployment that routes registration payloads through
 :class:<code>~agent_airlock.mcp_spec.subprocess_arg_guard.McpSubprocessArgInjectionGuard</code>
 survives the auth hole; one that does not, does not.</p>
 <p><a id="cve-2026-90898"></a></p>
+<h3 id="cve-2026-91977">CVE-2026-91977<a class="headerlink" href="#cve-2026-91977" title="Permanent link">&para;</a></h3>
+<p><strong>ZeroClaw: a path holding <code>://</code> skipped by the shell tool's path check</strong></p>
+<ul>
+<li><strong>CVSS:</strong> 7.1 (HIGH), CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:P/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N, CWE-22</li>
+<li><strong>Airlock fit:</strong> strong</li>
+<li><strong>NVD:</strong> <a href="https://nvd.nist.gov/vuln/detail/CVE-2026-91977">https://nvd.nist.gov/vuln/detail/CVE-2026-91977</a></li>
+<li><strong>Advisory:</strong> <a href="https://github.com/zeroclaw-labs/zeroclaw/security/advisories/GHSA-c465-588p-7gpc">https://github.com/zeroclaw-labs/zeroclaw/security/advisories/GHSA-c465-588p-7gpc</a></li>
+<li><strong>Regression test:</strong> <a href="https://github.com/sattyamjjain/agent-airlock/blob/main/tests/cves/test_cve_2026_91977_zeroclaw_scheme_path.py"><code>tests/cves/test_cve_2026_91977_zeroclaw_scheme_path.py</code></a></li>
+</ul>
+<p><strong>Vulnerability</strong></p>
+<p>"ZeroClaw through 0.9.0 contains a path traversal vulnerability in the shell tool's path
+check (SecurityPolicy::forbidden_path_argument_impl), which skips any argument containing
+'://' on the assumption that it is a URL. Attackers who can steer the agent can create a
+workspace directory such as 'x:' and run allowlisted commands like 'cat
+x://../../outside/o.txt' to read files outside the workspace or under forbidden_paths
+without an approval prompt." NVD names no fixed release (its range is "through 0.9.0"),
+and this module cites no upstream fix.</p>
+<p><strong>Airlock mitigation</strong></p>
+<p><strong>In scope:</strong> a file tool's argument holding <code>://</code> whose text up to the first <code>/</code>
+names a directory or link where the tool opens it. Step 3 (<code>FilesystemPolicy</code>) reads
+such a string as a path, top level, in a list or under a path-named key, against
+<code>allowed_roots</code> and <code>deny_patterns</code>. Airlock's step 3 made the same assumption
+until 1.3.10 (GHSA-c756-mq3x-8p84): the disclosed shape, a one-letter <code>x:</code> climbing
+with <code>..</code>, was refused before that by its drive-rooted and traversing shape, and a
+longer first part (<code>xy://creds</code> through a link <code>xy:</code>) has been refused since 1.3.10.
+<strong>Out of scope:</strong> the words of a shell line. <code>ShellCommandPolicy</code> holds no workspace
+root, so <code>cat xy://creds</code> is admitted, while a read its <code>read_deny</code> lists name is
+refused (<code>cat de://.env</code>); keep file reads in a tool step 3 reads, or deny <code>cat</code> by
+rule.</p>
+<p>An existing control (<code>FilesystemPolicy</code>, 1.3.10's reading) already refuses the shape,
+so this is a second-defence fixture, not a new guard.</p>
+<p><a id="cve-2026-91977"></a></p>
 
 
 
