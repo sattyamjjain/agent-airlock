@@ -284,7 +284,9 @@ def _local_path(leaf: ArgumentValue, value: Any, url: str, role: str | None) -> 
     part names an entry where the tool opens it, in any text a host reads it as. Where the
     call's host named no directory to look in, it does under a ``path`` role or a key
     step 3 reads as a path's (``core.PATH_PARAM_NAMES``), and is refused as relative
-    (NoBaseDirectory); under any other key it is a URL, as step 3 reads it."""
+    (NoBaseDirectory); under any other key it is a URL, as step 3 reads it. In process,
+    where this process may not search its working directory, it is a URL whatever the key
+    (step 3 reads it so where it reads by the shape)."""
     from .core import PATH_PARAM_NAMES
 
     if not isinstance(value, str):
@@ -292,6 +294,8 @@ def _local_path(leaf: ArgumentValue, value: Any, url: str, role: str | None) -> 
     local = _local_entry(url)
     if local is not None:
         return local
+    if current_base() is None:
+        return False
     return role == "path" or leaf.key.lower() in PATH_PARAM_NAMES
 
 

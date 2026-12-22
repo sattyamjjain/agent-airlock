@@ -324,11 +324,16 @@ class TestTheLookup:
         tools = _tools(_config(ws))
         monkeypatch.chdir(locked)
         locked.chmod(0)
+        from agent_airlock.policy_engines import checked_facts
+
         try:
             assert names_a_local_entry("https://example.com/a.json") is None
             for url in ("https://example.com/a.json", "see https://example.com/docs"):
-                for shape in ("document", "nested"):
+                for shape in ("document", "nested", "options", "paths"):
                     assert tools[shape](url) == "ran", (shape, url)
+            for arguments in ({"o": {"path": "https://x.io/a"}}, {"files": ["s3://b/k"]}):
+                call = GuardCall(tool="t", arguments=arguments, session_id=None, metadata={})
+                assert checked_facts(call)["paths"] == [], arguments
         finally:
             locked.chmod(0o700)
         assert names_a_local_entry("xy://creds") is True

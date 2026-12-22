@@ -1040,16 +1040,19 @@ def _nested_path_text(key: str, value: str, nearest: str | None = None) -> bool:
     """:func:`_looks_like_nested_path`'s separator and extension tests, for one text (1.3.10:
     each text a host may read the value as). A string holding ``://`` whose first part names
     no entry where the tool opens it (``_base_dir.names_a_local_entry``) is a URL; one whose
-    first part does meets these tests as any other string does. Where nothing can be looked
-    in (a door's host named no directory), it is a path under a path-named key nearest it
+    first part does meets these tests as any other string does. Where a door has nothing to
+    look in (its host named no directory), it is a path under a path-named key nearest it
     (``nearest``, else ``key``), which step 3 refuses as relative, and a URL under any other:
-    ``{"source": {"url": "https://..."}}`` is a URL, ``{"files": ["xy://c"]}`` a path."""
+    ``{"source": {"url": "https://..."}}`` is a URL, ``{"files": ["xy://c"]}`` a path. In
+    process, where nothing can be looked in only because this process may not search its
+    working directory, it is a URL: no tool opens a relative path there either."""
     path_key = key.lower() in PATH_PARAM_NAMES
     if "://" in value:
         entry = names_a_local_entry(value)
         if not entry:
             named = key if nearest is None else nearest
-            return entry is None and named.lower() in PATH_PARAM_NAMES
+            door = current_base() is not None
+            return entry is None and door and named.lower() in PATH_PARAM_NAMES
     has_separator = "/" in value or "\\" in value
     has_extension = value.lower().endswith(_PATH_EXTENSIONS)
     if path_key:
