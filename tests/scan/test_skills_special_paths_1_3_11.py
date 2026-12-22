@@ -189,34 +189,9 @@ class TestLinksThatResolveKeepTheirVerdict:
 
 
 class TestAnErrorWhileScanning:
-    """An error the scan did not expect exits 2, never 0 or 1, naming the skill on one line
-    and keeping the traceback on stderr."""
-
-    def test_an_error_in_one_skill_exits_two_and_names_it(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        _skill(tmp_path, "a-first")
-        _skill(tmp_path, "b-second")
-        real = module.scan_skill
-
-        def stops(skill: module.Skill) -> object:
-            if skill.root.name == "b-second":
-                raise RuntimeError("stopped\nhere")
-            return real(skill)
-
-        monkeypatch.setattr(module, "scan_skill", stops)
-        assert cli.main([str(tmp_path)]) == 2
-        captured = capsys.readouterr()
-        assert captured.out == ""
-        assert "Traceback (most recent call last)" in captured.err
-        last = captured.err.rstrip("\n").splitlines()[-1]
-        assert last == (
-            f"airlock scan-skills: could not scan skill 'b-second' at {tmp_path / 'b-second'}"
-            ": RuntimeError: stopped here"
-        )
+    """An error the scan did not expect while finding skills exits 2, never 0 or 1, naming
+    the path on one line and keeping the traceback on stderr (an error in one skill fails
+    that skill: ``test_skills_review_1_3_11.py``)."""
 
     def test_an_error_while_finding_skills_exits_two(
         self,

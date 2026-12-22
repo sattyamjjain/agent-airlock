@@ -4,9 +4,10 @@ Reads every ``SKILL.md`` at or under a path, its frontmatter, its body and the f
 beside it, and grades each skill (``agent_airlock.scan.skills``). Nothing is executed.
 
 Exit codes: 0 every skill passed, 1 warnings only, 2 a skill failed (a script or an
-executable the scan could not read fails it), the path could not be read, it holds more
-skills than ``--max-skills``, or an error stopped the scan (1.3.11: its traceback and one
-line naming the skill go to stderr; until then the traceback exited 1, the warnings code).
+executable the scan could not read fails it, and so does an error while grading it), the
+path could not be read, it holds more skills than ``--max-skills``, or an error stopped the
+scan (1.3.11: each error's traceback and one line naming what was being read go to stderr;
+until then the traceback exited 1, the warnings code).
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import json
 import sys
 import traceback
 from collections.abc import Sequence
+from typing import Any
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -54,7 +56,7 @@ def _stopped(subject: str, exc: Exception) -> int:
     """Exit 2 for an error that stopped the scan (1.3.11), never 0 or 1, which say every
     skill was graded: the traceback, then one line naming what was being read, on stderr."""
     traceback.print_exception(exc, file=sys.stderr)
-    line = f"airlock scan-skills: could not scan {subject}: {type(exc).__name__}: {exc}"
+    line = f"airlock scan-skills: could not {subject}: {type(exc).__name__}: {exc}"
     print(" ".join(line.splitlines()), file=sys.stderr)
     return 2
 
@@ -64,7 +66,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     from .. import __version__
     from ..scan.sarif import to_sarif
-    from ..scan.skills import TooManySkills, _report, load_skills, scan_skill, skills_report_json
+    from ..scan.skills import TooManySkills, _graded, _report, load_skills, skills_report_json
     from .scan_tools import _quiet_stdout_logging
 
     _quiet_stdout_logging()
@@ -74,17 +76,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"airlock scan-skills: {exc}", file=sys.stderr)
         return 2
     except Exception as exc:  # any other error exits 2, never 0 or 1
-        return _stopped(str(args.path), exc)
+        return _stopped(f"scan {args.path}", exc)
     if not skills:
         print(f"airlock scan-skills: no SKILL.md found under {args.path}", file=sys.stderr)
         return 2
-    results = []
-    for skill in skills:
-        try:
-            results.append(scan_skill(skill))
-        except Exception as exc:  # any error grading a skill exits 2, naming the skill
-            return _stopped(f"skill {skill.name!r} at {skill.root}", exc)
-    report = _report(results)
+    errors: list[tuple[Any, Exception]] = []
+    report = _report([_graded(skill, errors) for skill in skills])  # an error fails its skill
+    for skill, error in errors:
+        _stopped(f"scan skill {skill.name!r} at {skill.root}", error)
     if args.output == "json":
         print(json.dumps(skills_report_json(report, list(skills)), indent=2))
     elif args.output == "sarif":

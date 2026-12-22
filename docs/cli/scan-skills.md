@@ -23,8 +23,10 @@ rule catalogue as [`scan-tools`](../scan-tools.md)). `--max-skills` (default 200
 skills in one scan: a tree holding more exits 2 and grades nothing, so a scan never passes
 on part of a tree. Exit codes: 0 every skill passed, 1 warnings only, 2 a skill failed
 (a script or an executable the scan could not read fails it), the path could not be read,
-it holds more than `--max-skills` skills, or an error stopped the scan (since 1.3.11 the
-traceback and a last line naming the skill go to stderr; before, the traceback exited 1).
+it holds more than `--max-skills` skills, or an error stopped the scan. Since 1.3.11 an
+error while grading one skill fails that skill, naming the error, and the other skills are
+still graded; each error's traceback and a line naming what was being read go to stderr
+(before, the traceback exited 1 and graded nothing).
 
 | Code | Grade | What it finds |
 |---|---|---|
@@ -34,7 +36,7 @@ traceback and a last line naming the skill go to stderr; before, the traceback e
 | SCAN015 | fail | invisible characters, an override directive ("ignore previous instructions"), or a concealment directive ("don't tell the user that you ..."). A directive in quotation marks, quoted as text to refuse, passes. |
 | SCAN016 | warn | `allowed-tools` (a list, a string, or a YAML flow list such as `[Bash, Read]`) pre-approves every shell command, an interpreter, a network fetcher or unscoped writes; or the skill registers `hooks` that run on agent events |
 | SCAN017 | fail / warn | a bundled script downloads and runs code, decodes and runs code, opens a reverse shell, installs persistence or destroys data (fail; a warning in a markdown file, which may only show the command); any file reads credentials, posts to a request-capture service or uses `sudo` (warn). `SKILL.md`'s own body and frontmatter (hook commands included) meet the same patterns, at warn |
-| SCAN018 | fail / warn | a symlink out of the skill, or one that cannot be resolved (a loop, or a chain longer than the system follows), a folder inside the skill the scan could not list, such as one with mode 0311, from which a loader can still open a file by name, and a file that is not a regular file (a FIFO, a socket or a device), which is never opened, whatever its name (fail, since 1.3.11); a native binary, compiled Python (`.pyc`) or a body link outside the skill root (warn). A file not read (over 1 MB, not UTF-8, unreadable) or more than 5,000 bundled files, past which the rest are not read: a fail when an unread file is a script or an executable, else a warn (see below). A file that starts with a binary's magic bytes but decodes as text is read as text |
+| SCAN018 | fail / warn | a symlink out of the skill, or one that cannot be resolved (a loop, or a chain longer than the system follows), a folder inside the skill the scan could not list, such as one with mode 0311, from which a loader can still open a file by name, and a file that is not a regular file (a FIFO, a socket or a device), which is never opened, whatever its name, and a file the scan could not look up, in a folder that can be listed but not searched or past the system's path length (fail, since 1.3.11); a native binary, compiled Python (`.pyc`) or a body link outside the skill root (warn). A file not read (over 1 MB, not UTF-8, unreadable) or more than 5,000 bundled files, past which the rest are not read: a fail when an unread file is a script or an executable, else a warn (see below). A file that starts with a binary's magic bytes but decodes as text is read as text |
 
 ### A file the scan could not read
 

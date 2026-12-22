@@ -24,8 +24,10 @@ path and grades it with the same report ``scan-tools`` uses:
   which may only show the command); any bundled file reads credentials, posts to a
   request-capture service, or uses ``sudo`` (warn).
 - **SCAN018**: a symlink that leaves the skill or (1.3.11) cannot be resolved, a loop or
-  too long a chain (fail), a folder the scan could not list or a file that is not a regular file, a FIFO,
-  socket or device, which is never opened (fail, 1.3.11), a native binary (warn), a body
+  too long a chain (fail); (1.3.11, fail) a folder the scan could not list, a file that is
+  not a regular file, a FIFO, socket or device, which is never opened, a file the scan
+  could not look up, or an error that stopped the scan of the skill; a native binary
+  (warn), a body
   link outside the skill root (warn), or a bundled file the scan could not read (over the
   size limit, not UTF-8, unreadable, or past the bundled-file limit): a fail when the file
   is a script or executable (:func:`_runnable`: a script suffix, a ``#!`` first line or an
@@ -147,13 +149,14 @@ _NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 _OPEN_FLAGS = os.O_RDONLY | _NONBLOCK | getattr(os, "O_NOCTTY", 0) | getattr(os, "O_BINARY", 0)
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 #: What a file that is not a regular file is, for SCAN018 (1.3.11).
+_SYMLINK = "a symlink"
 _SPECIAL = (
     (stat.S_ISFIFO, "a FIFO"),
     (stat.S_ISSOCK, "a socket"),
     (stat.S_ISCHR, "a character device"),
     (stat.S_ISBLK, "a block device"),
     (stat.S_ISDIR, "a folder"),
-    (stat.S_ISLNK, "a symlink"),
+    (stat.S_ISLNK, _SYMLINK),
 )
 _BINARY_MAGIC = (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"MZ")
 _BROAD_SHELL = re.compile(r"^(Bash|Shell|Exec|Terminal)(\((\*|\*:\*|:\*)\))?$", re.I)
@@ -568,24 +571,75 @@ def _check_allowed_tools(skill: Skill, out: list[ContractViolation]) -> None:
 
 
 def _bundled_files(root: Path, unlisted: list[OSError] | None = None) -> Iterator[Path]:
-    """Every file under ``root`` and every link to a folder, in a stable order. A folder the
-    walk cannot list is added to ``unlisted`` (1.3.11); ``os.walk`` alone skips it."""
-    onerror = None if unlisted is None else unlisted.append
-    for current, dirs, files in os.walk(root, onerror=onerror, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if d not in _SKIP_IN_SKILL)
-        for name in sorted(files):
+    """Every file under ``root`` and every link to a folder, in ``os.walk``'s order: a
+    folder's files sorted, then its links to folders, then what its folders hold. A folder
+    the walk cannot list is added to ``unlisted`` (1.3.11); ``os.walk`` alone skips it. A
+    link is told by the type the listing gives (1.3.11), with no ``lstat``: in a folder
+    that can be listed but not searched an ``lstat`` fails, and :func:`_check_file` grades
+    that, where until 1.3.11 it stopped the whole scan."""
+    stack = [os.fspath(root)]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as listing:
+                entries = list(listing)
+        except OSError as exc:
+            if unlisted is not None:
+                unlisted.append(exc)
+            continue
+        folders = sorted(
+            (e for e in entries if _is_folder(e) and e.name not in _SKIP_IN_SKILL),
+            key=lambda e: e.name,
+        )
+        for name in sorted(e.name for e in entries if not _is_folder(e)):
             yield Path(current) / name
-        for name in dirs:
-            if (Path(current) / name).is_symlink():
-                yield Path(current) / name
+        below: list[str] = []
+        for entry in folders:
+            if _is_link(entry):
+                yield Path(current) / entry.name
+            else:
+                below.append(os.path.join(current, entry.name))
+        stack.extend(reversed(below))
+
+
+def _is_folder(entry: os.DirEntry[str]) -> bool:
+    """Whether a listed entry is a folder or a link to one, as ``os.walk`` decides it."""
+    try:
+        return entry.is_dir()
+    except OSError:
+        return False
+
+
+def _is_link(entry: os.DirEntry[str]) -> bool:
+    """Whether a listed folder is a link, so it is graded as one and never walked into; one
+    whose type cannot be read is graded too, never walked into."""
+    try:
+        return entry.is_symlink()
+    except OSError:
+        return True
 
 
 def _check_file(skill: Skill, path: Path, out: list[ContractViolation]) -> None:
     relative = str(path.relative_to(skill.root))
-    if path.is_symlink():
+    try:
+        kind = _kind_of(path)
+    except OSError as exc:  # a folder listed but not searched, a name past the path limit
+        out.append(
+            _v(
+                "SCAN018",
+                Grade.FAIL,
+                f"{relative} could not be looked up ({_strerror(exc)}), so it was not checked",
+                "Make it and the folders above it readable, or leave it out of the skill.",
+                relative,
+            )
+        )
+        return
+    if kind == _SYMLINK:
         _check_link(skill, path, relative, out)
         return
     try:
+        if kind is not None:
+            raise _NotRegular(kind)
         _check_contents(path, relative, out)
     except _NotRegular as exc:
         out.append(
@@ -601,18 +655,13 @@ def _check_file(skill: Skill, path: Path, out: list[ContractViolation]) -> None:
 
 
 def _check_contents(path: Path, relative: str, out: list[ContractViolation]) -> None:
-    """The checks of a bundled file that is not a link.
+    """The checks of a bundled file :func:`_check_file` found to be a regular file by
+    ``lstat``.
 
     Raises:
-        _NotRegular: The file is not a regular file (1.3.11), by ``lstat`` before it is
-            opened, whatever its name, or by ``fstat`` on the descriptor opened.
+        _NotRegular: The file opened is not a regular file (1.3.11), by ``fstat`` on the
+            descriptor.
     """
-    try:
-        kind = _kind_of(path)
-    except OSError:  # gone since the walk: the open below reports it, as before 1.3.11
-        kind = None
-    if kind is not None:
-        raise _NotRegular(kind)
     if path.suffix.lower() in _MEDIA_SUFFIXES:
         return
     try:
@@ -723,6 +772,11 @@ def _unresolved(exc: Exception) -> str:
         or getattr(exc, "winerror", None) == _WINDOWS_LINK_LOOP
     ):
         return _LOOP
+    return _strerror(exc)
+
+
+def _strerror(exc: BaseException) -> str:
+    """An error's own words, or its type's name, for a SCAN018 message."""
     strerror = getattr(exc, "strerror", None)
     return strerror if isinstance(strerror, str) and strerror else type(exc).__name__
 
@@ -884,8 +938,34 @@ def skills_report_json(report: ScanReport, skills: list[Skill]) -> dict[str, Any
 
 
 def scan_skills(skills: list[Skill]) -> ScanReport:
-    """Grade every skill into one report (exit code 0 pass, 1 warn, 2 fail)."""
-    return _report([scan_skill(s) for s in skills])
+    """Grade every skill into one report (exit code 0 pass, 1 warn, 2 fail). An error while
+    grading one skill fails that skill (1.3.11); the rest are graded."""
+    return _report([_graded(s) for s in skills])
+
+
+def _graded(skill: Skill, errors: list[tuple[Skill, Exception]] | None = None) -> ToolScanResult:
+    """:func:`scan_skill`, or, when an error stops it, a FAIL naming the error (1.3.11), the
+    skill and error added to ``errors``: a skill the scan did not finish never passes, and
+    the skills after it are still graded."""
+    try:
+        return scan_skill(skill)
+    except Exception as exc:  # any error: the skill fails, never passes unread
+        if errors is not None:
+            errors.append((skill, exc))
+        error = " ".join(f"{type(exc).__name__}: {exc}".splitlines())
+        stopped = _v(
+            "SCAN018",
+            Grade.FAIL,
+            f"an error stopped the scan of this skill ({error}), so what was left of it was "
+            "not checked",
+            "Scan the skill again once the error is fixed; until then it is not graded.",
+        )
+        return ToolScanResult(
+            tool_name=skill.name,
+            grade=Grade.FAIL,
+            violations=[stopped],
+            inferred_capability="SKILL",
+        )
 
 
 def _report(results: list[ToolScanResult]) -> ScanReport:
