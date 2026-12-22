@@ -16,14 +16,21 @@ FAIL  helper
 ```
 
 `path` is a `SKILL.md`, a skill directory, or a tree; every directory holding a `SKILL.md`
-is one skill (a `SKILL.md` deeper inside a skill is part of it). Inside a skill every
+is one skill (a `SKILL.md` deeper inside a skill is part of it). The search of a tree goes
+no deeper in `.git`, `node_modules`, `.venv`, `venv`, `__pycache__` and `.tox`. Since 1.3.11
+`SKILL.md` counts in any case (a case-insensitive file system opens `skill.md` as
+`SKILL.md`), a folder with one of those names is a skill when it holds a `SKILL.md`, links to
+folders are followed (a folder is searched once, so a link back up the tree ends), and a
+folder the search cannot list is a skill when a `SKILL.md` opens in it by name (mode 0311);
+when none does, the scan exits 2 naming the folder and grades nothing. Inside a skill every
 directory but `.git` is read, `node_modules` and virtualenvs included; media files (images,
 fonts, audio, video, PDF) are not. `--output` is `text`, `json` or `sarif` (the same SARIF
 rule catalogue as [`scan-tools`](../scan-tools.md)). `--max-skills` (default 2000) caps the
 skills in one scan: a tree holding more exits 2 and grades nothing, so a scan never passes
 on part of a tree. Exit codes: 0 every skill passed, 1 warnings only, 2 a skill failed
 (a script or an executable the scan could not read fails it), the path could not be read,
-it holds more than `--max-skills` skills, or an error stopped the scan. Since 1.3.11 an
+a folder in it could not be listed, it holds more than `--max-skills` skills, or an error
+stopped the scan. Since 1.3.11 an
 error while grading one skill fails that skill, naming the error, and the other skills are
 still graded; each error's traceback and a line naming what was being read go to stderr
 (before, the traceback exited 1 and graded nothing), and a character the terminal's

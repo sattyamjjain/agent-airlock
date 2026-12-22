@@ -67,13 +67,20 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     from .. import __version__
     from ..scan.sarif import to_sarif
-    from ..scan.skills import TooManySkills, _graded, _report, load_skills, skills_report_json
+    from ..scan.skills import (
+        FolderNotListed,
+        TooManySkills,
+        _graded,
+        _report,
+        load_skills,
+        skills_report_json,
+    )
     from .scan_tools import _quiet_stdout_logging
 
     _quiet_stdout_logging()
     try:
         skills = load_skills(args.path, limit=args.max_skills)
-    except (FileNotFoundError, TooManySkills) as exc:
+    except (FileNotFoundError, TooManySkills, FolderNotListed) as exc:
         print(f"airlock scan-skills: {exc}", file=sys.stderr)
         return 2
     except Exception as exc:  # any other error exits 2, never 0 or 1
@@ -90,7 +97,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.output == "json":
             print(json.dumps(skills_report_json(report, list(skills)), indent=2))
         elif args.output == "sarif":
-            sources = [str(s.root / "SKILL.md") for s in skills]
+            sources = [str(s.root / s.manifest) for s in skills]
             sarif = to_sarif(report, version=__version__, sources=sources, result_uris=sources)
             print(json.dumps(sarif, indent=2))
         else:

@@ -51,9 +51,11 @@ from typing import Any
 
 from .._risky_text import CONCEAL, OVERRIDE, SCRIPT_FAIL, SCRIPT_WARN, invisible_count, quoted
 from .._text_fold import _visible
+from ..exceptions import AirlockError
 from .contract import ContractViolation, Grade, ScanReport, ToolScanResult
 
 __all__ = [
+    "FolderNotListed",
     "Skill",
     "TooManySkills",
     "load_skills",
@@ -67,8 +69,9 @@ MAX_SKILLS = 2_000
 #: Files read per skill; past this the skill is graded WARN ("not every file was read"),
 #: or FAIL when a file past it is a script or an executable (0.18.0).
 MAX_BUNDLED_FILES = 5_000
-#: Directories not searched when *finding* skills in a tree. Inside a skill every directory
-#: is read but ``.git`` (version-control data, not what an agent loads).
+#: Directories not searched below when *finding* skills in a tree; one that holds a
+#: ``SKILL.md`` itself is a skill all the same (1.3.11). Inside a skill every directory is
+#: read but ``.git`` (version-control data, not what an agent loads).
 _SKIP_DIRS = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", ".tox"})
 _SKIP_IN_SKILL = frozenset({".git"})
 #: Media an agent does not run; a file with one of these suffixes is not read as text.
@@ -127,6 +130,21 @@ class TooManySkills(ValueError):
     """More skills under the path than the scan's limit: nothing is graded."""
 
 
+class FolderNotListed(AirlockError):
+    """A folder under the path that the search for skills could not list and that holds no
+    ``SKILL.md`` by name (1.3.11): a skill inside it would go ungraded, so nothing is
+    graded, as with :class:`TooManySkills`."""
+
+    def __init__(self, folder: Path, error: OSError) -> None:
+        self.folder = folder
+        self.reason = _strerror(error)
+        super().__init__(
+            f"could not list {folder} ({self.reason}), and it holds no SKILL.md by name, so a "
+            "skill inside it would go ungraded; make the folder readable or scan a narrower "
+            "path"
+        )
+
+
 _SPEC_FIELDS = frozenset(
     {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
 )
@@ -175,6 +193,9 @@ class Skill:
     frontmatter_error: str | None = None
     body: str = ""
     warnings: list[str] = field(default_factory=list)
+    #: The name of the skill's ``SKILL.md`` in ``root``: any case of it counts (1.3.11),
+    #: since a case-insensitive file system opens ``skill.md`` as ``SKILL.md``.
+    manifest: str = "SKILL.md"
 
     @property
     def name(self) -> str:
@@ -315,9 +336,9 @@ def _value(rest: str, nested: list[str]) -> Any:
     return mapping
 
 
-def _load_one(root: Path) -> Skill:
-    skill = Skill(root=root)
-    text = _read_text(root / "SKILL.md", skill.warnings)
+def _load_one(root: Path, manifest: str = "SKILL.md") -> Skill:
+    skill = Skill(root=root, manifest=manifest)
+    text = _read_text(root / manifest, skill.warnings)
     if text is None:
         skill.frontmatter_error = "SKILL.md could not be read as UTF-8 text"
         return skill
@@ -336,40 +357,93 @@ def _load_one(root: Path) -> Skill:
     return skill
 
 
-def _skill_dirs(path: Path) -> Iterator[Path]:
-    if path.is_file():
-        if path.name == "SKILL.md":
-            yield path.parent
+def _is_manifest(name: str) -> bool:
+    """Whether a file name is ``SKILL.md`` in any case (1.3.11)."""
+    return name.casefold() == "skill.md"
+
+
+def _skill_dirs(path: Path) -> Iterator[tuple[Path, str]]:
+    """Each skill at or under ``path`` and the name of its ``SKILL.md``, in ``os.walk``'s
+    order: a folder holding one, in any case, is a skill whatever its name, and the search
+    goes no deeper there.
+
+    Since 1.3.11 the search follows links to folders (a skill installed as a link is
+    graded; a folder already searched is not searched again, so a link back up the tree
+    ends), searches no deeper in a folder named in ``_SKIP_DIRS`` that holds no ``SKILL.md``,
+    and looks a ``SKILL.md`` up by name in a folder it cannot list.
+
+    Raises:
+        FolderNotListed: A folder could not be listed and holds no ``SKILL.md`` by name.
+    """
+    if not path.is_dir():
+        if _is_manifest(path.name):
+            yield path.parent, path.name
         return
-    if (path / "SKILL.md").is_file():
-        yield path
-        return
-    for current, dirs, files in os.walk(path):
-        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
-        if "SKILL.md" in files:
-            yield Path(current)
-            dirs[:] = []
+    searched: set[tuple[int, int]] = set()
+    stack = [path]
+    while stack:
+        folder = stack.pop()
+        try:
+            with os.scandir(folder) as listing:
+                entries = list(listing)
+        except OSError as exc:
+            if not _manifest_by_name(folder):
+                raise FolderNotListed(folder, exc) from exc
+            yield folder, "SKILL.md"
+            continue
+        manifest = _manifest_in(entries)
+        if manifest is not None:
+            yield folder, manifest
+            continue
+        if folder != path and folder.name in _SKIP_DIRS:
+            continue
+        try:
+            status = os.stat(folder)
+        except OSError as exc:
+            raise FolderNotListed(folder, exc) from exc
+        if (status.st_dev, status.st_ino) in searched:
+            continue
+        searched.add((status.st_dev, status.st_ino))
+        below = sorted(entry.name for entry in entries if _is_folder(entry))
+        stack.extend(folder / name for name in reversed(below))
+
+
+def _manifest_in(entries: list[os.DirEntry[str]]) -> str | None:
+    """The name of the ``SKILL.md`` among a folder's entries: that spelling when present,
+    else the first other case of it (1.3.11); a folder of that name is none."""
+    names = sorted(e.name for e in entries if _is_manifest(e.name) and not _is_folder(e))
+    return "SKILL.md" if "SKILL.md" in names else next(iter(names), None)
+
+
+def _manifest_by_name(folder: Path) -> bool:
+    """Whether a folder that cannot be listed holds ``SKILL.md``, looked up by name (mode
+    0311 lets a loader open it); a link counts, as it does in a listing."""
+    manifest = folder / "SKILL.md"
+    return os.path.lexists(manifest) and not os.path.isdir(manifest)
 
 
 def load_skills(path: str | Path, *, limit: int = MAX_SKILLS) -> list[Skill]:
     """Every skill at or under ``path`` (a ``SKILL.md``, a skill directory, or a tree).
-    Searching a tree skips ``_SKIP_DIRS``; inside a skill nothing but ``.git`` is skipped.
+    Searching a tree goes no deeper in ``_SKIP_DIRS`` (:func:`_skill_dirs`); inside a skill
+    nothing but ``.git`` is skipped.
 
     Raises:
         FileNotFoundError: ``path`` does not exist.
         TooManySkills: More than ``limit`` skills were found (none is returned, so a scan
             never passes on a part of the tree).
+        FolderNotListed: A folder the search could not list holds no ``SKILL.md`` by name
+            (1.3.11; none is returned, for the same reason).
     """
     root = Path(path)
     if not root.exists():
         raise FileNotFoundError(f"scan-skills: path not found: {root}")
     skills: list[Skill] = []
-    for directory in _skill_dirs(root):
+    for directory, manifest in _skill_dirs(root):
         if len(skills) >= limit:
             raise TooManySkills(
                 f"more than {limit} skills under {root}; scan a narrower path or raise the limit"
             )
-        skills.append(_load_one(directory))
+        skills.append(_load_one(directory, manifest))
     return skills
 
 
@@ -823,7 +897,8 @@ def _past_the_limit(skill: Skill, rest: Iterable[Path], out: list[ContractViolat
     skill (padding a bundle with harmless files must not hide one), found by name and
     mode alone."""
     script = next(
-        (path for path in rest if path != skill.root / "SKILL.md" and _runnable(path)), None
+        (path for path in rest if path != skill.root / skill.manifest and _runnable(path)),
+        None,
     )
     message = f"the skill bundles more than {MAX_BUNDLED_FILES} files; the rest were not read"
     if script is None:
@@ -903,7 +978,7 @@ def scan_skill(skill: Skill) -> ToolScanResult:
         if count >= MAX_BUNDLED_FILES:
             _past_the_limit(skill, itertools.chain([path], files), violations)
             break
-        if path != skill.root / "SKILL.md":
+        if path != skill.root / skill.manifest:
             _check_file(skill, path, violations)
     for error in unlisted:
         _unlisted(skill, error, violations)

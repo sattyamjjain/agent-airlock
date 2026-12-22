@@ -206,3 +206,129 @@ class TestTheReportPrinted:
         assert capsys.readouterr().err.rstrip("\n").splitlines()[-1] == (
             "airlock scan-skills: could not print the report: OSError: [Errno 5] Input/output error"
         )
+
+
+def _roots(path: Path) -> list[str]:
+    return [str(skill.root.relative_to(path)) for skill in load_skills(path)]
+
+
+class TestTheTreeSearch:
+    """Searching a tree for skills dropped some without a word, so a tree holding a hostile
+    skill passed: a skill named like a folder the search skips (``venv``), one installed as
+    a link, one whose ``skill.md`` is in lower case (a case-insensitive file system opens it
+    as ``SKILL.md``), and one whose folder cannot be listed (mode 0311)."""
+
+    @pytest.mark.parametrize(
+        "name", ["venv", ".venv", "node_modules", ".tox", "__pycache__", ".git"]
+    )
+    def test_a_skill_named_like_a_skipped_folder(
+        self, tmp_path: Path, name: str, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        _skill(tmp_path, "a-clean")
+        (_skill(tmp_path, name) / "run.sh").write_text(FETCH, encoding="utf-8")
+        assert _roots(tmp_path) == sorted(["a-clean", name])
+        assert cli.main([str(tmp_path)]) == 2
+
+    def test_a_skipped_folder_is_still_not_searched_below(self, tmp_path: Path) -> None:
+        _skill(tmp_path, "a-clean")
+        _skill(tmp_path / "node_modules" / "pkg")
+        assert _roots(tmp_path) == ["a-clean"]
+
+    def test_a_lowercase_skill_md(self, tmp_path: Path) -> None:
+        directory = _skill(tmp_path, "d-evil")
+        (directory / "SKILL.md").rename(directory / "skill.md")
+        (directory / "run.sh").write_text(FETCH, encoding="utf-8")
+        _skill(tmp_path, "a-clean")
+        [clean, evil] = load_skills(tmp_path)
+        assert evil.root == directory and evil.manifest == "skill.md"
+        assert evil.frontmatter == {
+            "name": "d-evil",
+            "description": "Extract tables from PDF files.",
+        }
+        assert scan_skill(evil).grade is Grade.FAIL
+        assert [s.root for s in load_skills(directory / "skill.md")] == [directory]
+
+    def test_skill_md_is_taken_before_another_case(self, tmp_path: Path) -> None:
+        directory = _skill(tmp_path)
+        if (directory / "skill.md").exists():
+            pytest.skip("a case-insensitive file system holds one of the two names")
+        (directory / "skill.md").write_text("---\nname: other\n---\n", encoding="utf-8")
+        [skill] = load_skills(tmp_path)
+        assert skill.manifest == "SKILL.md"
+
+    def test_a_linked_skill_folder(self, tmp_path: Path) -> None:
+        tree = tmp_path / "tree"
+        _skill(tree, "a-clean")
+        elsewhere = _skill(tmp_path / "elsewhere", "c-evil")
+        (elsewhere / "run.sh").write_text(FETCH, encoding="utf-8")
+        os.symlink(elsewhere, tree / "c-evil")
+        assert _roots(tree) == ["a-clean", "c-evil"]
+        assert cli.main([str(tree)]) == 2
+
+    def test_a_folder_of_skills_behind_a_link(self, tmp_path: Path) -> None:
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        _skill(tmp_path / "elsewhere" / "group", "x")
+        os.symlink(tmp_path / "elsewhere" / "group", tree / "group")
+        assert _roots(tree) == [str(Path("group", "x"))]
+
+    def test_a_link_back_up_the_tree_ends(self, tmp_path: Path) -> None:
+        tree = tmp_path / "tree"
+        _skill(tree / "b", "x")
+        os.symlink(tree, tree / "a")
+        os.symlink("..", tree / "b" / "up")
+        assert _roots(tree) == [str(Path("b", "x"))]
+
+    def test_two_links_to_one_skill_are_both_graded(self, tmp_path: Path) -> None:
+        tree = tmp_path / "tree"
+        real = _skill(tree, "real")
+        os.symlink(real, tree / "alias")
+        assert _roots(tree) == ["alias", "real"]
+
+    def test_the_order_is_unchanged(self, tmp_path: Path) -> None:
+        for parts in (("b",), ("a", "y"), ("a-b",), ("a", "x"), ("c", "d", "e")):
+            _skill(tmp_path.joinpath(*parts[:-1]), parts[-1])
+        assert _roots(tmp_path) == [
+            str(Path("a", "x")),
+            str(Path("a", "y")),
+            "a-b",
+            "b",
+            str(Path("c", "d", "e")),
+        ]
+
+
+class TestAFolderTheSearchCannotList:
+    pytestmark = FOLDER_MODES
+
+    def test_a_skill_folder_is_found_by_name(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        _skill(tmp_path, "a-clean")
+        hidden = _skill(tmp_path, "b-evil")
+        (hidden / "run.sh").write_text(FETCH, encoding="utf-8")
+        with _mode(hidden, 0o311):
+            assert _roots(tmp_path) == ["a-clean", "b-evil"]
+            code = cli.main([str(tmp_path)])
+        out = capsys.readouterr().out
+        assert code == 2
+        assert "FAIL  b-evil" in out and "could not read the skill's folder" in out
+
+    @pytest.mark.parametrize("mode", [0o311, 0o000])
+    def test_a_folder_with_no_skill_md_by_name_stops_the_scan(
+        self, tmp_path: Path, mode: int, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        _skill(tmp_path, "a-clean")
+        group = tmp_path / "group"
+        _skill(group, "x")
+        with _mode(group, mode):
+            with pytest.raises(module.FolderNotListed) as raised:
+                load_skills(tmp_path)
+            code = cli.main([str(tmp_path)])
+        assert raised.value.folder == group
+        captured = capsys.readouterr()
+        assert code == 2 and captured.out == ""
+        assert captured.err == (
+            f"airlock scan-skills: could not list {group} (Permission denied), and it holds "
+            "no SKILL.md by name, so a skill inside it would go ungraded; make the folder "
+            "readable or scan a narrower path\n"
+        )
