@@ -388,7 +388,11 @@ def _searchable(directory: str) -> bool:
 
 def _names_an_entry(directory: str | None, part: str) -> bool:
     """:func:`names_a_local_entry` for one first part, read under ``directory`` (None: this
-    process's working directory), remembered for the reading in progress."""
+    process's working directory), remembered for the reading in progress. On Windows no
+    name holds ``:`` (a drive letter is read as a drive), and a lookup of one fails as no
+    absence does, so a first part holding one names no entry there."""
+    if os.name == "nt" and ":" in part:
+        return False
     remembered = _remembered()
     key = (directory, part)
     if remembered is not None and key in remembered:

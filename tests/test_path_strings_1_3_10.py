@@ -236,6 +236,24 @@ class TestTheLookup:
         assert names_a_local_entry("zz:\\x://y") is False
         assert names_a_local_entry("/abs://x") is False
 
+    def test_on_windows_no_name_holds_a_colon(
+        self, ws: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        looked: list[str] = []
+        real = os.lstat
+
+        def lstat(path: Any, *args: Any, **kwargs: Any) -> Any:
+            looked.append(str(path))
+            return real(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "lstat", lstat)
+        monkeypatch.setattr(os, "name", "nt")
+        assert names_a_local_entry("xy://creds") is False  # there is a link ``xy:`` here
+        assert names_a_local_entry("https://example.com/a.json") is False
+        assert names_a_local_entry("link/a://b") is True  # no colon in ``link``
+        assert names_a_local_entry("a\\b://creds") is False
+        assert not [path for path in looked if ":" in os.path.basename(path)], looked
+
     def test_under_a_base_directory(self, ws: Path, tmp_path: Path) -> None:
         elsewhere = tmp_path / "elsewhere"
         elsewhere.mkdir()
