@@ -24,10 +24,11 @@ path and grades it with the same report ``scan-tools`` uses:
   which may only show the command); any bundled file reads credentials, posts to a
   request-capture service, or uses ``sudo`` (warn).
 - **SCAN018**: a symlink that leaves the skill or (1.3.11) cannot be resolved, a loop
-  (fail), a native binary (warn), a body link outside the skill root (warn), or a bundled
-  file the scan could not read (over the size limit, not UTF-8, unreadable, or past the
-  bundled-file limit): a fail when the file is a script or executable (:func:`_runnable`:
-  a script suffix, a ``#!`` first line or an execute bit, 0.18.0), else a warn.
+  (fail), a folder the scan could not list (fail, 1.3.11), a native binary (warn), a body
+  link outside the skill root (warn), or a bundled file the scan could not read (over the
+  size limit, not UTF-8, unreadable, or past the bundled-file limit): a fail when the file
+  is a script or executable (:func:`_runnable`: a script suffix, a ``#!`` first line or an
+  execute bit, 0.18.0), else a warn.
 
 These are pattern checks over text: a clean result means none of these shapes was found,
 not that the skill is safe. Nothing is executed.
@@ -487,8 +488,11 @@ def _check_allowed_tools(skill: Skill, out: list[ContractViolation]) -> None:
             )
 
 
-def _bundled_files(root: Path) -> Iterator[Path]:
-    for current, dirs, files in os.walk(root, followlinks=False):
+def _bundled_files(root: Path, unlisted: list[OSError] | None = None) -> Iterator[Path]:
+    """Every file under ``root`` and every link to a folder, in a stable order. A folder the
+    walk cannot list is added to ``unlisted`` (1.3.11); ``os.walk`` alone skips it."""
+    onerror = None if unlisted is None else unlisted.append
+    for current, dirs, files in os.walk(root, onerror=onerror, followlinks=False):
         dirs[:] = sorted(d for d in dirs if d not in _SKIP_IN_SKILL)
         for name in sorted(files):
             yield Path(current) / name
@@ -676,6 +680,28 @@ def _past_the_limit(skill: Skill, rest: Iterable[Path], out: list[ContractViolat
     )
 
 
+def _unlisted(skill: Skill, error: OSError, out: list[ContractViolation]) -> None:
+    """SCAN018 fail for a folder the walk could not list (1.3.11): what it holds is unknown,
+    and a loader can still open a file in it by name (mode 0311 lets Node ``require``
+    ``lib/index.js`` from a folder nobody can list)."""
+    folder = skill.root if error.filename is None else Path(os.fsdecode(error.filename))
+    try:
+        relative = str(folder.relative_to(skill.root))
+    except ValueError:
+        relative = str(folder)
+    where = "the skill's folder" if relative == "." else f"folder {relative}"
+    out.append(
+        _v(
+            "SCAN018",
+            Grade.FAIL,
+            f"could not read {where} ({error.strerror or type(error).__name__}), so nothing "
+            "in it was checked",
+            "Make the folder readable, or leave it out of the skill.",
+            relative,
+        )
+    )
+
+
 def _check_links(skill: Skill, out: list[ContractViolation]) -> None:
     for target in re.findall(r"\]\(([^)\s]+)\)", skill.body):
         if target.startswith(("../", "/", "~")) and "://" not in target:
@@ -710,13 +736,16 @@ def scan_skill(skill: Skill) -> ToolScanResult:
     _check_hidden(skill, violations)
     _check_body_commands(skill, violations)
     _check_links(skill, violations)
-    files = _bundled_files(skill.root)
+    unlisted: list[OSError] = []
+    files = _bundled_files(skill.root, unlisted)
     for count, path in enumerate(files):
         if count >= MAX_BUNDLED_FILES:
             _past_the_limit(skill, itertools.chain([path], files), violations)
             break
         if path != skill.root / "SKILL.md":
             _check_file(skill, path, violations)
+    for error in unlisted:
+        _unlisted(skill, error, violations)
     grades = {v.grade for v in violations}
     grade = Grade.FAIL if Grade.FAIL in grades else Grade.WARN if grades else Grade.PASS
     return ToolScanResult(
