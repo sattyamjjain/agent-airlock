@@ -23,8 +23,8 @@ path and grades it with the same report ``scan-tools`` uses:
   reverse shell, installs persistence, or destroys data (fail; a warning in a markdown file,
   which may only show the command); any bundled file reads credentials, posts to a
   request-capture service, or uses ``sudo`` (warn).
-- **SCAN018**: a symlink that leaves the skill or (1.3.11) cannot be resolved, a loop
-  (fail), a folder the scan could not list or a file that is not a regular file, a FIFO,
+- **SCAN018**: a symlink that leaves the skill or (1.3.11) cannot be resolved, a loop or
+  too long a chain (fail), a folder the scan could not list or a file that is not a regular file, a FIFO,
   socket or device, which is never opened (fail, 1.3.11), a native binary (warn), a body
   link outside the skill root (warn), or a bundled file the scan could not read (over the
   size limit, not UTF-8, unreadable, or past the bundled-file limit): a fail when the file
@@ -134,9 +134,10 @@ _YAML_FEATURES = re.compile(r"(^|[\s:\-\[,])(&\w|\*\w|!!?\w|<<\s*:)")
 _OVERRIDE, _CONCEAL = OVERRIDE, CONCEAL
 _SCRIPT_FAIL, _SCRIPT_WARN = SCRIPT_FAIL, SCRIPT_WARN
 _TRIM = "Trim the bundle, or review what it ships by hand."
-#: The reason a link loop gives in SCAN018 (1.3.11), and Windows' error for one
-#: (``ERROR_CANT_RESOLVE_FILENAME``), which carries no ``ELOOP``.
-_LOOP = "a link loop"
+#: The reason SCAN018 gives for a link the system will not follow (1.3.11): ``ELOOP`` is a
+#: loop or a chain longer than the system follows (32 links on macOS, 40 on Linux), and
+#: Windows' error for one (``ERROR_CANT_RESOLVE_FILENAME``) carries no ``ELOOP``.
+_LOOP = "a loop or too long a chain"
 _WINDOWS_LINK_LOOP = 1921
 #: How a file is opened for reading (1.3.11): ``O_NONBLOCK``, so a FIFO put in place of a
 #: checked file cannot block the open, and ``O_NOCTTY``, so a terminal never becomes the

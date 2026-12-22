@@ -110,7 +110,26 @@ class TestALinkThatCannotBeResolved:
         os.symlink("loop", directory / "loop")
         [(grade, message)] = _scan018(directory)
         assert grade is Grade.FAIL
-        assert message.startswith("loop is a symlink that cannot be resolved (a link loop)")
+        assert message.startswith(
+            "loop is a symlink that cannot be resolved (a loop or too long a chain)"
+        )
+
+    def test_too_long_a_chain_is_not_called_a_loop(self, tmp_path: Path) -> None:
+        """A chain longer than the system follows (32 links on macOS, 40 on Linux) fails as
+        a loop does, and the message says it may be either."""
+        directory = _skill(tmp_path)
+        (directory / "data.txt").write_text("fine\n", encoding="utf-8")
+        os.symlink("data.txt", directory / "link50")
+        for index in range(49, -1, -1):
+            os.symlink(f"link{index + 1}", directory / f"link{index}")
+        found = {message.split()[0]: (grade, message) for grade, message in _scan018(directory)}
+        grade, message = found["link0"]
+        assert grade is Grade.FAIL
+        assert message == (
+            "link0 is a symlink that cannot be resolved (a loop or too long a chain), so "
+            "where it leads was not checked"
+        )
+        assert "link49" not in found
 
     def test_two_links_to_each_other_fail(self, tmp_path: Path) -> None:
         directory = _skill(tmp_path)
