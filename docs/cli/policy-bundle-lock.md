@@ -55,7 +55,7 @@ hashes.
 
 ```bash
 # Emit a lockfile (defaults to policy_bundle.lock beside the manifest)
-airlock pack lock path/to/manifest.yaml [--output policy_bundle.lock] [--format json]
+airlock pack --format json lock path/to/manifest.yaml [--output policy_bundle.lock]
 
 # Verify an existing lockfile instead of regenerating it. Exit 2 on drift.
 airlock pack lock path/to/manifest.yaml --output policy_bundle.lock --verify

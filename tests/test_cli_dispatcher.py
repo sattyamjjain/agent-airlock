@@ -139,3 +139,24 @@ def test_registry_matches_dispatcher_commands() -> None:
 
 def _assert_exit(code: int, expected: int) -> None:
     assert code == expected, f"expected exit {expected}, got {code}"
+
+
+# Stand-alone names kept on purpose (the issue): their usage line names the old script.
+_OLD_STANDALONE_USAGE = {"scan-tools", "explain", "conformance"}
+
+
+@pytest.mark.parametrize("command", sorted(set(EXPECTED) - _OLD_STANDALONE_USAGE))
+def test_usage_line_names_the_subcommand(command: str) -> None:
+    """`airlock <cmd> --help` prints `usage: airlock <cmd>`, not the bare `__main__.py`."""
+    module_name = EXPECTED[command]
+    try:
+        module = importlib.import_module(f"agent_airlock.cli.{module_name}")
+    except ImportError as exc:  # optional-extra module not installed in this env
+        pytest.skip(f"{module_name} needs an optional extra: {exc}")
+
+    out = _capture(lambda: module.main(["--help"]))
+    first_line = out.splitlines()[0] if out.strip() else ""
+    assert first_line.startswith(f"usage: airlock {command}"), (
+        f"{module_name}.main(['--help']) usage line is {first_line!r}, "
+        f"expected it to start with 'usage: airlock {command}'"
+    )

@@ -75,7 +75,10 @@ def _cmd_enforce(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="airlock manifest — runtime allowlist enforcement")
+    parser = argparse.ArgumentParser(
+        prog="airlock manifest",
+        description="airlock manifest — runtime allowlist enforcement",
+    )
     parser.add_argument("--format", choices=["text", "json"], default="text")
     sub = parser.add_subparsers(dest="cmd", required=True)
 

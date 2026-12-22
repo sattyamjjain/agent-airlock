@@ -159,7 +159,10 @@ def _emit_table(results: list[ReplayResult]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else "")
+    parser = argparse.ArgumentParser(
+        prog="airlock replay",
+        description=__doc__.splitlines()[0] if __doc__ else "",
+    )
     parser.add_argument("--corpus", required=True, help="Corpus name, e.g. 'wild-2026-04'")
     parser.add_argument(
         "--guards",

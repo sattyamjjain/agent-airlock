@@ -169,7 +169,7 @@ def _add_transport_args(parser: argparse.ArgumentParser) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="airlock kill-switch")
+    parser = argparse.ArgumentParser(prog="airlock kill-switch", description="airlock kill-switch")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_arm = sub.add_parser("arm", help="validate key material and read fleet state")

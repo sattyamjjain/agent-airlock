@@ -319,7 +319,7 @@ def _add_signer_args(p: argparse.ArgumentParser, *, signs: bool) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="airlock attest")
+    parser = argparse.ArgumentParser(prog="airlock attest", description="airlock attest")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_verify = sub.add_parser("verify", help="verify a signed attestation envelope")

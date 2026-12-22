@@ -252,7 +252,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="airlock policy")
+    parser = argparse.ArgumentParser(prog="airlock policy", description="airlock policy")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_compile = sub.add_parser(

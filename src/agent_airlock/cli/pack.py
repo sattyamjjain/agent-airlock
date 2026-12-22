@@ -160,7 +160,7 @@ def _cmd_lock(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="airlock pack")
+    parser = argparse.ArgumentParser(prog="airlock pack", description="airlock pack")
     parser.add_argument("--format", choices=["text", "json"], default="text")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p_list = sub.add_parser("list")
