@@ -52,6 +52,7 @@ __all__ = [
     "reading_under",
     "remembering_entries",
     "resolved_under_base",
+    "supposing_entries",
     "trimmed",
     "under_base",
     "usable_directory",
@@ -352,6 +353,25 @@ def _first_parts(text: str) -> tuple[str, ...]:
     return tuple(part for part in dict.fromkeys((posix, windows)) if part)
 
 
+#: (1.3.11) Set while a reading asks what it would read if every first part named an entry
+#: (:func:`supposing_entries`).
+_SUPPOSED: ContextVar[bool] = ContextVar("airlock_supposed_entries", default=False)
+
+
+@contextmanager
+def supposing_entries() -> Iterator[None]:
+    """(1.3.11) Read the enclosed reading as if every first part of a string named an entry
+    where the tool opens it: :func:`names_a_local_entry` answers True for any text with a
+    first part, and looks nothing up or remembers it. A door that cannot see where the tool
+    opens a relative path asks this to learn where a string holding ``://`` would be read
+    as a path."""
+    token = _SUPPOSED.set(True)
+    try:
+        yield
+    finally:
+        _SUPPOSED.reset(token)
+
+
 def names_a_local_entry(text: str) -> bool | None:
     """(1.3.10) Whether a first part of ``text`` (up to its first ``/``, and up to its first
     ``/`` or ``\\``) names a directory or a link (a dangling one too) where the call's
@@ -372,10 +392,13 @@ def names_a_local_entry(text: str) -> bool | None:
     deep base directory) counts too, so step 3 reads the string as the path it may be and
     refuses it as it refuses that path's other spellings. A first part the system finds
     too long for a name, looked up alone, is absent: a sentence before a URL is not a name.
+    Under :func:`supposing_entries` (1.3.11) any text with a first part names one.
     """
     parts = _first_parts(text)
     if not parts:
         return False
+    if _SUPPOSED.get():
+        return True
     base = _BASE.get()
     if base is not None and not base.path:
         return None
