@@ -56,7 +56,10 @@ and the traps.
   last tag. Fixes reach it by cherry-picked PRs, `vX.Y.Z` is tagged on that branch, and the
   same fixes then go to `main` in their own PR. `ci.yml` and `codeql.yml` run on
   `release/**`; `docs.yml` builds the site from `main` only
-  ([why](../decisions/2026-12-21-patch-from-a-release-branch.md)).
+  ([why](../decisions/2026-12-21-patch-from-a-release-branch.md)). A patch carrying a
+  private fix opens no PR: its release commit is pushed to the branch and tagged, and the
+  `chore(release)` PR into `main`, the advisories and their docs follow once PyPI serves it
+  ([why](../decisions/2026-12-22-private-patch-on-the-release-branch.md)).
 - **One PR and one release per completeness phase**; a phase too large to review splits
   into two or three PRs that ship as one release
   ([why](../decisions/2026-12-06-one-pr-one-release-per-phase.md)). Red-team fixes ship as
