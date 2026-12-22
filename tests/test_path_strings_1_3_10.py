@@ -211,7 +211,7 @@ class TestTheLookup:
         real = os.lstat
 
         def lstat(path: Any) -> Any:  # a name joined onto a base too deep: it may be there
-            if os.path.isabs(path):
+            if os.path.isabs(path) and not str(path).endswith(os.sep + "."):
                 raise OSError(errno.ENAMETOOLONG, "File name too long", path)
             return real(path)
 
@@ -245,8 +245,45 @@ class TestTheLookup:
             assert names_a_local_entry("xy://creds") is True
         with reading_under(""):
             assert names_a_local_entry("xy://creds") is None  # nothing to look in
-        with reading_under(str(ws / "o.txt")):
-            assert names_a_local_entry("xy://creds") is False  # NotADirectoryError
+
+    def test_a_base_directory_no_lookup_can_read(
+        self, ws: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # missing, not a directory: every name under it would read as absent
+        for base in (tmp_path / "missing", ws / "o.txt", ws / "dl:"):
+            with reading_under(str(base)):
+                assert names_a_local_entry("xy://creds") is None, base
+        real = os.lstat
+
+        def lstat(path: Any, *args: Any, **kwargs: Any) -> Any:
+            if str(path) == os.path.join(str(ws), "."):
+                raise PermissionError(1, "Operation not permitted", path)  # a sandbox: EPERM
+            return real(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "lstat", lstat)
+        with reading_under(str(ws)):
+            assert names_a_local_entry("xy://creds") is None
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root searches any directory")
+    def test_a_base_directory_this_process_may_not_search(self, ws: Path, tmp_path: Path) -> None:
+        locked = tmp_path / "locked"
+        locked.mkdir()
+        os.symlink(tmp_path / "outside", locked / "xy:")
+        locked.chmod(0)
+        try:
+            with reading_under(str(locked)):
+                assert names_a_local_entry("xy://creds") is None
+                assert names_a_local_entry("https://example.com/a.json") is None
+            engine = _engine(tmp_path, ws)
+            payload = _payload("claude-code", "https://example.com/a.json", ws)
+            payload["cwd"] = str(locked)
+            # a URL under a key that names no path, as where the host named no directory
+            assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 0
+            payload["tool_input"] = {"o": {"path": "xy://creds"}}
+            payload["tool_name"] = "mcp__fs__other"
+            assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 2
+        finally:
+            locked.chmod(0o700)
 
     def test_each_first_part_is_looked_up_once_per_call(
         self, ws: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -254,9 +291,13 @@ class TestTheLookup:
         looked: list[str] = []
         real = os.lstat
 
+        bases: list[str] = []
+
         def lstat(path: Any, *args: Any, **kwargs: Any) -> Any:
             if str(path).endswith("https:"):
                 looked.append(str(path))
+            if str(path) == os.path.join(str(ws), "."):
+                bases.append(str(path))
             return real(path, *args, **kwargs)
 
         monkeypatch.setattr(os, "lstat", lstat)
@@ -283,6 +324,7 @@ class TestTheLookup:
         payload["tool_input"] = {"documents": urls}
         assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 0
         assert 1 <= len(looked) <= 2, len(looked)  # the door's reading and the check's
+        assert 1 <= len(bases) <= 2, len(bases)  # the base directory too
 
 
 class TestAnOrdinaryUrlIsReadAsBefore:

@@ -334,7 +334,7 @@ def names_a_local_entry(text: str) -> bool | None:
     ``/`` or ``\\``) names a directory or a link (a dangling one too) where the call's
     tool opens a relative path: under the call's base directory when a door set one, else
     in this process's working directory. None when a door's host named no usable directory,
-    which leaves nothing to look in.
+    or one this process cannot look in (:func:`_searchable`), which leaves nothing to look in.
 
     A string holding ``://`` is a path to such a tool when one does, ``xy://creds``
     opening ``xy:/creds`` beside a directory named ``xy:``, and a URL when none does.
@@ -350,10 +350,29 @@ def names_a_local_entry(text: str) -> bool | None:
     if not parts:
         return False
     base = _BASE.get()
-    if base is not None and not base.path:
+    if base is not None and not (base.path and _searchable(base.path)):
         return None
     directory = None if base is None else base.path
     return any(_names_an_entry(directory, part) for part in parts)
+
+
+def _searchable(directory: str) -> bool:
+    """(1.3.10) Whether this process can look in ``directory``, a door's base directory: one
+    that is missing, is no directory, or may not be searched (EACCES, EPERM) answers no
+    lookup, since every name under it would read as absent. Looked up once per reading."""
+    remembered = _ENTRIES.get()
+    key = (directory, "")  # no first part is empty
+    if remembered is not None and key in remembered:
+        return remembered[key]
+    try:
+        os.lstat(os.path.join(directory, "."))
+    except (OSError, ValueError):
+        found = False
+    else:
+        found = True
+    if remembered is not None:
+        remembered[key] = found
+    return found
 
 
 def _names_an_entry(directory: str | None, part: str) -> bool:
