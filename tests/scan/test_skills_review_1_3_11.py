@@ -687,7 +687,11 @@ class TestAZipPythonRuns:
     ) -> None:
         directory = self._bundled(tmp_path, name, _zip(entries))
         assert _found(directory) == [
-            (Grade.WARN, f"{name} was not read (not UTF-8 text), so nothing in it was checked")
+            (
+                Grade.WARN,
+                f"{name} is not UTF-8 text: it was read with each invalid byte replaced, so "
+                "text in another encoding went unchecked",
+            )
         ]
 
 
