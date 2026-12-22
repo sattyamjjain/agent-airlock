@@ -1,6 +1,6 @@
 ---
 owners: [Sattyam Jain]
-last_verified: 2026-12-21
+last_verified: 2026-12-22
 ---
 # Argument value gates
 
@@ -420,20 +420,40 @@ out: they reach internal addresses as routine work.
   process too. Outside an argument with the path role or a path-named key, text with
   whitespace right after `file:` is prose (`file_uri_prose`) to step 3 and `paths`, so
   `File: report.pdf attached` keeps 1.3.9's verdict; the hook door's own reading still
-  refuses it there, as 1.3.9's did. Step 3 selects a value by those texts too, reads it in each, and names the
-  path as sent when one fails; a value whose path it cannot read is a refusal
-  (`uninspectable_argument`), never an exception. A policy engine's `paths` holds those
-  forms resolved, a `~` path expanded and (under a base) as a directory named `~`, for each
-  value under a path role or path-named key and, under any key, each value step 3 reads as
-  a path by what it is (a `file:` URI, an `os.PathLike`, an absolute, home-relative or
-  traversing shape); a relative value shaped only by a separator or extension is a fact
-  only under a path role or path-named key; a rule
-  that judges where a path lands reads `paths`, while `arguments` holds what the host
-  sent. A `WRITE_FILE` lease must cover every form and refuses a `~` target under a base.
+  refuses it there, as 1.3.9's did. Step 3 selects a value by those texts too, reads it in
+  each, and names the path as sent when one fails; a value whose path it cannot read is a
+  refusal (`uninspectable_argument`), never an exception. A policy engine's `paths` holds
+  those forms resolved, a `~` path expanded and (under a base) as a directory named `~`,
+  for each value under a path role (its value and list items whatever their shape, keys and
+  object properties by the nested rule; bytes are no fact) or path-named key, each value
+  nested in a path-named argument that step 3 reads as a path, and, under any key, each
+  value step 3 reads as a path by what it is (a `file:` URI, an `os.PathLike`, an absolute,
+  home-relative or traversing shape, read with any web URL in the text left out); a
+  relative value shaped only by a separator or extension is a fact only under a path role
+  or path-named key. With no base directory named, a plain word under a key none of whose
+  words names a path is no fact (`policy_engines._unread_without_a_base`,
+  `_key_names_a_path`: the path words, their exceptions such as `profile`, and the
+  `url` / `uri` last word unless an `or` offers a path). A relative fact under a base this
+  process cannot search or resolve is refused (`resolved_under_base`, `UnsearchableBase`).
+  A rule that judges where a path lands reads `paths`, while `arguments` holds what the
+  host sent. A `WRITE_FILE` lease must cover every form and refuses a `~` target under a base.
   A guard that compares a path argument with roots reads a relative one under the base
   too (the GitPilot preset, `StdioCommandInjectionGuard`'s `cwd_allowlist`), and refuses
   it with none, as it did before doors handed it over unchanged
   ([why](../decisions/2026-12-21-door-arguments-as-sent-under-a-base-directory.md)).
+- Since 1.3.10 a string holding `://` is a path to step 3, the hook doors' own readings and
+  the `paths` fact when its first part (to the first `/`, and to the first `/` or `\`)
+  names a directory or a link where the tool opens it (`_base_dir.names_a_local_entry`,
+  looked up once per door call through `remembering_entries`). There is no scheme list:
+  never add one, and never let a regular file count. `names_a_local_entry` answers None
+  where nothing can be looked in, and each reader decides that case by the key: under a
+  door with no directory a path-named nearest key or `path` role makes it a path, a missing
+  or unsearchable base leaves it a URL under any other key (an accepted trade-off), in
+  process an unsearchable working directory leaves it a URL, and a symlink-loop base counts
+  every first part. A first part is looked up before its directory, so a base too deep to
+  look up still counts. `bind_resolved_paths` passes an `http(s)` value as sent
+  (`core._WEB_URL`). Check a change here with a differential of door calls against the
+  last release, as 1.3.10's was ([why](../decisions/2026-12-22-scheme-shaped-strings-read-as-paths.md)).
 - Each agent-config name was checked against its vendor's own docs; `~/.claude.json` and
   `~/.config/git/config` were added that way. The 1.3.5 names are the ones `hook-lint` and
   the `docs/doors/` pages give, plus the vendors' own docs for Amp, Kiro, Droid, Copilot

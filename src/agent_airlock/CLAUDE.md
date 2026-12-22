@@ -135,7 +135,12 @@ src/agent_airlock/
 │                      or two readings that differ, raises `UnreadableFileURI`, held to Node
 │                      22's answers in `tests/fixtures/base_dir/`); `file_uri_prose` (text
 │                      with whitespace right after `file:`, which step 3 and a policy engine's
-│                      `paths` read as prose outside a path argument); and `RELATIVE_PATH_HINT`.
+│                      `paths` read as prose outside a path argument); `names_a_local_entry`
+│                      (whether a string's first part names a directory or link where the
+│                      tool opens it, None where nothing can be looked in; one lookup per
+│                      door call, `remembering_entries`); `resolved_under_base` (refuses a
+│                      relative path under a base it cannot search or resolve,
+│                      `UnsearchableBase`); and `RELATIVE_PATH_HINT`.
 │                      Stdlib only (it imports `_url_host`, which imports nothing)
 ├── _url_paths.py      `normalize_url_path`: resolves `.` / `..` segments (and `%2e`
 │                      spellings, `;` path parameters when asked); imports nothing, shared
@@ -1059,8 +1064,17 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
    MIME type is not; bytes only under a path-named key and shaped like a path; a `file:`
    URI always, as a string or a URL object. Since 1.3.10 each of these tests reads every
    text `_base_dir.path_texts` gives (trimmed, WHATWG-prepared), so a value a host trims
-   into a path is one. A URL is any `scheme://` in any case, or a value under a URL-named
-   key.
+   into a path is one. To step 5 a URL is any `scheme://` in any case, or a value under a
+   URL-named key. Since 1.3.10 step 3 reads a string holding `://` as a path too when its
+   first part (to the first `/`, and to the first `/` or `\`) names a directory or a link
+   where the tool opens it (`_base_dir.names_a_local_entry`; no scheme list, a regular file
+   does not count), else as a URL; where nothing can be looked in (None) the nearest key
+   decides in a door with no directory, a missing or unsearchable base leaves it a URL under
+   a key naming no path, and in process an unsearchable cwd leaves it a URL
+   (`_nested_path_text`, `_shaped_like_a_path`). `bind_resolved_paths` passes an `http(s)`
+   value as sent (`_WEB_URL`). Under a `path` role step 3 reads the argument's string, its
+   bytes and its list items as paths whatever their shape, and a mapping key or an object's
+   property by the nested rule under a path-named key (`ArgumentValue.in_object`).
    Input nested deeper than 32 levels, or a container that contains itself, is refused by
    whichever of those value gates reads it, in words that say so
 6. Per-model-tier budget check — the tier, token count and model id come from context

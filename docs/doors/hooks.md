@@ -122,6 +122,9 @@ back the path as it sent it, except under `bind_resolved_paths`: there a top-lev
 that resolves to something other than what was sent (written with `./`, `//`, `..`, `.`, a
 trailing `/` or `~`, or reached through a link) comes back as the absolute path it
 resolved to, so Claude Code asks with the changed call and every other host refuses it.
+A string holding `://` is a path where the text before its first `/` names a directory or
+link under `cwd` (`xy://creds` beside a directory `xy:`), and a URL otherwise
+([a string holding `://`](../guide/concepts.md#a-string-holding)).
 A Codex `apply_patch` is checked by the files its headers name (`*** Add File:`,
 `Update File:`, `Delete File:`, `Move to:`, read after trimming the line), and so is a
 patch Codex's shell hands to `apply_patch` (argv or heredoc); a patch with a `***` line

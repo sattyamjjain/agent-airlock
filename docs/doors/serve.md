@@ -25,6 +25,13 @@ filesystem policy, a policy engine's `paths`) is refused as `relative_path`: the
 runs in a directory of its own, which says nothing about the client's. `airlock-hook
 --cwd` sends the header, as UTF-8.
 
+Serve reads that directory in its own file system. When it cannot see it (a container that
+does not mount the project), a relative path is read as written under it and the links on
+its way are not read: Airlock checks links only in a file system it can see, so mount the
+project at the same path for that check. A string holding `://` is then a URL under a key
+that names no path, and so it is under a directory serve may not search; see
+[a string holding `://`](../guide/concepts.md#a-string-holding) for how each case reads.
+
 ## What it defends against
 
 The service decides whether code may run, so the requests it must not trust are other

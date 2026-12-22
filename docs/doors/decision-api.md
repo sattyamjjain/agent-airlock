@@ -119,7 +119,7 @@ read it right (the same roles as [`@argument_roles`](../guide/argument-roles.md)
 
 | Role | Effect |
 | --- | --- |
-| `path` | a top-level string is checked as a filesystem path whatever its shape |
+| `path` | a top-level string, and (1.3.10) each string item of its arrays, is checked as a filesystem path whatever its shape; a key or property inside it is read by the nested rule, as under a path-named key |
 | `url` | a top-level string is checked as a URL whatever its shape |
 | `command` | a shell command by design: not screened for shell syntax, not read as a path or URL |
 | `free_text` | prose or code: not read as a path, URL, serialized object or shell syntax; still screened for secrets |
