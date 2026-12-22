@@ -43,6 +43,7 @@ __all__ = [
     "BaseDirectory",
     "NoBaseDirectory",
     "UnreadableFileURI",
+    "UnsearchableBase",
     "current_base",
     "file_uri_paths",
     "file_uri_prose",
@@ -50,6 +51,7 @@ __all__ = [
     "path_texts",
     "reading_under",
     "remembering_entries",
+    "resolved_under_base",
     "trimmed",
     "under_base",
     "usable_directory",
@@ -257,6 +259,19 @@ class NoBaseDirectory(AirlockError):
         )
 
 
+class UnsearchableBase(AirlockError):
+    """(1.3.10) A relative path under a base directory that is there but that this process
+    may not search (EACCES, EPERM) or resolve (ELOOP), so where the path leads, through the
+    links on its way, cannot be read (:func:`resolved_under_base`)."""
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        super().__init__(
+            "a relative path under a working directory this process cannot search, "
+            "so where it leads cannot be read"
+        )
+
+
 #: A control character (Unicode category Cc: C0, DEL and C1), which no directory a door
 #: reads under holds.
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -445,6 +460,30 @@ def _too_long_for_a_name(part: str) -> bool:
     except ValueError:
         return False
     return False
+
+
+#: (1.3.10) A base directory these errors meet cannot be resolved under.
+_UNRESOLVABLE = frozenset({errno.EACCES, errno.EPERM, errno.ELOOP})
+
+
+def resolved_under_base(path: str) -> str:
+    """(1.3.10) :func:`under_base`, for a reader that then resolves the links on the way
+    (the ``paths`` fact, as step 3 does): a relative ``path`` under a base directory that
+    is there but cannot be searched or resolved is refused, as step 3 refuses it
+    (``symlink_check_failed``). A base directory missing here (``airlock serve`` in a
+    container where the host's directory is not mounted) is read as written: links are
+    read only in a file system this process can see.
+
+    Raises:
+        NoBaseDirectory: ``path`` is relative and the call's host named no usable directory.
+        UnsearchableBase: ``path`` is relative and its base directory cannot be searched.
+    """
+    joined = under_base(path)
+    base = _BASE.get()
+    if base is not None and base.path and not os.path.isabs(path):
+        if _directory_error(base.path) in _UNRESOLVABLE:
+            raise UnsearchableBase(path)
+    return joined
 
 
 def under_base(path: str) -> str:

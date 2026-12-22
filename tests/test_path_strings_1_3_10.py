@@ -725,3 +725,57 @@ class TestThePathsFact:
             assert _facts({key: "https://x.io/a"}, "") == [], key
         creds = os.path.realpath(ws / "xy:" / "creds")
         assert creds in _facts({"image_file": "xy://creds"}, str(ws))  # with one named
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root searches any directory")
+    def test_under_a_base_this_process_cannot_search(self, ws: Path, tmp_path: Path) -> None:
+        # step 3 refuses a relative path there (symlink_check_failed): so does the fact,
+        # where it cannot read the links on its way
+        from agent_airlock._base_dir import UnsearchableBase
+        from agent_airlock.guards import GuardBinding
+        from agent_airlock.policy_engines import ExternalPolicyGuard
+
+        class Anything:
+            def decide(self, facts: Any) -> tuple[bool, str]:
+                return True, ""
+
+        locked = tmp_path / "locked"
+        locked.mkdir()
+        os.symlink(tmp_path / "outside", locked / "lnk")
+        loop = tmp_path / "loop"
+        os.symlink(loop, loop)  # ELOOP
+        guard = GuardBinding(ExternalPolicyGuard(Anything()), tools=("*",))
+        engine = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"], guards=(guard,)),
+            config=AirlockConfig(audit_log_path=tmp_path / "a.jsonl"),
+            state_dir=tmp_path / "state",
+        )
+        schema = {"type": "object", "properties": {"path": {}, "files": {}}}
+        locked.chmod(0)
+        try:
+            for base in (str(locked), str(loop)):
+                for arguments in (
+                    {"path": "lnk/creds"},
+                    {"path": "xy://creds"},
+                    {"files": ["notes.txt"]},
+                    {"path": "~/x"},
+                ):
+                    with pytest.raises(UnsearchableBase):
+                        _facts(arguments, base)
+                    request = {
+                        "schema": "airlock.check/v1",
+                        "tool": {"name": "t", "input_schema": schema},
+                        "arguments": arguments,
+                    }
+                    with reading_under(base):
+                        verdict = engine.check(request)
+                    assert verdict.decision == "deny", (base, arguments)
+                    assert "unevaluable" in str(verdict.rule_id), verdict.rule_id
+                absolute = str(ws / "o.txt")
+                assert _facts({"path": absolute}, base) == [absolute]  # read as before
+                assert _facts({"document": "https://example.com/a"}, base) == []
+        finally:
+            locked.chmod(0o700)
+        # a base missing here (serve in a container): read as written, its links unread
+        missing = tmp_path / "client" / "proj"
+        expected = os.path.join(os.path.realpath(tmp_path), "client", "proj", "lnk", "creds")
+        assert _facts({"path": "lnk/creds"}, str(missing)) == [expected]

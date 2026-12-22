@@ -9,15 +9,22 @@ differently from the tool), but **checked facts**, normalised by Airlock first:
   name like one, nested values, lists and ``os.PathLike`` objects included; since 1.3.10
   also, under any key, each value step 3 reads as a path that names a place whatever the
   key: a ``file:`` URI, an ``os.PathLike``, and an absolute, home-relative or traversing
-  shape in any text a host reads it as) expanded and resolved (``~``, ``..`` and symlinks), so ``/srv/data/../../etc/passwd`` arrives as
-  ``/etc/passwd``. A relative path resolves under the call's base directory, the directory
-  a door's host opens it in (``_base_dir``, 1.3.10), and the call is refused when the host
-  named none (rule ``relative_path``): a value under a ``path`` role or a name step 3
-  reads as a path's (``core.PATH_PARAM_NAMES``), or of a shape that names a place under
-  any key. A plain word (letters, digits, ``_`` and ``-``) is then no fact under a key whose
-  path word sits inside another word (``direction``, ``profile``) or beside ``url`` or
-  ``uri`` (``file_url``), as under a key that names no path. With no base directory
-  set (``@Airlock`` in process) it resolves against this process's working directory.
+  shape in any text a host reads it as) expanded and resolved (``~``, ``..`` and
+  symlinks), so ``/srv/data/../../etc/passwd`` arrives as ``/etc/passwd``. A relative path
+  resolves under the call's base directory, the directory a door's host opens it in
+  (``_base_dir``, 1.3.10). The call is refused when the host named none (rule
+  ``relative_path``): a value under a ``path`` role or a name step 3 reads as a path's
+  (``core.PATH_PARAM_NAMES``), or of a shape that names a place under any key. A plain
+  word (letters, digits, ``_`` and ``-``) is then no fact under a key none of whose words
+  names a path: a word that is or ends with a path word does (``keyfile``, ``workdir``),
+  bar ``profile``, ``direction``, ``xpath`` and their like, and a key that ``url`` or
+  ``uri`` ends (``file_url``) names a URL unless an ``or`` offers a path beside it
+  (``path_or_url``). Under a base directory that is there but that this process cannot
+  search (EACCES, EPERM, ELOOP) a relative fact is refused as unevaluable, as step 3
+  refuses it; one missing here (``airlock serve`` in a container that does not mount the
+  host's directory) is read as written, its links unread: Airlock reads links only in a
+  file system it can see. With no base directory set (``@Airlock`` in process) a relative
+  path resolves against this process's working directory.
   Since 1.3.10 each value is a fact in every form a tool may open it in: as written;
   trimmed of the whitespace and U+FEFF a host that trims it drops; the path a ``file:``
   URI names (a relative one is refused: a tool may open it in more than one place), the
@@ -78,7 +85,7 @@ from ._base_dir import (
     names_a_local_entry,
     path_texts,
     remembering_entries,
-    under_base,
+    resolved_under_base,
 )
 from ._url_host import (
     UnreadableURL,
@@ -161,12 +168,14 @@ def _path_facts(text: str) -> list[str]:
     parser prepares one); each path a ``file:`` URI among them names to Python's and a
     WHATWG reader (``_base_dir.file_uri_paths``), and the URI as written; a ``~`` path
     expanded and, when the call has a base directory, as written under it. A relative one
-    is read under the call's base directory (:func:`~agent_airlock._base_dir.under_base`).
+    is read under the call's base directory (``_base_dir.resolved_under_base``).
 
     Raises:
         UnreadableURL: A ``file:`` URI that names no single absolute path (a relative one,
             which a tool may open in more than one place, among them).
         NoBaseDirectory: A relative reading, and the call's host named no directory.
+        UnsearchableBase: A relative reading under a base directory this process cannot
+            search, so that its links cannot be read.
     """
     try:
         uris = file_uri_paths(text) or ()
@@ -178,9 +187,10 @@ def _path_facts(text: str) -> list[str]:
         if not form:
             continue
         expanded = os.path.expanduser(form)
-        facts.append(os.path.realpath(under_base(expanded)))
+        facts.append(os.path.realpath(resolved_under_base(expanded)))
         if expanded != form and current_base() is not None:
-            facts.append(os.path.realpath(under_base(form)))  # a tool that does not expand ~
+            # a tool that does not expand ~
+            facts.append(os.path.realpath(resolved_under_base(form)))
     return facts
 
 
@@ -322,6 +332,8 @@ def checked_facts(call: GuardCall) -> dict[str, Any]:
             (1.3.10) a relative ``file:`` URI in a path argument.
         NoBaseDirectory: (1.3.10) A relative path, and the call's host named no directory
             to read it under (``_base_dir``).
+        UnsearchableBase: (1.3.10) A relative path under a base directory this process
+            cannot search, so that its links cannot be read.
         ArgumentNestingError: Input nested too deep, or holding itself.
     """
     with remembering_entries():  # (1.3.10) each first part looked up once
