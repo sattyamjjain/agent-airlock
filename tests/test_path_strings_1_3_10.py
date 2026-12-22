@@ -747,6 +747,24 @@ class TestThePathsFact:
         ]
         assert facts({"path": "s3://bucket/key"}) == [str(ws / "s3:" / "bucket" / "key")]
 
+    def test_what_step_3_reads_through_a_path_named_argument(self, ws: Path) -> None:
+        creds = os.path.realpath(ws / "link" / "creds")
+        for arguments in (
+            {"files": {"a": "link/creds"}},
+            {"files": [{"name": "link/creds"}]},
+            {"source": {"meta": {"p": "link/creds.txt"}}},
+            {"files": [{"name": "xy://creds"}]},
+        ):
+            facts = _facts(arguments, str(ws))
+            assert creds in facts or creds + ".txt" in facts, (arguments, facts)
+            with pytest.raises(NoBaseDirectory):  # relative, with no directory named
+                _facts(arguments, "")
+        facts = _facts({"files": [{"name": "report"}], "repo": "owner/name"}, str(ws))
+        assert facts == [str(ws / "name")], facts  # the key, as before; no value step 3 reads
+        # a top-level value under one of step 3's names stays as the fact read it before
+        top = {"source": "main", "target": "https://example.com/doc.pdf", "dest": "a/b"}
+        assert _facts(top, "") == []
+
     @pytest.mark.parametrize("value", [" xy://creds", "\txy://creds", "\nxy://creds"])
     def test_in_each_text_a_host_reads(self, ws: Path, value: str) -> None:
         creds = os.path.realpath(ws / "xy:" / "creds")
@@ -850,7 +868,7 @@ class TestThePathsFact:
                     assert "unevaluable" in str(verdict.rule_id), verdict.rule_id
                 absolute = str(ws / "o.txt")
                 assert _facts({"path": absolute}, base) == [absolute]  # read as before
-                assert _facts({"document": "https://example.com/a"}, base) == []
+            assert _facts({"document": "https://example.com/a"}, str(locked)) == []
         finally:
             locked.chmod(0o700)
         # a base missing here (serve in a container): read as written, its links unread
