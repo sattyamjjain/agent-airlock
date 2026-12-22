@@ -30,7 +30,8 @@ path and grades it with the same report ``scan-tools`` uses:
   could not look up, or an error that stopped the scan of the skill; a native binary
   (warn), a body
   link outside the skill root (warn), or a bundled file the scan could not read (over the
-  size limit, not UTF-8, unreadable, or past the bundled-file limit): a fail when the file
+  size limit, not UTF-8, unreadable, or past the bundled-file limit; media, read since
+  1.3.11 with each invalid byte replaced, only over ``MAX_MEDIA_BYTES``): a fail when the file
   is a script or executable (:func:`_runnable`: a script suffix, a ``#!`` first line or an
   execute bit, 0.18.0), else a warn.
 
@@ -69,6 +70,10 @@ __all__ = [
 ]
 
 MAX_FILE_BYTES = 1_000_000
+#: Bytes of a media file read (1.3.11): set from 6,315 media files on one machine, 832 in
+#: its skill and agent folders (the largest 1.7 MB) and 5,483 system and application ones
+#: (the largest a 23.3 MB font), every one under it. A larger one is not read.
+MAX_MEDIA_BYTES = 32 * 1024 * 1024
 MAX_SKILLS = 2_000
 #: Files read per skill; past this the skill is graded WARN ("not every file was read"),
 #: or FAIL when a file past it is a script or an executable (0.18.0).
@@ -97,7 +102,9 @@ _RUNS_NEXT = re.compile(
     r"|perl[\d.]*|ruby[\d.]*|php[\d.]*|lua[\d.]*|pwsh|powershell|osascript|tsx|ts-node|npx)",
     re.IGNORECASE,
 )
-#: Media an agent does not run; a file with one of these suffixes is not read as text.
+#: Media suffixes. Until 1.3.11 a file with one was never read; a shell, ``perl -x``,
+#: ``ruby -x`` and ``python3 -x`` all run a script line after a PNG, JPEG, ICO or MP4
+#: header, so it is now read with each invalid UTF-8 byte replaced (:func:`_read_media`).
 _MEDIA_SUFFIXES = frozenset(
     {
         ".png",
@@ -297,6 +304,32 @@ def _read(path: Path, *, follow: bool = True) -> tuple[str | None, str]:
         return None, "not UTF-8 text"
     except OSError as exc:
         return None, f"unreadable ({exc.strerror or type(exc).__name__})"
+
+
+#: Control characters a media file's text breaks its lines at (1.3.11), tab and newline
+#: aside. Binary data holds one every few bytes, so a pattern's ``[^\n]*`` spans a few
+#: characters of it rather than a whole image (one generated PNG matched a pattern across
+#: 130 characters of noise); a control character inside a shell command breaks the command.
+_MEDIA_BREAKS = dict.fromkeys((*range(0x00, 0x09), *range(0x0B, 0x20), 0x7F), "\n")
+
+
+def _read_media(path: Path) -> tuple[str | None, str]:
+    """A media file's text, each invalid UTF-8 byte replaced and each control character
+    read as a line break (1.3.11), or None and why it was not read (over
+    ``MAX_MEDIA_BYTES``, unreadable). A real image or font holds no script pattern; a
+    script line a shell or ``perl -x`` reaches past its header does.
+
+    Raises:
+        _NotRegular: ``path`` is not a regular file.
+    """
+    try:
+        with open(_open_regular(path), "rb") as handle:
+            data = handle.read(MAX_MEDIA_BYTES + 1)
+    except OSError as exc:
+        return None, f"unreadable ({_strerror(exc)})"
+    if len(data) > MAX_MEDIA_BYTES:
+        return None, f"over {MAX_MEDIA_BYTES} bytes"
+    return data.decode("utf-8", errors="replace").translate(_MEDIA_BREAKS), ""
 
 
 def _read_text(path: Path, warnings: list[str]) -> str | None:
@@ -756,8 +789,6 @@ def _check_contents(root: Path, path: Path, relative: str, out: list[ContractVio
         _NotRegular: The file opened is not a regular file (1.3.11), by ``fstat`` on the
             descriptor.
     """
-    if path.suffix.lower() in _MEDIA_SUFFIXES:
-        return
     try:
         with open(_open_regular(path), "rb") as handle:
             head = handle.read(4)
@@ -789,7 +820,10 @@ def _check_contents(root: Path, path: Path, relative: str, out: list[ContractVio
             )
         )
         return
-    text, why = _read(path, follow=False)
+    if path.suffix.lower() in _MEDIA_SUFFIXES:
+        text, why = _read_media(path)
+    else:
+        text, why = _read(path, follow=False)
     if text is None:
         _unread(relative, why, out, runnable=_runnable(path, head))
         return
