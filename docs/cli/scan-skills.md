@@ -23,7 +23,8 @@ rule catalogue as [`scan-tools`](../scan-tools.md)). `--max-skills` (default 200
 skills in one scan: a tree holding more exits 2 and grades nothing, so a scan never passes
 on part of a tree. Exit codes: 0 every skill passed, 1 warnings only, 2 a skill failed
 (a script or an executable the scan could not read fails it), the path could not be read,
-or it holds more than `--max-skills` skills.
+it holds more than `--max-skills` skills, or an error stopped the scan (since 1.3.11 the
+traceback and a last line naming the skill go to stderr; before, the traceback exited 1).
 
 | Code | Grade | What it finds |
 |---|---|---|
@@ -33,7 +34,7 @@ or it holds more than `--max-skills` skills.
 | SCAN015 | fail | invisible characters, an override directive ("ignore previous instructions"), or a concealment directive ("don't tell the user that you ..."). A directive in quotation marks, quoted as text to refuse, passes. |
 | SCAN016 | warn | `allowed-tools` (a list, a string, or a YAML flow list such as `[Bash, Read]`) pre-approves every shell command, an interpreter, a network fetcher or unscoped writes; or the skill registers `hooks` that run on agent events |
 | SCAN017 | fail / warn | a bundled script downloads and runs code, decodes and runs code, opens a reverse shell, installs persistence or destroys data (fail; a warning in a markdown file, which may only show the command); any file reads credentials, posts to a request-capture service or uses `sudo` (warn). `SKILL.md`'s own body and frontmatter (hook commands included) meet the same patterns, at warn |
-| SCAN018 | fail / warn | a symlink out of the skill (fail); a native binary, compiled Python (`.pyc`) or a body link outside the skill root (warn). A file not read (over 1 MB, not UTF-8, unreadable) or more than 5,000 bundled files, past which the rest are not read: a fail when an unread file is a script or an executable, else a warn (see below). A file that starts with a binary's magic bytes but decodes as text is read as text |
+| SCAN018 | fail / warn | a symlink out of the skill, or one that cannot be resolved, such as a loop (fail, since 1.3.11); a native binary, compiled Python (`.pyc`) or a body link outside the skill root (warn). A file not read (over 1 MB, not UTF-8, unreadable) or more than 5,000 bundled files, past which the rest are not read: a fail when an unread file is a script or an executable, else a warn (see below). A file that starts with a binary's magic bytes but decodes as text is read as text |
 
 ### A file the scan could not read
 

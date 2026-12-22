@@ -23,11 +23,11 @@ path and grades it with the same report ``scan-tools`` uses:
   reverse shell, installs persistence, or destroys data (fail; a warning in a markdown file,
   which may only show the command); any bundled file reads credentials, posts to a
   request-capture service, or uses ``sudo`` (warn).
-- **SCAN018**: a symlink that leaves the skill (fail), a native binary (warn), a body
-  link outside the skill root (warn), or a bundled file the scan could not read (over the
-  size limit, not UTF-8, unreadable, or past the bundled-file limit): a fail when the file
-  is a script or executable (:func:`_runnable`: a script suffix, a ``#!`` first line or an
-  execute bit, 0.18.0), else a warn.
+- **SCAN018**: a symlink that leaves the skill or (1.3.11) cannot be resolved, a loop
+  (fail), a native binary (warn), a body link outside the skill root (warn), or a bundled
+  file the scan could not read (over the size limit, not UTF-8, unreadable, or past the
+  bundled-file limit): a fail when the file is a script or executable (:func:`_runnable`:
+  a script suffix, a ``#!`` first line or an execute bit, 0.18.0), else a warn.
 
 These are pattern checks over text: a clean result means none of these shapes was found,
 not that the skill is safe. Nothing is executed.
@@ -35,6 +35,7 @@ not that the skill is safe. Nothing is executed.
 
 from __future__ import annotations
 
+import errno
 import itertools
 import os
 import re
@@ -131,6 +132,10 @@ _YAML_FEATURES = re.compile(r"(^|[\s:\-\[,])(&\w|\*\w|!!?\w|<<\s*:)")
 _OVERRIDE, _CONCEAL = OVERRIDE, CONCEAL
 _SCRIPT_FAIL, _SCRIPT_WARN = SCRIPT_FAIL, SCRIPT_WARN
 _TRIM = "Trim the bundle, or review what it ships by hand."
+#: The reason a link loop gives in SCAN018 (1.3.11), and Windows' error for one
+#: (``ERROR_CANT_RESOLVE_FILENAME``), which carries no ``ELOOP``.
+_LOOP = "a link loop"
+_WINDOWS_LINK_LOOP = 1921
 _BINARY_MAGIC = (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"MZ")
 _BROAD_SHELL = re.compile(r"^(Bash|Shell|Exec|Terminal)(\((\*|\*:\*|:\*)\))?$", re.I)
 _RISKY_SHELL = re.compile(
@@ -495,17 +500,7 @@ def _bundled_files(root: Path) -> Iterator[Path]:
 def _check_file(skill: Skill, path: Path, out: list[ContractViolation]) -> None:
     relative = str(path.relative_to(skill.root))
     if path.is_symlink():
-        target = path.resolve()
-        if not target.is_relative_to(skill.root.resolve()):
-            out.append(
-                _v(
-                    "SCAN018",
-                    Grade.FAIL,
-                    f"{relative} is a symlink out of the skill (to {target})",
-                    "Bundle the file itself.",
-                    relative,
-                )
-            )
+        _check_link(skill, path, relative, out)
         return
     if path.suffix.lower() in _MEDIA_SUFFIXES:
         return
@@ -559,6 +554,66 @@ def _check_file(skill: Skill, path: Path, out: list[ContractViolation]) -> None:
                         relative,
                     )
                 )
+
+
+def _check_link(skill: Skill, path: Path, relative: str, out: list[ContractViolation]) -> None:
+    """SCAN018 for a symlink: a fail when it leads out of the skill, or (1.3.11) when it
+    cannot be resolved, a loop or a target the scan cannot look up, since where it leads is
+    unknown. A link whose target is missing is graded by where it points, as before."""
+    why = _unfollowable(path)
+    if why != _LOOP:
+        try:
+            target = path.resolve()
+        except (OSError, RuntimeError, ValueError) as exc:
+            why = why or _unresolved(exc)
+        else:
+            if not target.is_relative_to(skill.root.resolve()):
+                out.append(
+                    _v(
+                        "SCAN018",
+                        Grade.FAIL,
+                        f"{relative} is a symlink out of the skill (to {target})",
+                        "Bundle the file itself.",
+                        relative,
+                    )
+                )
+                return
+    if why is not None:
+        out.append(
+            _v(
+                "SCAN018",
+                Grade.FAIL,
+                f"{relative} is a symlink that cannot be resolved ({why}), so where it leads "
+                "was not checked",
+                "Bundle the file itself.",
+                relative,
+            )
+        )
+
+
+def _unfollowable(path: Path) -> str | None:
+    """Why the link at ``path`` cannot be followed (1.3.11), or None when it can be or its
+    target is only missing. Python 3.12's ``Path.resolve()`` raises on a loop and 3.13's
+    returns a path inside it, so a loop is found by ``os.stat`` on every version."""
+    try:
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as exc:
+        return _unresolved(exc)
+    return None
+
+
+def _unresolved(exc: Exception) -> str:
+    """The reason an error resolving a link gives, for a SCAN018 message."""
+    if (
+        isinstance(exc, RuntimeError)
+        or getattr(exc, "errno", None) == errno.ELOOP
+        or getattr(exc, "winerror", None) == _WINDOWS_LINK_LOOP
+    ):
+        return _LOOP
+    strerror = getattr(exc, "strerror", None)
+    return strerror if isinstance(strerror, str) and strerror else type(exc).__name__
 
 
 def _runnable(path: Path, head: bytes = b"") -> bool:
@@ -694,4 +749,10 @@ def skills_report_json(report: ScanReport, skills: list[Skill]) -> dict[str, Any
 
 def scan_skills(skills: list[Skill]) -> ScanReport:
     """Grade every skill into one report (exit code 0 pass, 1 warn, 2 fail)."""
-    return ScanReport(results=[scan_skill(s) for s in skills], policy_name="agent-skills")
+    return _report([scan_skill(s) for s in skills])
+
+
+def _report(results: list[ToolScanResult]) -> ScanReport:
+    """The report of graded skills; the CLI grades them one at a time so that an error names
+    its skill (1.3.11)."""
+    return ScanReport(results=results, policy_name="agent-skills")
