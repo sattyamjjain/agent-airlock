@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -55,7 +55,7 @@
     
       <link rel="stylesheet" href="../../assets/_mkdocstrings.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -6178,6 +6178,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-script-that-unpacks-text-and-runs-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A script that unpacks text and runs it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-it-is-and-is-not" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7594,6 +7605,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-script-that-unpacks-text-and-runs-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A script that unpacks text and runs it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-it-is-and-is-not" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7683,12 +7705,12 @@ or it holds more than <code>--max-skills</code> skills.</p>
 <tr>
 <td>SCAN017</td>
 <td>fail / warn</td>
-<td>a bundled script downloads and runs code, decodes and runs code, opens a reverse shell, installs persistence or destroys data (fail; a warning in a markdown file, which may only show the command); any file reads credentials, posts to a request-capture service or uses <code>sudo</code> (warn). <code>SKILL.md</code>'s own body and frontmatter (hook commands included) meet the same patterns, at warn</td>
+<td>a bundled script downloads and runs code, decodes and runs code, opens a reverse shell, installs persistence or destroys data (fail; a warning in a markdown file, which may only show the command); any file reads credentials, posts to a request-capture service or uses <code>sudo</code> (warn). <code>SKILL.md</code>'s own body and frontmatter (hook commands included) meet the same patterns, at warn. A file that decodes data and runs a string as code, in JavaScript's or Python's spellings and whatever its suffix, fails when it also holds an encoded string of 512 characters or more, and warns without one (see below)</td>
 </tr>
 <tr>
 <td>SCAN018</td>
 <td>fail / warn</td>
-<td>a symlink out of the skill (fail); a native binary, compiled Python (<code>.pyc</code>) or a body link outside the skill root (warn). A file not read (over 1 MB, not UTF-8, unreadable) or more than 5,000 bundled files, past which the rest are not read: a fail when an unread file is a script or an executable, else a warn (see below). A file that starts with a binary's magic bytes but decodes as text is read as text</td>
+<td>a symlink out of the skill (fail); a native binary, compiled Python (<code>.pyc</code>), a body link outside the skill root, or a <code>node_modules</code>, <code>site-packages</code> or <code>dist-packages</code> folder with any file in it, reported once per skill (warn). A file not read (over 1 MB, not UTF-8, unreadable) or more than 5,000 bundled files, past which the rest are not read: a fail when an unread file is a script or an executable, else a warn (see below). A file that starts with a binary's magic bytes but decodes as text is read as text, and so is a file with a media suffix (<code>.png</code>, <code>.woff2</code>, <code>.pdf</code>, ...) that does not start like a media file</td>
 </tr>
 </tbody>
 </table>
@@ -7702,12 +7724,71 @@ so the rest of the skill is judged by name and mode alone: one script among thos
 it, so padding a skill with harmless files does not hide the script after them. Before
 0.18.0 every unread file was a warning, which <code>scan-skills</code> reports as exit 1 and the
 <a href="../../distribution/github-action/">GitHub Action</a>'s default <code>fail-on: fail</code> passes.</p>
+<h3 id="a-script-that-unpacks-text-and-runs-it">A script that unpacks text and runs it<a class="headerlink" href="#a-script-that-unpacks-text-and-runs-it" title="Permanent link">&para;</a></h3>
+<p>Since 1.4.0 every file the scan reads as text is read for two calls, anywhere in the file:
+a JavaScript file (<code>.js</code>, <code>.mjs</code>, <code>.cjs</code>, <code>.jsx</code>, <code>.ts</code>, <code>.mts</code>, <code>.cts</code>, <code>.tsx</code>) in
+JavaScript's spellings, a Python file (<code>.py</code>, <code>.pyw</code>) in Python's, and any other file
+(no suffix, <code>.md</code>, <code>.txt</code>, <code>.json5</code>, a <code>.png</code> that holds text, ...) in both, since Node's
+<code>require</code> loads a package's <code>main</code> and <code>python3 FILE</code> runs a file whatever its name. The
+two calls must be in the same language:</p>
+<ul>
+<li>one that runs a string as code: in JavaScript <code>runInThisContext</code>, <code>runInNewContext</code>,
+  <code>runInContext</code>, <code>new Script</code> or <code>new vm.Script</code>, <code>new Function</code>, <code>compileFunction(</code>, a
+  bare <code>eval(</code>, <code>eval(</code> through the global object (<code>globalThis.eval(</code>, <code>window.eval(</code>,
+  <code>global.eval(</code>, <code>self.eval(</code>), the indirect <code>(0, eval)(</code>, <code>._compile(</code>, or an <code>import(</code>
+  whose argument starts with a <code>data:</code> URL string; in Python a bare <code>exec(</code> or <code>eval(</code>, or
+  <code>marshal.loads(</code>;</li>
+<li>one that decodes: in JavaScript <code>Buffer.from(..., "base64")</code> (or <code>"base64url"</code>, <code>"hex"</code>,
+  in any case), <code>atob(</code>, zlib's <code>inflate</code>, <code>inflateRaw</code>, <code>gunzip</code>, <code>unzip</code> or
+  <code>brotliDecompress</code>, with or without <code>Sync</code>, or an <code>import(</code> of a <code>data:</code> URL marked
+  <code>;base64,</code>; in Python <code>b64decode</code>, <code>b85decode</code>, <code>b32decode</code>, <code>b16decode</code>, <code>a85decode</code>,
+  <code>decodebytes</code>, <code>a2b_base64</code>, <code>a2b_hex</code>, <code>unhexlify</code>, <code>fromhex</code> or <code>decompress(</code>, or a
+  <code>decode(</code> (<code>codecs.decode</code>) whose second argument is a string naming <code>base64</code>, <code>hex</code>,
+  <code>zlib</code>, <code>zip</code>, <code>bz2</code> or <code>lzma</code>, in any case, with the separators and <code>_codec</code> ending
+  Python accepts (<code>"base-64"</code>, <code>" hex"</code>, <code>"base64_codec_"</code>).</li>
+</ul>
+<p>In JavaScript a call may have block comments or <code>?.</code> between its name and <code>(</code>, a name may
+be written with <code>\u</code> escapes, and an encoding with <code>\x</code> or <code>\u</code> escapes: the file is read
+as written and with those escapes decoded. A <code>Buffer.from(</code> or <code>decode(</code> argument may hold
+calls nested two deep (<code>Buffer.from(String(s.trim()), "base64")</code>). A JavaScript method
+definition, <code>eval(expr) {</code> with the body's brace on the same line (a TypeScript return type
+before it included), is not a run; <code>if (eval(x)) {</code> is.</p>
+<p>A file with both fails the skill when it also holds an unbroken run of 512 or more
+characters of the base64, base64url and hex alphabets (<code>A-Z</code>, <code>a-z</code>, <code>0-9</code>, <code>+</code>, <code>/</code>, <code>_</code>,
+<code>=</code>, <code>-</code>), as written or with its escapes decoded, and warns without one. The finding names
+the file and the string's length, never the string. This is the loader in the fake skills
+<a href="https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/">JFrog reported</a>
+on 21 December 2026: <code>SKILL.md</code> tells the agent to run a bundled script, the script loads a
+helper from a <code>node_modules</code> folder inside the skill, and the helper inflates a base64
+string of about 6,000 characters and passes the result to <code>vm.runInThisContext</code>. Names and
+the string change from one wave to the next, so the check reads the calls, not a name or a
+hash.</p>
+<p>A file with a media suffix (<code>.png</code>, <code>.jpg</code>, <code>.jpeg</code>, <code>.gif</code>, <code>.webp</code>, <code>.ico</code>, <code>.bmp</code>,
+<code>.woff</code>, <code>.woff2</code>, <code>.ttf</code>, <code>.otf</code>, <code>.mp3</code>, <code>.mp4</code>, <code>.wav</code>, <code>.pdf</code>) is skipped only when it
+starts like one of those formats and its first 1,024 bytes are not UTF-8 text. Any other is
+read like every other file.</p>
+<p>A skill that ships a <code>node_modules</code>, <code>site-packages</code> or <code>dist-packages</code> folder with any file
+in it gets one SCAN018 warning naming the first such folder: Node and Python load a
+package's files whatever their suffix or mode, few reviewers read an installed folder, and
+the skills above hid their loader in one. Declare the dependency (<code>package.json</code>,
+<code>requirements.txt</code>) and let the user install it. The scan reads the skill's folder on disk,
+so a skill you ran <code>npm install</code> in yourself gets the warning too, even when git ignores
+the folder, and the <a href="../../distribution/pre-commit/">pre-commit hook</a> fails on a warning.</p>
 <h2 id="what-it-is-and-is-not">What it is and is not<a class="headerlink" href="#what-it-is-and-is-not" title="Permanent link">&para;</a></h2>
 <p>Pattern checks over text, run before install. A clean result means none of these shapes was
 found, not that the skill is safe: a skill that asks for something harmful in plain,
 unremarkable words passes. It executes nothing and fetches nothing, and it does not re-check
-a skill after it is installed. A security tool's own test fixtures (attack strings it tests
-against) trip the script checks; read the finding before acting on it.</p>
+a skill after it is installed. The packed-code check reads one file at a time and grades a
+loader by what each file holds: a decode in one file and the run in another gives no
+SCAN017 finding, an encoded string kept in a separate data file (<code>.json</code>, <code>.bin</code>) gives
+only a warning, and so does a string split into pieces shorter than 512 characters. It also
+trips on ordinary code: a file that inlines a base64 asset (a WebAssembly module, an
+image, a source map) next to an <code>eval(</code>, <code>(0, eval)(</code> or <code>new Function</code> call and a decode
+call fails, and a decode next to an <code>eval(</code> without a long string warns, which the
+<a href="../../distribution/pre-commit/">pre-commit hook</a> treats as a failure. Read the file the
+finding names. A security tool's own test
+fixtures (attack strings it tests against) trip the script checks; read the finding before
+acting on it.</p>
 
 
 

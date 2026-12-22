@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -55,7 +55,7 @@
     
       <link rel="stylesheet" href="../../assets/_mkdocstrings.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -7660,8 +7660,8 @@ CoSAI's MCP taxonomy, Microsoft's agent failure-mode taxonomy and the 2026 CVE r
 </tr>
 <tr>
 <td>Tool, server and skill supply chain</td>
-<td><a href="../../guide/tool-definition-pins/">Pins tool definitions</a> and refuses drift, scans tool declarations (<code>airlock scan-tools</code>) and Agent Skills (<code>airlock scan-skills</code>: hidden instructions, broad pre-approved tools, risky bundled scripts), gates installs by release age and known-malware feeds.</td>
-<td>It sees calls, not registries. The skill checks are patterns over text: a skill that asks for harm in plain, unremarkable words passes them, and nothing re-checks a skill after it is installed. It does not inventory models or packages on disk.</td>
+<td><a href="../../guide/tool-definition-pins/">Pins tool definitions</a> and refuses drift, scans tool declarations (<code>airlock scan-tools</code>) and Agent Skills (<code>airlock scan-skills</code>: hidden instructions, broad pre-approved tools, risky bundled scripts, scripts that decode a long encoded string and run it, shipped <code>node_modules</code>, <code>site-packages</code> and <code>dist-packages</code> folders), gates installs by release age and known-malware feeds.</td>
+<td>It sees calls, not registries. The skill checks are patterns over text: a skill that asks for harm in plain, unremarkable words passes them, the encoded-string check reads one file at a time, and nothing re-checks a skill after it is installed. It does not inventory models or packages on disk.</td>
 <td>Registry vetting; dependency scanning; an SBOM process.</td>
 </tr>
 <tr>
