@@ -138,6 +138,22 @@ class AirlockContext(Generic[T]):
     # run was started from a DelegationLease), for the audit and decision records; shared
     # like _ceiling.
     _delegation_agents: tuple[str, ...] = field(default=(), repr=False)
+    # A context a door sets around a call that names no session: the call belongs to no
+    # run (core.ambient_run), as a call with no context around it. Copied by with_metadata.
+    _not_a_run: bool = field(default=False, repr=False)
+    # The key a door run's session-scoped guards keep its trace under
+    # (doors.runs.guard_key): set on a door run, shared like _ceiling.
+    _door_session_key: str | None = field(default=None, repr=False)
+    # The credential a door's run store, guard key and effect scope key this call under,
+    # when it is not the call's identity (a LiteLLM virtual key; DecisionEngine.check(tenant=)).
+    _door_tenant: str | None = field(default=None, repr=False)
+    # Set by a door (doors.engine) on the context it sets around one call, and read there
+    # by step 6.5 (core._admit_effect): the scope the effect guard keeps the call's record
+    # under (its principal and session, doors.runs.effect_scope), and the refusal a replay
+    # of an admitted tool_call_id gets, since a door has no result to hand back. Per call:
+    # never shared with a run or a with_metadata() clone.
+    _effect_scope: str | None = field(default=None, repr=False)
+    _replay_refusal: Any = field(default=None, repr=False)
     # V0.12.0: one entry per approval fact on this call (an approver's answer, a ledger
     # claim, a standing grant), in the order they happened, for the audit and decision
     # records. Per call: never shared with the run or a with_metadata() clone.
@@ -228,6 +244,8 @@ class AirlockContext(Generic[T]):
         clone._run_state = self._run_state
         clone._ceiling = self._ceiling
         clone._delegation_agents = self._delegation_agents
+        clone._not_a_run = self._not_a_run
+        clone._door_session_key = self._door_session_key
         return clone
 
     @property
@@ -357,15 +375,19 @@ class AirlockContext(Generic[T]):
         """
         self._authorized_once.add(tool_name, args_digest=args_digest, ttl_seconds=ttl_seconds)
 
-    def mark_untrusted_output(self, tool_name: str) -> None:
+    def mark_untrusted_output(self, tool_name: str, *, threshold: int | None = None) -> None:
         """Record that ``tool_name`` produced output that flows back into
         the model context, so any subsequent invocation past threshold
         requires a fresh ``authorize_once`` grant under
-        ``reauth_on_untrusted_reinvocation``.
+        ``reauth_on_untrusted_reinvocation``. ``threshold`` is the policy's, which a door
+        run's bounded counts read to keep every count at or past it.
         """
-        self.untrusted_reinvocation_count[tool_name] = (
-            self.untrusted_reinvocation_count.get(tool_name, 0) + 1
-        )
+        counts = self.untrusted_reinvocation_count
+        count_output = getattr(counts, "count_output", None)
+        if callable(count_output):  # a door run's bounded counts (doors.runs._Counts)
+            count_output(tool_name, threshold)
+            return
+        counts[tool_name] = counts.get(tool_name, 0) + 1
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for serialization/logging."""

@@ -182,7 +182,12 @@ def _guard_callable(
     """
     # The proxy carries the tool's name, so SecurityPolicy lists match the tool rather
     # than `function`, and the tool's signature, so Airlock validates it.
-    proxy = named_tool_proxy(forward, name=name, relaxed_params=_run_context_params(tool, forward))
+    proxy = named_tool_proxy(
+        forward,
+        name=name,
+        relaxed_params=_run_context_params(tool, forward),
+        tool=None if tool is forward else tool,
+    )
     airlock = Airlock(policy=policy) if policy is not None else Airlock()
     wrapped: Callable[..., Any] = airlock(proxy)
     if deferral is not None and policy is not None:

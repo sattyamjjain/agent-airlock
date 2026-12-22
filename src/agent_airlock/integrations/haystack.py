@@ -52,7 +52,7 @@ from .._log import structlog
 from ..config import AirlockConfig
 from ..doors.engine import PolicySource
 from ..exceptions import AirlockError
-from ._engine_hooks import ToolCallGate, message
+from ._engine_hooks import ToolCallGate, message, tool_objects
 
 logger = structlog.get_logger("agent-airlock.integrations.haystack")
 
@@ -164,6 +164,7 @@ class _BeforeToolHook(_NotSerialized):
                 _input_schema(tools.get(call.tool_name)),
                 call.arguments,
                 tool_call_id=call.id if isinstance(call.id, str) else None,
+                tags_from=tool_objects(tools.get(call.tool_name), "function"),
             )
             if verdict.decision != "allow":
                 # No deferral is configured, so "ask" cannot come back; refused all the same.

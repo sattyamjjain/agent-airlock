@@ -77,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
     """Run ``airlock serve`` until interrupted. Returns 0, or 2 when it cannot start."""
     args = _parser().parse_args(argv)
 
-    from ..doors.engine import DecisionEngine, default_state_dir
+    from ..doors.engine import DecisionEngine, DoorPolicyError, default_state_dir
     from ..doors.hosts import HOOK_HANDLERS
     from ..doors.server import DoorServer, ServeError, ServeOptions, install_signals, load_tokens
     from ..doors.wire import logs_to_stderr
@@ -125,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
             hooks=HOOK_HANDLERS,
             reload=policy.reload,
         )
-    except (ServeError, OSError) as exc:
+    except (ServeError, DoorPolicyError, OSError) as exc:
         return fail(str(exc))
     install_signals(door)
     where = f" (token file: {token_file})" if tokens else ""

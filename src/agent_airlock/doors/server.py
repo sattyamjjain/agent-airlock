@@ -5,6 +5,12 @@ answer), ``POST /v1/hooks/<host>`` (a coding agent's own hook payload, answered 
 host's shape; ``hosts/``), ``GET /v1/healthz`` and ``GET /v1/contract`` (the wire schemas,
 the version and the current policy digest).
 
+Serve never reads a relative path from the directory it runs in (1.3.10): it reads one
+under ``X-Airlock-Cwd``, the directory the client's tool opens it in, and refuses it when
+the request names none. The header is sent once, as an absolute path with no surrounding
+whitespace, control character or ``..`` segment, else 400. A hook payload's own ``cwd``
+comes first.
+
 Every request a client cannot trust the answer to gets a non-200 status, and a client
 treats any non-200 as deny. In order:
 
@@ -45,11 +51,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from .._base_dir import reading_under, trimmed, usable_directory
 from .._log import structlog
 from ..exceptions import AirlockError
 from ..mcp_spec.bind_address_guard import BindAddressGuardConfig, validate_bind_address
 from ..mcp_spec.mcp_origin_host_guard import McpOriginHostGuard
-from .engine import DecisionEngine
+from .engine import DecisionEngine, DoorPolicyError
 from .schema import schema_texts
 from .wire import MAX_INPUT_BYTES, DoorInputError, read_json
 
@@ -410,26 +417,80 @@ class DoorServer:
                 self._standards = self.engine.without_deferral()
             return self._standards
 
-    def check_body(self, document: Any, principal: str | None) -> tuple[int, dict[str, Any]]:
-        """The answer to ``POST /v1/check``."""
+    def check_body(
+        self, document: Any, principal: str | None, cwd: str | None = None
+    ) -> tuple[int, dict[str, Any]]:
+        """The answer to ``POST /v1/check``. A relative path in it is read under ``cwd``
+        (``X-Airlock-Cwd``) and refused with none (1.3.10): the client opens it there,
+        never in the directory serve runs in."""
         from pydantic import ValidationError
 
         try:
-            verdict = self.engine.check(document, principal=principal)
+            with reading_under(cwd or ""):
+                verdict = self.engine.check(document, principal=principal)
         except ValidationError as exc:
             return 400, {"error": f"not an airlock.check/v1 request: {exc.errors()[0]['msg']}"}
         return 200, json.loads(verdict.to_json())
 
     def contract(self) -> dict[str, Any]:
-        """The answer to ``GET /v1/contract``."""
+        """The answer to ``GET /v1/contract``. ``not_applied`` names the settings the policy
+        sets that this door starts under but does not apply (``capability_policy``), so an
+        operator can see them.
+
+        Raises:
+            DoorPolicyError: Every call is refused (the policy sets what every door refuses);
+                the route answers 503 with the reason, so a self-test fails.
+        """
         from .. import __version__
 
         return {
             "version": __version__,
             "policy_digest": self.engine.policy_digest(),
+            "not_applied": list(self.engine.not_applied()),
             "schemas": {name: json.loads(text) for name, text in schema_texts().items()},
             "hosts": sorted(self.hooks),
         }
+
+
+#: A route's work: (parsed body, principal, X-Airlock-Cwd) to (status, body).
+_Route = Callable[[Any, str | None, str | None], tuple[int, dict[str, Any]]]
+
+
+_NOT_UTF8 = "X-Airlock-Cwd must be UTF-8"
+
+
+def _cwd_header_values(values: list[str]) -> list[str] | None:
+    """The ``X-Airlock-Cwd`` values as their bytes say, read as UTF-8 (1.3.10), or None for
+    one that is not UTF-8. ``http.server`` decodes a header's bytes as Latin-1, which names
+    no directory a client with a non-ASCII path meant (``/home/jörg`` sent as UTF-8)."""
+    try:
+        return [value.encode("latin-1").decode("utf-8") for value in values]
+    except UnicodeError:
+        return None
+
+
+def _cwd_header_problem(values: list[str]) -> str | None:
+    """Why the ``X-Airlock-Cwd`` values a request carries name no directory, else None
+    (1.3.10): a repeated header, or one that is not an absolute path, or holds surrounding
+    whitespace, a control character or a ``..`` segment, any of which would leave the
+    call's relative paths with no directory to be read under."""
+    if len(values) > 1:
+        return "X-Airlock-Cwd must be sent once"
+    if values and (trimmed(values[0]) != values[0] or usable_directory(values[0]) != values[0]):
+        return (
+            "X-Airlock-Cwd must be an absolute path with no surrounding whitespace, "
+            "control character or '..' segment"
+        )
+    return None
+
+
+def _read_under(
+    cwd: str | None, work: Callable[[], tuple[int, dict[str, Any]]]
+) -> tuple[int, dict[str, Any]]:
+    """``work``, its calls' relative paths read under ``cwd`` (1.3.10), or refused with
+    none; it runs on a decision thread, which the base directory must be set on."""
+    with reading_under(cwd or ""):
+        return work()
 
 
 def _handler_for(door: DoorServer) -> type[BaseHTTPRequestHandler]:
@@ -516,7 +577,17 @@ def _handler_for(door: DoorServer) -> type[BaseHTTPRequestHandler]:
             if not admitted:
                 return
             if self.path == "/v1/contract":
-                self._send(200, door.contract())
+                try:
+                    contract = door.contract()
+                except DoorPolicyError as exc:
+                    # Not ready while every call is refused: a self-test fails with why.
+                    self._send(503, {"error": f"every call is refused: {exc}"})
+                    return
+                except Exception as exc:  # noqa: BLE001 - a policy that cannot be read
+                    logger.error("serve_contract_failed", error_type=type(exc).__name__)
+                    self._send(503, {"error": "the policy cannot be read"})
+                    return
+                self._send(200, contract)
                 return
             from .standards import authzen_metadata
 
@@ -538,23 +609,34 @@ def _handler_for(door: DoorServer) -> type[BaseHTTPRequestHandler]:
             self._send(status, body)
 
         def _route(self) -> Callable[[Any, str | None], tuple[int, dict[str, Any]]] | None:
+            route = self._known_route()
+            if route is None:
+                return None
+            # The directory the client opens the call's relative paths in: a hook route
+            # reads it when the payload names none (airlock-hook --cwd; an MCP gateway
+            # sends no working directory), and since 1.3.10 /v1/check and the standards
+            # routes read it too. Serve never reads a relative path from its own directory:
+            # with no header one is refused.
+            sent = (self.headers.get_all("X-Airlock-Cwd") if self.headers else None) or []
+            values = _cwd_header_values([str(value) for value in sent])
+            problem = _cwd_header_problem(values) if values is not None else _NOT_UTF8
+            if problem is not None or values is None:
+                return lambda _document, _principal: (400, {"error": problem})
+            cwd = values[0] if values else None
+            return lambda document, principal: route(document, principal, cwd)
+
+        def _known_route(self) -> _Route | None:
             if self.path == "/v1/check":
                 return door.check_body
             standard = self._standard_route()
             if standard is not None:
-                return standard
+                return lambda document, principal, cwd: _read_under(
+                    cwd, lambda: standard(document, principal)
+                )
             hook = door.hooks.get(self.path[10:]) if self.path.startswith("/v1/hooks/") else None
             if hook is None:
                 return None
-            # The directory relative paths are read from when the payload names none
-            # (airlock-hook --cwd): an MCP gateway sends no working directory.
-            cwd = self.headers.get("X-Airlock-Cwd") if self.headers else None
-            if cwd is not None and (not os.path.isabs(cwd) or any(ord(c) < 32 for c in cwd)):
-                return lambda _document, _principal: (
-                    400,
-                    {"error": "X-Airlock-Cwd must be an absolute path"},
-                )
-            return lambda document, principal: hook(door.engine, document, principal, cwd)
+            return lambda document, principal, cwd: hook(door.engine, document, principal, cwd)
 
         def _standard_route(self) -> Callable[[Any, str | None], tuple[int, dict[str, Any]]] | None:
             from .standards import acs_guardian, authzen_evaluation, authzen_evaluations

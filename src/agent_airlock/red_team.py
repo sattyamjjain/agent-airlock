@@ -591,14 +591,37 @@ def red_team(
         config: The ``AirlockConfig`` the gates run under.
         state_dir: Where the engine keeps its audit log and pins; a fresh temporary
             directory by default, so the attacks never mix with a real audit log.
+
+    Each attack is a single call through the door engine, which applies neither
+    ``data_flow_policy`` nor ``capability_policy``: the first is left out of the policy and
+    config the attacks run under (the engine refuses a policy that sets it), the second
+    stays and is not applied, and one warning names both. The rest of the policy is used as
+    it is: its class, a freeze (a frozen policy changed since ``freeze()`` stays refused, so
+    no attack is tested) and its runtime state (rate limits spent, grants revoked). A
+    resolver is used as it is.
+
+    Raises:
+        DoorPolicyError: ``policy`` is a ``PolicyFile`` whose last load sets
+            ``data_flow_policy``, which the door engine refuses (a resolver that returns one
+            has every attack refused), or a policy that sets it is a subclass whose
+            constructor does not take ``SecurityPolicy``'s fields.
     """
-    from .doors.engine import DecisionEngine
+    from .doors.engine import DecisionEngine, _warned, _without_unapplied
     from .policy import SecurityPolicy
+    from .policy_file import PolicyFile
 
     report = RedTeamReport()
+    given = policy if policy is not None else SecurityPolicy(allowed_tools=["*"])
+    held, held_config = given, config
+    if isinstance(given, PolicyFile):  # what the engine reads of it: its last load
+        held, held_config = given.policy, config if config is not None else given.config
+    warned = _warned(held if isinstance(held, SecurityPolicy) else None, held_config)
+    policy, left_out = _without_unapplied(given)
+    if left_out or warned:
+        report.warnings.append(_unapplied_note(left_out, warned))
     with tempfile.TemporaryDirectory(prefix="airlock-red-team-") as scratch:
         engine = DecisionEngine(
-            policy if policy is not None else SecurityPolicy(allowed_tools=["*"]),
+            policy,
             config=config,
             agent_id="red-team",
             state_dir=state_dir or Path(scratch),
@@ -613,6 +636,27 @@ def red_team(
                 continue
             report.tools.append(_attack_tool(engine, name, schema, plain))
     return report
+
+
+_NOT_EXERCISED = "not exercised by single-call attacks"
+
+#: The warning a run with no policy carries (``airlock red-team`` without ``--policy``).
+NO_POLICY = "no policy: only Airlock's defaults were attacked"
+
+
+def _unapplied_note(left_out: tuple[str, ...], warned: tuple[str, ...]) -> str:
+    """The report's warning naming the settings no door applies: ``left_out`` of the policy
+    the attacks ran under (every door refuses them), and ``warned`` (kept, not applied)."""
+    parts = [
+        f"{name} (left out: no door applies it, so the attacks ran without it)" for name in left_out
+    ]
+    parts += [f"{name} (not applied: no door applies it, so no attack met it)" for name in warned]
+    return f"{_NOT_EXERCISED}: {'; '.join(parts)}"
+
+
+def _is_configuration_note(warning: str) -> bool:
+    """Whether ``warning`` is about the policy the attacks ran under, not about the run."""
+    return warning == NO_POLICY or warning.startswith(_NOT_EXERCISED)
 
 
 _RULES = {
@@ -677,7 +721,17 @@ def _sarif_result(rule_id: str, level: str, tool: str, text: str, source: str) -
 
 def to_sarif(report: RedTeamReport, *, version: str, source: str) -> dict[str, Any]:
     """A SARIF 2.1.0 log: one error per attack that got through, one warning per tool that
-    was skipped, went untested or had attacks a rate limit or budget decided."""
+    was skipped, went untested or had attacks a rate limit or budget decided.
+
+    The run's one ``invocation`` carries the run's exit status (``exitCode``, as
+    :attr:`RedTeamReport.exit_code`), whether it was complete (``executionSuccessful`` is
+    false when a tool was skipped or untested, or a rate limit or budget decided attacks:
+    :attr:`RedTeamReport.incomplete`) and the report's warnings: what the attacks ran under
+    (no policy; a setting no door applies) as ``toolConfigurationNotifications``, the rest
+    (a definition skipped or read with a note) as ``toolExecutionNotifications``. SARIF
+    2.1.0's ``invocation`` requires ``executionSuccessful``, and a ``notification`` requires
+    ``message`` (https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json).
+    """
     results: list[dict[str, Any]] = []
     used: dict[str, tuple[str, str]] = {}
     for tool in report.tools:
@@ -711,8 +765,24 @@ def to_sarif(report: RedTeamReport, *, version: str, source: str) -> dict[str, A
         for rule_id, (family, text) in sorted(used.items())
     ]
     driver = {"name": "airlock red-team", "version": version, "rules": rules}
+    invocation: dict[str, Any] = {
+        "exitCode": report.exit_code,
+        "executionSuccessful": not report.incomplete,
+    }
+    for key, notes in (
+        (
+            "toolConfigurationNotifications",
+            [w for w in report.warnings if _is_configuration_note(w)],
+        ),
+        (
+            "toolExecutionNotifications",
+            [w for w in report.warnings if not _is_configuration_note(w)],
+        ),
+    ):
+        if notes:
+            invocation[key] = [{"level": "warning", "message": {"text": note}} for note in notes]
     return {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
-        "runs": [{"tool": {"driver": driver}, "results": results}],
+        "runs": [{"tool": {"driver": driver}, "invocations": [invocation], "results": results}],
     }

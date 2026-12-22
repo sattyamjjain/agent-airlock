@@ -43,7 +43,7 @@ from .._log import structlog
 from ..config import AirlockConfig
 from ..doors.engine import PolicySource
 from ..exceptions import AirlockError
-from ._engine_hooks import ToolCallGate, message
+from ._engine_hooks import ToolCallGate, message, tool_objects
 
 logger = structlog.get_logger("agent-airlock.integrations.microsoft_agent_framework")
 
@@ -190,6 +190,7 @@ class AirlockFunctionMiddleware:
             _arguments(context.arguments),
             tool_call_id=call_id if isinstance(call_id, str) else None,
             session_id=getattr(session, "session_id", None),
+            tags_from=tool_objects(function, "func"),
         )
         if verdict.decision != "allow":
             # No deferral is configured, so "ask" cannot come back; refused all the same.
@@ -283,6 +284,6 @@ class AirlockFunctionMiddleware:
         text = f"AIRLOCK_BLOCK: the result of '{tool}' could not be masked, so it is withheld"
         self._gate.record(
             tool, blocked=True, reason=text, block_reason="output_unreadable",
-            rule_id="output_withheld", session_id=session_id,
+            rule_id="output_withheld", session_id=session_id, ran=True,
         )  # fmt: skip
         return None, text

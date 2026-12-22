@@ -7,7 +7,7 @@ tool: ``airlock check`` (stdin to stdout), ``airlock serve`` (HTTP or a Unix soc
 """
 
 from .contract import ABSENT, ContractError, ToolContract
-from .engine import DecisionEngine, default_state_dir
+from .engine import DecisionEngine, DoorPolicyError, default_state_dir
 from .schema import CheckContext, CheckRequest, CheckTool, Verdict
 from .wire import DoorInputError, read_json
 
@@ -19,6 +19,7 @@ __all__ = [
     "ContractError",
     "DecisionEngine",
     "DoorInputError",
+    "DoorPolicyError",
     "ToolContract",
     "Verdict",
     "default_state_dir",

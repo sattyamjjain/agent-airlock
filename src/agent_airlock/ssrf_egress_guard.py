@@ -68,6 +68,7 @@ import ipaddress
 import itertools
 import re
 import socket
+import types
 from collections import UserString
 from collections.abc import (
     Callable,
@@ -684,10 +685,13 @@ class SSRFEgressGuard:
             :meth:`check_url` on the URL you fetch and pin that.
 
         Honest scope (1.3.8): a non-dict mapping that gives the same false answer from
-        every view, a ``SimpleNamespace`` or plain object, an ``Enum`` whose value is not a
-        ``str``, a generator or iterator, an ``array``, and a custom iterable that raises
-        are not read; a ``Sequence`` whose ``__getitem__`` raises ``SystemExit`` or
-        ``KeyboardInterrupt`` lets it propagate.
+        every view, an instance of any other class (a plain object, a ``__slots__`` object,
+        a client a host passes), an ``Enum`` whose value is not a ``str``, a generator or
+        iterator, an ``array``, and a custom iterable that raises are not read; a
+        ``Sequence`` whose ``__getitem__`` raises ``SystemExit`` or ``KeyboardInterrupt``
+        lets it propagate. Since 1.3.10 a ``SimpleNamespace`` (that class, not a subclass) is
+        read by its attributes (:func:`_namespace_attributes`); one that holds itself, or
+        past the walk's limits, is refused.
         """
         if args is None:
             return SSRFEgressDecision(allowed=True, verdict=SSRFEgressVerdict.ALLOW)
@@ -1132,7 +1136,7 @@ class _CandidateWalk:
             return None
         if dataclasses.is_dataclass(value) and not isinstance(value, type):
             return [(f.name, getattr(value, f.name)) for f in dataclasses.fields(value)]
-        return None
+        return _namespace_attributes(value)
 
     def _members(self, value: Iterable[object]) -> list[object]:
         """The items of a sequence, set or view, one past the budget at most (so one that
@@ -1170,6 +1174,24 @@ class _CandidateWalk:
                 read.add(id(item))
                 pairs[(id(None), id(item))] = (None, item)
         return list(pairs.values())
+
+
+def _namespace_attributes(value: object) -> list[tuple[str | None, object]] | None:
+    """A ``SimpleNamespace``'s attributes (1.3.10): its instance ``__dict__``, each value
+    under its attribute's name. None for any other object, a subclass of
+    ``SimpleNamespace`` included: an instance of another class is a host's (a logger, a
+    client, a tree with parent links), read by no other value gate either, so it stays
+    unread here, as in 1.3.9.
+
+    A ``__dict__`` that is not a ``dict`` raises ``TypeError``, which the walk refuses.
+    """
+    if type(value) is not types.SimpleNamespace:
+        return None
+    own = object.__getattribute__(value, "__dict__")
+    if type(own) is not dict:
+        raise TypeError("an instance __dict__ that is not a dict")
+    found = [(name if isinstance(name, str) else None, item) for name, item in own.items()]
+    return found or None
 
 
 def _field_names(value: object) -> tuple[str, ...]:

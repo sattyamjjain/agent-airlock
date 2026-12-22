@@ -469,9 +469,10 @@ class TestNothingChangesWithoutThem:
         (record,) = _records(tmp_path / "direct.jsonl")
         assert set(record) == PLAIN_KEYS
         # 0.13.0 appended shadow_refusals after the four attribution fields, 0.15.0
-        # the call's trace and span ids after that (set only for a traced call), and
-        # 0.18.3 the refusing guard's note (set only on a guard refusal that has one).
-        assert list(AuditRecord.__dataclass_fields__)[-8:] == [
+        # the call's trace and span ids after that (set only for a traced call),
+        # 0.18.3 the refusing guard's note (set only on a guard refusal that has one), and
+        # then the policy digest of a refusal a door audits itself.
+        assert list(AuditRecord.__dataclass_fields__)[-9:] == [
             "approvals",
             "tool_origin",
             "tool_definition_digest",
@@ -480,6 +481,7 @@ class TestNothingChangesWithoutThem:
             "trace_id",
             "span_id",
             "guard_note",
+            "policy_digest",
         ]
 
     def test_a_plain_decision_entry_has_none_of_the_keys(self, tmp_path: Path) -> None:

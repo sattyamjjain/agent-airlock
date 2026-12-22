@@ -8,7 +8,10 @@ or the command line could not be read.
 Each run is one process, so a setting that counts across calls (rate limits, sequence or
 run guards, amplification budgets, the effect guard) would reset on every call and never
 apply: such a policy is refused unless ``--stateless-ok`` says the caller knows. Use
-``airlock serve`` for those.
+``airlock serve`` for those. A policy that sets what every door refuses
+(``data_flow_policy``) is refused whatever the flags say (``DoorPolicyError``); one that
+sets ``capability_policy``, which no door applies either, is decided as usual, and stderr
+says once that it is not applied.
 """
 
 from __future__ import annotations
@@ -53,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from pydantic import ValidationError
 
-    from ..doors.engine import DecisionEngine
+    from ..doors.engine import DecisionEngine, DoorPolicyError, _refuse_unapplied
     from ..doors.wire import DoorInputError, logs_to_stderr, read_json, stateful_features
     from ..policy_file import PolicyFileError, load_policy_file
 
@@ -64,6 +67,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         loaded = load_policy_file(args.policy)
     except PolicyFileError as exc:
+        return _fail(str(exc))
+    try:
+        # First: no advice to use airlock serve for a policy serve refuses too.
+        _refuse_unapplied(loaded.policy, loaded.config)
+    except DoorPolicyError as exc:
         return _fail(str(exc))
     counted = stateful_features(loaded.policy)
     if counted and not args.stateless_ok:
@@ -76,7 +84,7 @@ def main(argv: list[str] | None = None) -> int:
         document = read_json(raw)
         engine = DecisionEngine(loaded.policy, config=loaded.config, agent_id=args.agent_id)
         verdict = engine.check(document)
-    except (DoorInputError, OSError) as exc:
+    except (DoorInputError, DoorPolicyError, OSError) as exc:
         return _fail(str(exc))
     except ValidationError as exc:
         return _fail(f"not an airlock.check/v1 request: {exc.errors()[0]['msg']}")

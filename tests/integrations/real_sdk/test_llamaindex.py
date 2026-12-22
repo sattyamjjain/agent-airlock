@@ -43,6 +43,7 @@ from agent_airlock import (
     UnknownArgsMode,
 )
 from agent_airlock.audit_summary import iter_audit_records
+from agent_airlock.capabilities import Capability, CapabilityPolicy, requires
 from agent_airlock.integrations.llamaindex import (
     AirlockLlamaIndexTools,
     LlamaIndexMissingError,
@@ -349,3 +350,46 @@ class TestMissingSdk:
         monkeypatch.setitem(sys.modules, "llama_index.core.tools", None)
         with pytest.raises(LlamaIndexMissingError, match=r"agent-airlock\[llama-index\]"):
             AirlockLlamaIndexTools(SecurityPolicy(allowed_tools=["*"]))
+
+
+@requires(Capability.PROCESS_SHELL)
+def run_shell(command: str) -> str:
+    """Run a command."""
+    RAN.append({"tool": "run_shell", "command": command})
+    return "ran"
+
+
+class TestTheRun:
+    """The run set around the agent, and the tool's own declarations, reach the decision."""
+
+    def test_a_halted_run_refuses_the_call(self, tmp_path: Path) -> None:
+        script = Script([("lookup", {"city": "Pune"})])
+        with AirlockContext(agent_id="planner") as run:
+            run.halt("operator stop")
+            _run(script, _guard(tmp_path).wrap_tools([lookup]))
+        assert RAN == []
+        assert "was halted" in script.results[0]
+
+    def test_the_tools_declarations_apply(self, tmp_path: Path) -> None:
+        script = Script([("run_shell", {"command": "ls"})])
+        _run(
+            script,
+            _guard(
+                tmp_path,
+                SecurityPolicy(
+                    allowed_tools=["*"],
+                    capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL),
+                ),
+            ).wrap_tools([run_shell]),
+        )
+        assert RAN == []
+        assert "capabilit" in script.results[0]
+
+    def test_the_tools_declarations_apply_to_a_direct_call(self, tmp_path: Path) -> None:
+        policy = SecurityPolicy(
+            allowed_tools=["*"], capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL)
+        )
+        (guarded,) = _guard(tmp_path, policy).wrap_tools([run_shell])
+        output = guarded.call(command="ls")
+        assert RAN == [] and output.is_error
+        assert "capabilit" in str(output.content)

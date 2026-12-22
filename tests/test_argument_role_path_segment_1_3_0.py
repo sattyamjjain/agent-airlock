@@ -334,7 +334,8 @@ class TestTheFirstReview:
         assert roles_of(_relax_injected_params(download)) == {"attachment_id": "path_segment"}
 
     def test_a_langgraph_tool_s_function_roles_are_read(self) -> None:
-        from agent_airlock.integrations.langgraph import _tool_roles
+        from agent_airlock.integrations.langgraph import _Gate
+        from agent_airlock.roles import roles_of
 
         @argument_roles(attachment_id="path_segment")
         def download(attachment_id: str) -> str:
@@ -344,7 +345,9 @@ class TestTheFirstReview:
             func = download
             coroutine = None
 
-        assert _tool_roles(Tool()) == {"attachment_id": "path_segment"}
+        gate = _Gate(SecurityPolicy(allowed_tools=["*"]), None, None)
+        guarded, _ = gate._guarded(Tool(), "download", is_async=False)
+        assert roles_of(guarded) == {"attachment_id": "path_segment"}
 
     @pytest.mark.parametrize(
         "value",

@@ -267,6 +267,8 @@ class TestASecondReview:
             f'schema_version = 1\nallowed_tools = ["*"]\n\n[airlock.filesystem]\n'
             f'allowed_roots = ["{work}"]\ndeny_patterns = ["*.txt"]\n'
         )
+        # 1.3.10: a save written in place a moment ago loads once it settles, one check on
+        assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 0
         assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 2
 
     def test_a_pinned_tools_relative_path_is_read_where_the_host_is(self, tmp_path: Path) -> None:

@@ -2072,10 +2072,12 @@ class OIDCPublishWindowGuard:
         :class:`~agent_airlock.shell_command_policy.ShellCommandPolicy` reads it; a list of
         strings is one argv. A ``command`` that is a bare program beside an ``args`` list
         (an MCP server launch, ``{"command": "npx", "args": ["-y", "x"]}``) is read as
-        ``[command, *args]``. Each spec takes the path a ``package`` argument takes, read in
-        the registry its installer names (``pip install x`` is PyPI): ``installs_from``
-        decides only what a bare ``package`` name means, so a guard set to ``"pypi"`` still
-        judges ``npm i x``, as it judges ``{"package": "x@1.0"}``.
+        ``[command, *args]``; (1.3.10) any other ``command`` beside one is read as a line and
+        as ``[command, *args]`` (``C:\\Python312\\python.exe``, a path with a space), since a
+        launch starts its program with no shell. Each spec takes the path a ``package``
+        argument takes, read in the registry its installer names (``pip install x`` is
+        PyPI): ``installs_from`` decides only what a bare ``package`` name means, so a guard
+        set to ``"pypi"`` still judges ``npm i x``, as it judges ``{"package": "x@1.0"}``.
         """
         for field_name in _COMMAND_FIELDS:
             value = args.get(field_name)
@@ -2112,19 +2114,25 @@ class OIDCPublishWindowGuard:
             except UnicodeDecodeError:
                 return self._deny_uninspectable(field_name, "bytes that are not UTF-8")
         command: str | list[str]
+        launched: list[str] = []
         if isinstance(value, str):
             if not value.strip():
                 return []
             command = value
             if _is_str_list(launch) and _BARE_PROGRAM_RE.fullmatch(value.strip()):
                 command = [value.strip(), *launch]
+            elif _is_str_list(launch):
+                # (1.3.10) a launch starts its program with no shell: a path the line would
+                # split or unescape (`C:\Python312\python.exe`) is read with its args too
+                launched = [value.strip(), *launch]
         elif _is_str_list(value):
             command = list(value)
         else:
             return self._deny_uninspectable(field_name, self._shape(value))
         try:
             # strict (1.2.1): a further reading that fails is a line the guard cannot follow
-            return _innermost_argvs(command, strict=True)
+            found = _innermost_argvs(command, strict=True)
+            return found + (_innermost_argvs(launched, strict=True) if launched else [])
         except _Unanalyzable as why:
             return self._deny_uninspectable(
                 field_name, f"a command the guard cannot follow ({why})"

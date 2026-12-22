@@ -115,7 +115,9 @@ def guard_sdk_tool(tool: Any, *, policy: SecurityPolicy | None = None) -> Any:
     if already_guarded(tool.handler, policy, tool=tool.name):
         return tool
     fields, open_ended = _schema_fields(tool.input_schema, name=tool.name)
-    proxy = _spread_proxy(tool.handler, name=tool.name, fields=fields, open_ended=open_ended)
+    proxy = _spread_proxy(
+        tool.handler, name=tool.name, fields=fields, open_ended=open_ended, tool=tool
+    )
     _adopt_schema_roles(proxy, tool.input_schema, name=tool.name)
     airlocked: Any = (Airlock(policy=policy) if policy is not None else Airlock())(proxy)
 
@@ -153,8 +155,10 @@ def _spread_proxy(
     name: str,
     fields: dict[str, _Field],
     open_ended: bool,
+    tool: Any = None,
 ) -> Callable[..., Any]:
-    """An async proxy taking the declared keys as keyword arguments and calling ``handler``."""
+    """An async proxy taking the declared keys as keyword arguments and calling ``handler``,
+    carrying every declaration ``handler`` and ``tool`` hold (``_tool_proxy._adopt_identity``)."""
 
     async def proxy(**kwargs: Any) -> Any:
         args = {key: value for key, value in kwargs.items() if value is not _ABSENT}
@@ -183,6 +187,7 @@ def _spread_proxy(
         name=name,
         signature=inspect.Signature(parameters),
         annotations=annotations,
+        tool=tool,
     )
     return proxy
 

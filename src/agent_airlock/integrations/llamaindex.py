@@ -54,7 +54,7 @@ from .._log import structlog
 from ..config import AirlockConfig
 from ..doors.engine import PolicySource
 from ..exceptions import AirlockError
-from ._engine_hooks import ToolCallGate, message
+from ._engine_hooks import ToolCallGate, message, tool_objects
 
 logger = structlog.get_logger("agent-airlock.integrations.llamaindex")
 
@@ -234,10 +234,17 @@ class AirlockLlamaIndexTools:
     # -- the decision -------------------------------------------------------------------
 
     def _decide(
-        self, name: str, schema: Mapping[str, Any] | None, arguments: Mapping[str, Any]
+        self,
+        name: str,
+        schema: Mapping[str, Any] | None,
+        arguments: Mapping[str, Any],
+        tool: Any = None,
     ) -> tuple[dict[str, Any] | None, str | None]:
-        """``(arguments to run with, None)`` or ``(None, the refusal the LLM reads)``."""
-        verdict = self._gate.check(name, schema, arguments)
+        """``(arguments to run with, None)`` or ``(None, the refusal the LLM reads)``;
+        ``tool`` is the inner tool, whose and whose function's declarations apply."""
+        verdict = self._gate.check(
+            name, schema, arguments, tags_from=tool_objects(tool, "_real_fn", "fn")
+        )
         if verdict.decision != "allow":
             # No deferral is configured, so "ask" cannot come back; refused all the same.
             logger.info("llamaindex_call_refused", tool=name, decision=verdict.decision)
@@ -370,7 +377,7 @@ class _GuardedTool:
         name, schema, arguments, positional, refusal = self._airlock_prepare(args, kwargs)
         if refusal is not None:
             return None, refusal, arguments
-        admitted, refusal = owner._decide(name, schema, arguments)
+        admitted, refusal = owner._decide(name, schema, arguments, self._airlock_inner)
         if admitted is None:
             return None, refusal, arguments
         if positional is not None:
@@ -387,7 +394,9 @@ class _GuardedTool:
         name, schema, arguments, positional, refusal = self._airlock_prepare(args, kwargs)
         if refusal is not None:
             return None, refusal, arguments
-        admitted, refusal = await asyncio.to_thread(owner._decide, name, schema, arguments)
+        admitted, refusal = await asyncio.to_thread(
+            owner._decide, name, schema, arguments, self._airlock_inner
+        )
         if admitted is None:
             return None, refusal, arguments
         inner = _sdk()[4](self._airlock_inner)
@@ -462,7 +471,7 @@ class _GuardedFunctionTool(_GuardedTool):
         host, refusal = self._airlock_split(arguments)
         if refusal is not None:
             return None, refusal, arguments
-        admitted, refusal = owner._decide(name, schema, arguments)
+        admitted, refusal = owner._decide(name, schema, arguments, self._airlock_inner)
         if admitted is None:
             return None, refusal, arguments
         output = self._airlock_inner.call(**admitted, **host)
@@ -479,7 +488,9 @@ class _GuardedFunctionTool(_GuardedTool):
         host, refusal = self._airlock_split(arguments)
         if refusal is not None:
             return None, refusal, arguments
-        admitted, refusal = await asyncio.to_thread(owner._decide, name, schema, arguments)
+        admitted, refusal = await asyncio.to_thread(
+            owner._decide, name, schema, arguments, self._airlock_inner
+        )
         if admitted is None:
             return None, refusal, arguments
         output = await self._airlock_inner.acall(**admitted, **host)

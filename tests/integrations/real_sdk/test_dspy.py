@@ -30,6 +30,7 @@ from agent_airlock import (
     UnknownArgsMode,
 )
 from agent_airlock.audit_summary import iter_audit_records
+from agent_airlock.capabilities import Capability, CapabilityPolicy, requires
 from agent_airlock.integrations.dspy import (
     AirlockDSPyTools,
     DSPyMissingError,
@@ -249,3 +250,34 @@ class TestMissingSdk:
         monkeypatch.setitem(sys.modules, "dspy", None)
         with pytest.raises(DSPyMissingError, match=r"agent-airlock\[dspy\]"):
             AirlockDSPyTools(SecurityPolicy(allowed_tools=["*"]))
+
+
+@requires(Capability.PROCESS_SHELL)
+def run_shell(command: str) -> str:
+    """Run a command."""
+    RAN.append({"tool": "run_shell", "command": command})
+    return "ran"
+
+
+class TestTheRun:
+    """The run set around the program, and the tool's own declarations, reach the decision."""
+
+    def test_a_halted_run_refuses_the_call(self, tmp_path: Path) -> None:
+        guard = _guard(tmp_path)
+        with AirlockContext(agent_id="planner") as run:
+            run.halt("operator stop")
+            (result,) = _run(guard.wrap_tools([lookup]), [("lookup", {"city": "Pune"})])
+        assert RAN == [] and result.is_error
+        assert "was halted" in result.value
+
+    def test_the_tools_declarations_apply(self, tmp_path: Path) -> None:
+        guard = _guard(
+            tmp_path,
+            SecurityPolicy(
+                allowed_tools=["*"],
+                capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL),
+            ),
+        )
+        (result,) = _run(guard.wrap_tools([run_shell]), [("run_shell", {"command": "ls"})])
+        assert RAN == [] and result.is_error
+        assert "capabilit" in result.value

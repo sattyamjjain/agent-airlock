@@ -46,11 +46,11 @@ from typing import Any, Literal
 
 from .._log import structlog
 from ..config import AirlockConfig
-from ..context import AirlockContext, get_current_context
+from ..context import AirlockContext
 from ..doors.engine import PolicySource
 from ..exceptions import AirlockError
 from ..policy import SecurityPolicy
-from ._engine_hooks import ToolCallGate, approved, message
+from ._engine_hooks import ToolCallGate, approved, message, tool_objects
 
 logger = structlog.get_logger("agent-airlock.integrations.strands_agents")
 
@@ -205,8 +205,8 @@ class AirlockStrandsHooks:
     # -- runs ---------------------------------------------------------------------------
 
     def _start_run(self, event: Any) -> None:
-        ambient = get_current_context()
-        if ambient is not None and ambient.session_id:
+        host = self._gate.host_run()
+        if host is not None and host.session_id:
             return  # the host named the run; its state is the host's to drop
         with self._lock:
             # A run an interrupt or a hook's resume paused is the same run when it goes on.
@@ -222,6 +222,7 @@ class AirlockStrandsHooks:
             key = self._runs.pop(id(event.agent), None)
         if key is None:
             return
+        self._gate.end_run(key)
         try:
             policy: SecurityPolicy | None
             if isinstance(self._policy, SecurityPolicy):
@@ -247,12 +248,16 @@ class AirlockStrandsHooks:
         name = str(tool_use.get("name", ""))
         use_id = tool_use.get("toolUseId")
         session = self._run_key(event.agent)
+        with self._lock:  # a call asked about before: this check is the interrupt's resume
+            resumed = isinstance(use_id, str) and use_id in self._asked
         verdict = self._gate.check(
             name,
             _input_schema(event.selected_tool),
             tool_use.get("input", {}),
             tool_call_id=use_id,
             session_id=session,
+            tags_from=tool_objects(event.selected_tool, "_tool_func"),
+            resumed=resumed,
         )
         if verdict.decision == "deny":
             event.cancel_tool = message(verdict)
@@ -288,6 +293,7 @@ class AirlockStrandsHooks:
                     name, blocked=True, reason=text, block_reason="escalation_denied",
                     rule_id="approval_binding", session_id=session, approver=_APPROVER,
                 )  # fmt: skip
+                self._gate.withdraw(use_id, session)  # it never runs
                 event.cancel_tool = text
                 return
             if not approved(answer):
@@ -296,6 +302,7 @@ class AirlockStrandsHooks:
                     name, blocked=True, reason=text, block_reason="escalation_denied",
                     rule_id="person_refused", session_id=session, approver=_APPROVER,
                 )  # fmt: skip
+                self._gate.withdraw(use_id, session)  # it never runs
                 event.cancel_tool = text
                 return
             self._gate.record(

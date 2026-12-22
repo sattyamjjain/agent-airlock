@@ -56,6 +56,7 @@ import functools
 import inspect
 import math
 import numbers
+import os
 import re
 import threading
 import time
@@ -76,8 +77,6 @@ from os import PathLike
 from pathlib import Path, PurePath
 from types import MappingProxyType
 from typing import Any, Literal, ParamSpec, TypeVar, overload
-from urllib.parse import urlparse
-from urllib.request import url2pathname
 
 from pydantic import BaseModel, ValidationError
 
@@ -98,6 +97,15 @@ from ._arg_walk import (
     url_text,
     without_arguments,
     without_injected,
+)
+from ._base_dir import (
+    BaseDirectory,
+    current_base,
+    file_uri_paths,
+    file_uri_prose,
+    names_a_local_entry,
+    path_texts,
+    remembering_entries,
 )
 from ._coro import is_coroutine_function
 from ._log import structlog
@@ -923,7 +931,9 @@ def _looks_like_path(key: str, value: Any) -> bool:
     Uses heuristics based on:
     - Parameter name patterns
     - Value patterns (absolute, drive-rooted, home-relative or traversing shape, path
-      separators, common file extensions)
+      separators, common file extensions), read since 1.3.10 in each text a host may read
+      the value as (``_base_dir.path_texts``: trimmed of whitespace and U+FEFF, prepared
+      as a WHATWG URL parser prepares one), so ``\ufeff/etc/passwd`` is a path
     """
     if not isinstance(value, str):
         return False
@@ -932,20 +942,25 @@ def _looks_like_path(key: str, value: Any) -> bool:
     if key.lower() in PATH_PARAM_NAMES:
         return True
 
-    # Check value patterns
+    return any(_shaped_like_a_path(form) for form in path_texts(value))
+
+
+def _shaped_like_a_path(value: str) -> bool:
+    """:func:`_looks_like_path`'s value patterns, for one text."""
     value_lower = value.lower()
 
     # Absolute, drive-rooted, home-relative or parent-traversing by shape: the test the
     # nested walk applies. Until 0.10.26 only the first two were read here, so a bare
     # ``~`` or ``..`` under a parameter not named like a path had no separator to match
     # and never reached the filesystem gate, while the same value inside a list did.
-    if _is_absolute_or_escaping(value):
+    if _absolute_or_escaping_text(value.strip()):
         return True
 
     # Relative paths with separators
     if "/" in value or "\\" in value:
-        # Exclude URLs
-        return "://" not in value
+        # Exclude URLs, but (1.3.10) not a string whose first part names an entry where the
+        # tool opens it: ``xy://creds`` opens ``xy:/creds`` beside a directory ``xy:``
+        return "://" not in value or names_a_local_entry(value) is True
 
     # Common file extensions
     return any(
@@ -998,7 +1013,6 @@ def _looks_like_url(key: str, value: Any) -> bool:
 # clients accept `HTTP://` and a leading space, and `file://` or `gopher://` reach a host or
 # a file just as surely; deny-by-default reads them all.
 _URL_SCHEME_PREFIX = re.compile(r"\s*[A-Za-z][A-Za-z0-9+.\-]*://")
-_FILE_URI_PREFIX = re.compile(r"\s*file:", re.IGNORECASE)
 _DRIVE_PATH = re.compile(r"[A-Za-z]:[\\/]")
 # Home-relative by shape: a bare `~`, `~/...` or `~user/...` (a separator after the name).
 # Not `~5` or `~ 10 minutes`: approximations in free text are not paths.
@@ -1006,17 +1020,13 @@ _HOME_RELATIVE = re.compile(r"~(?:[A-Za-z0-9._-]*[\\/]|$)")
 _PATH_EXTENSIONS = (".txt", ".json", ".yaml", ".yml", ".env", ".py")
 
 
-def _file_uri_path(value: str) -> str | None:
-    """The path a ``file:`` URI names (``file:///etc/passwd`` -> ``/etc/passwd``), else None."""
-    if _FILE_URI_PREFIX.match(value) is None:
-        return None
-    parsed = urlparse(value.strip())
-    return url2pathname(parsed.path) or "/"
-
-
 def _is_absolute_or_escaping(value: str) -> bool:
-    """An absolute, drive-rooted, home-relative or parent-traversing path, by its shape."""
-    stripped = value.strip()
+    """An absolute, drive-rooted, home-relative or parent-traversing path, by its shape, in
+    any text a host may read it as (1.3.10, ``_base_dir.path_texts``)."""
+    return any(_absolute_or_escaping_text(form.strip()) for form in path_texts(value))
+
+
+def _absolute_or_escaping_text(stripped: str) -> bool:
     return (
         stripped.startswith(("/", "\\"))
         or _HOME_RELATIVE.match(stripped) is not None
@@ -1027,62 +1037,130 @@ def _is_absolute_or_escaping(value: str) -> bool:
     )
 
 
-def _looks_like_nested_path(key: str, value: str) -> bool:
+def _looks_like_nested_path(key: str, value: str, nearest: str | None = None) -> bool:
     """Whether a string inside a container (or a mapping key) is a filesystem path.
 
     Stricter than :func:`_looks_like_path`, which still decides top-level arguments: a
     nested string is a path when its shape is absolute, home-relative or traversing, or
     when it sits under a path-named key and has a separator or a file extension, or when
     it has both a separator and a file extension. A MIME type (``application/json``),
-    ``and/or`` in prose, or a bare word under ``source`` is not.
+    ``and/or`` in prose, or a bare word under ``source`` is not. Since 1.3.10 each test
+    reads every text a host may read the value as (``_base_dir.path_texts``). ``nearest``
+    (1.3.10): the key nearest the value, when ``key`` is another (:func:`_nested_key`).
     """
     if _is_absolute_or_escaping(value):
         return True
+    return any(_nested_path_text(key, form, nearest) for form in path_texts(value))
+
+
+def _nested_path_text(key: str, value: str, nearest: str | None = None) -> bool:
+    """:func:`_looks_like_nested_path`'s separator and extension tests, for one text (1.3.10:
+    each text a host may read the value as). A string holding ``://`` whose first part names
+    no entry where the tool opens it (``_base_dir.names_a_local_entry``) is a URL; one whose
+    first part does meets these tests as any other string does. Where a door has nothing to
+    look in (its host named no directory), it is a path under a path-named key nearest it
+    (``nearest``, else ``key``), which step 3 refuses as relative, and a URL under any other:
+    ``{"source": {"url": "https://..."}}`` is a URL, ``{"files": ["xy://c"]}`` a path. In
+    process, where nothing can be looked in only because this process may not search its
+    working directory, it is a URL: no tool opens a relative path there either."""
+    path_key = key.lower() in PATH_PARAM_NAMES
+    if "://" in value:
+        entry = names_a_local_entry(value)
+        if not entry:
+            named = key if nearest is None else nearest
+            door = current_base() is not None
+            return entry is None and door and named.lower() in PATH_PARAM_NAMES
     has_separator = "/" in value or "\\" in value
     has_extension = value.lower().endswith(_PATH_EXTENSIONS)
-    if key.lower() in PATH_PARAM_NAMES:
-        return (has_separator or has_extension) and "://" not in value
-    return has_separator and has_extension and "://" not in value
+    if path_key:
+        return has_separator or has_extension
+    return has_separator and has_extension
+
+
+def _prose(item: ArgumentValue, role: str | None, text: str) -> bool:
+    """(1.3.10) Whether step 3 reads ``text``, a string that starts with ``file:`` followed
+    by whitespace (``_base_dir.file_uri_prose``), as prose: in an argument with no ``path``
+    role, under no path-named key (the argument's own name, or the key nearest the value).
+    A path argument's ``file:`` text is read as a URI whatever follows the scheme."""
+    if role == "path" or item.key.lower() in PATH_PARAM_NAMES:
+        return False
+    return item.argument.lower() not in PATH_PARAM_NAMES and file_uri_prose(text)
 
 
 def _filesystem_path(item: ArgumentValue, role: str | None = None) -> str | None:
-    """The filesystem path one argument value names, or None when it names none.
+    """The filesystem path one argument value names, or None when it names none
+    (:func:`_path_and_text`).
+
+    Raises:
+        UnreadableFileURI: A ``file:`` URI that names no single absolute path.
+    """
+    found = _path_and_text(item, role)
+    return None if found is None else found[0]
+
+
+def _path_and_text(item: ArgumentValue, role: str | None = None) -> tuple[str, str] | None:
+    """The filesystem path one argument value names and the text it was read from, or None
+    when it names none.
 
     An ``os.PathLike`` always names one, and so does a ``file:`` URI, as a string or as a
     URL object (pydantic ``FileUrl`` / ``AnyUrl``, ``urllib.parse`` results); until
     0.10.28 a URL object never did, so ``FileUrl("file:///etc/shadow")`` skipped this gate.
     A URL object of any other scheme names no path; step 5 reads it as a URL. A top-level
     string does when :func:`_looks_like_path` says so (unchanged); a nested string or a
-    mapping key when :func:`_looks_like_nested_path` does. A ``path`` role makes a
-    top-level string one whatever its shape; ``free_text`` or ``command`` means none
+    mapping key when :func:`_looks_like_nested_path` does. A ``path`` role makes the
+    argument's string one whatever its shape, and (1.3.10) each string item of it reached
+    through sequences and sets alone (``["xy://creds"]``); a mapping key in it, and a
+    string under an object's property (``mode``, ``label``), is read by the nested rule as
+    under a path-named key. ``free_text`` or ``command`` means none
     (``roles.py``, 0.14.0). Bytes are read by :func:`_bytes_paths`, not here. Since 1.3.7
     a string is read by its own text (``str.__str__``), whatever a subclass's methods say,
     and a string or key nested anywhere in a path-named argument is read as one under a
-    path-named key (``files={"x": ".env"}``).
+    path-named key (``files={"x": ".env"}``). Since 1.3.10 a ``file:`` URI is any value
+    some text a host reads it as is one (``_base_dir.file_uri_paths``), its path the first
+    path it names.
+
+    Raises:
+        UnreadableFileURI: A ``file:`` URI that names no single absolute path.
     """
     value = item.value
     if role in ("free_text", "command"):
         return None  # 0.14.0: text the tool stores or a command line, not a path
     if isinstance(value, str):
         value = str.__str__(value)  # (1.3.7) its own text, whatever a subclass overrides
-    if role == "path" and item.depth == 0 and not item.is_key and isinstance(value, str):
-        return value
+    if role == "path" and not item.is_key and not item.in_object and isinstance(value, str):
+        return value, value
     pathlike = path_text(value)
     if pathlike is not None:
-        return str.__str__(pathlike)
+        return str.__str__(pathlike), str.__str__(pathlike)
     url = url_text(value)
-    if url is not None:
-        return _file_uri_path(str.__str__(url))
-    if not isinstance(value, str):
+    text = str.__str__(url) if url is not None else value
+    if not isinstance(text, str):
         return None
-    file_path = _file_uri_path(value)
-    if file_path is not None:
-        return file_path
+    uris = None if url is None and _prose(item, role, text) else file_uri_paths(text)
+    if uris is not None:
+        return uris[0], text
+    if url is not None:
+        return None
     if item.depth == 0:  # a top-level argument, or (1.3.7) an argument's own name
-        return value if _looks_like_path(item.key, value) else None
-    # (1.3.7) in a path-named argument, whatever the key nearest it
-    named = item.argument if item.argument.lower() in PATH_PARAM_NAMES else item.key
-    return value if _looks_like_nested_path(named, value) else None
+        return (text, text) if _looks_like_path(item.key, text) else None
+    shaped = _looks_like_nested_path(_nested_key(item, role), text, _nearest_key(item, role))
+    return (text, text) if shaped else None
+
+
+def _nested_key(item: ArgumentValue, role: str | None) -> str:
+    """The key a nested value or mapping key is read under: (1.3.7) in a path-named
+    argument that argument's name, whatever the key nearest it; (1.3.10) under a ``path``
+    role a path-named key; else the key nearest it."""
+    if role == "path":
+        return "path"
+    return item.argument if item.argument.lower() in PATH_PARAM_NAMES else item.key
+
+
+def _nearest_key(item: ArgumentValue, role: str | None) -> str:
+    """(1.3.10) The key nearest a nested value (a list's items keep the list's name), which
+    decides a string holding ``://`` where nothing can be looked in; under a ``path`` role
+    a path-named key."""
+    return "path" if role == "path" else item.key
 
 
 class _UnreadableBytes(Exception):
@@ -1119,33 +1197,39 @@ def _bytes_readings(value: bytes | bytearray | memoryview) -> tuple[bytes, ...]:
     return (exact,) if told == exact else (exact, told)
 
 
-def _bytes_name_a_path(item: ArgumentValue) -> bool:
+def _bytes_name_a_path(item: ArgumentValue, role: str | None = None) -> bool:
     """Whether bytes at ``item`` are read as a path (1.3.7): under a path-named key, the
     argument's own at the top level, and nested ones by the key they sit under as a string
-    nested there is (in a path-named argument, whatever the key nearest them). Bytes
-    anywhere else are content, an upload's ``data=b"..."``, and are not read, as in 1.3.5."""
+    nested there is (in a path-named argument, whatever the key nearest them), and (1.3.10)
+    anywhere in an argument with a ``path`` role. Bytes anywhere else are content, an
+    upload's ``data=b"..."``, and are not read, as in 1.3.5."""
+    if role == "path":
+        return True
     if item.depth == 0:
         return item.key.lower() in PATH_PARAM_NAMES
-    named = item.argument if item.argument.lower() in PATH_PARAM_NAMES else item.key
-    return named.lower() in PATH_PARAM_NAMES
+    return _nested_key(item, role).lower() in PATH_PARAM_NAMES
 
 
-def _bytes_paths(item: ArgumentValue, role: str | None) -> tuple[str, ...]:
-    """The paths a bytes value at ``item`` names (1.3.7): each of its
+def _bytes_paths(item: ArgumentValue, role: str | None) -> tuple[tuple[str, str], ...]:
+    """The paths a bytes value at ``item`` names (1.3.7), each with the text it was read
+    from (1.3.10): each of its
     :func:`_bytes_readings` read as text (:func:`_bytes_text`) and shaped as a path where a
     string there would be. An ``os.PathLike`` bytes subclass always names one, also as
     ``os.fspath`` gives it (as 1.3.5 read it). A subclass's own reading is tried under any
     key (1.3.5 called ``bytes()`` on every bytes value), and a released view is read only
-    where bytes name a path.
+    where bytes name a path. (1.3.10) Under a ``path`` role bytes are read as a string
+    there is (:func:`_path_and_text`): the argument's, or an item of it, as a path whatever
+    its shape; a mapping key and an object's property by the nested rule.
 
     Raises:
         _UnreadableBytes: A reading the value needs failed.
+        UnreadableFileURI: (1.3.10) A ``file:`` URI that names no single absolute path.
     """
     if role in ("free_text", "command"):
         return ()
     value = item.value
     pathlike = isinstance(value, PathLike)
-    named = _bytes_name_a_path(item)
+    named = _bytes_name_a_path(item, role)
     if not named and not pathlike and type(value) in _BYTES_TYPES:
         return ()  # content, read by nothing here (1.3.5 read none of it as a path)
     readings = _bytes_readings(value)
@@ -1155,28 +1239,39 @@ def _bytes_paths(item: ArgumentValue, role: str | None) -> tuple[str, ...]:
             told = path_text(value)
         except Exception as e:  # noqa: BLE001 - 1.3.5 raised here: a value it cannot read
             raise _UnreadableBytes(type(e).__name__) from e
-        return tuple(dict.fromkeys([*texts, *([str.__str__(told)] if told is not None else [])]))
+        named_texts = [*texts, *([str.__str__(told)] if told is not None else [])]
+        return tuple((text, text) for text in dict.fromkeys(named_texts))
     if not named:
         return ()  # read only to see that it can be: 1.3.5 called bytes() on it
-    # a ``file:`` URI names its path, as a string's does
-    uris = [uri for uri in map(_file_uri_path, texts) if uri is not None]
-    texts = [text for text in texts if _file_uri_path(text) is None]
-    if item.depth == 0:
-        shaped = [text for text in texts if _looks_like_path(item.key, text)]
-    else:
-        key = item.argument if item.argument.lower() in PATH_PARAM_NAMES else item.key
-        shaped = [text for text in texts if _looks_like_nested_path(key, text)]
-    return tuple(dict.fromkeys([*uris, *shaped]))
+    # a ``file:`` URI names its path, as a string's does (1.3.10: in any text a host reads)
+    found: list[tuple[str, str]] = []
+    key = _nested_key(item, role)
+    # (1.3.10) as a string there: a path whatever its shape (its URI read as its other form)
+    every = role == "path" and not item.is_key and not item.in_object
+    for text in texts:
+        if every:
+            found.append((text, text))
+            continue
+        uris = file_uri_paths(text)
+        if uris is not None:
+            found.append((uris[0], text))
+            continue
+        shaped = _looks_like_path(item.key, text) if item.depth == 0 else None
+        nested = shaped is None and _looks_like_nested_path(key, text, _nearest_key(item, role))
+        if shaped or nested:
+            found.append((text, text))
+    return tuple(dict.fromkeys(found))
 
 
-def _bytes_word(item: ArgumentValue, text: str) -> bool:
+def _bytes_word(item: ArgumentValue, text: str, role: str | None = None) -> bool:
     """Whether ``item`` holds bytes that are not shaped like a path (1.3.7): no absolute,
     home-relative or traversing shape, no separator and no file extension. Such bytes may
     be what a tool stores, an upload's ``file=b"hello world"``, so step 3 reads them
     against the deny rules (a pattern, where a link leads) but not against the allowed
     roots. Every bytes value 1.3.5 read as a path (under a path-named key, absolute or
-    escaping) is shaped, so it still meets the roots."""
-    if not isinstance(item.value, (bytes, bytearray, memoryview)):
+    escaping) is shaped, so it still meets the roots, and (1.3.10) so do bytes under a
+    ``path`` role, which declares them a path."""
+    if role == "path" or not isinstance(item.value, (bytes, bytearray, memoryview)):
         return False
     return not _looks_like_path("", text)
 
@@ -1227,18 +1322,82 @@ def _with_argument_names(
         yield item, role_for(item, roles)
 
 
+#: (1.3.10) An ``http`` or ``https`` URL, which ``bind_resolved_paths`` passes as given.
+_WEB_URL = re.compile(r"[\x00-\x20]*https?://", re.IGNORECASE)
+
+
 def _bound_path_value(value: Any, path: str, resolved: Path) -> Any:
     """What ``FilesystemPolicy(bind_resolved_paths=True)`` hands the tool for ``value``.
 
     A plain path string becomes the absolute path it resolved to, a ``pathlib`` path the
     same, in its own class. None (passed as given): a ``file:`` URI, whose string is not
-    the path, and any other ``os.PathLike``, whose type cannot be rebuilt.
+    the path, any other ``os.PathLike``, whose type cannot be rebuilt, and (1.3.10) an
+    ``http`` or ``https`` URL in any text a host reads it as (``_base_dir.path_texts``,
+    ``\ufeffhttps://`` among them), read as a path only beside a directory so named: the
+    tool gets the URL. A string of another scheme so read is bound.
     """
     if isinstance(value, str):
+        if any(_WEB_URL.match(form) for form in path_texts(value)):
+            return None
         return str(resolved) if str.__eq__(value, path) is True else None
     if isinstance(value, PurePath):
         return type(value)(resolved)
     return None
+
+
+def _path_base(path: str, base: BaseDirectory | None) -> str | None:
+    """The directory step 3 reads ``path`` under (1.3.10): the call's base directory, or
+    None for this process's working directory (no base directory set, or an absolute
+    path).
+
+    Raises:
+        PathValidationError: ``path`` is relative (a ``~`` path's literal form included)
+            and the call's host named no directory to read it under (``relative_path``).
+    """
+    if base is None:
+        return None
+    if base.path:
+        return base.path
+    if os.path.isabs(path):
+        return None
+    raise PathValidationError(
+        "Path is relative, and the call names no absolute working directory to read it from",
+        path,
+        "relative_path",
+    )
+
+
+def _other_forms(path: str, sent: str, *, prose: bool = False) -> tuple[str, ...]:
+    """(1.3.10) The other places a tool may open the value ``sent``, which step 3 read as
+    ``path`` (step 3 reads them all), built from ``sent`` as the host sent it, so an empty
+    or odd ``file:`` URI is refused, never dropped: ``sent`` read as a path, when ``path``
+    is ``sent`` itself, as each text a host reads it as (``_base_dir.path_texts``: trimmed,
+    prepared as a WHATWG URL parser prepares one); and each path a ``file:`` URI among them
+    names (``_base_dir.file_uri_paths``), and its own texts. Each is read as step 3 reads
+    ``path`` itself: a relative one under the call's base directory. ``prose`` text
+    (:func:`_prose`) is read as written only.
+
+    Raises:
+        UnreadableFileURI: A ``file:`` URI that names no single absolute path.
+    """
+    uris = () if prose else (file_uri_paths(sent) or ())
+    forms = [*(path_texts(sent) if path == sent else (path,)), *uris]
+    found = dict.fromkeys(text for form in forms for text in path_texts(form))
+    found.pop(path, None)
+    found.pop("", None)
+    return tuple(found)
+
+
+def _opened_as_sent(path: str, resolved: Path, directory: str | None) -> bool:
+    """Whether a relative ``path`` read under ``directory`` resolved to the very place its
+    host opens it as sent (1.3.10): ``bind_resolved_paths`` then leaves it as sent. A ``~``
+    path never is, since a tool may open it in the home directory instead."""
+    return (
+        directory is not None
+        and not os.path.isabs(path)
+        and not path.lstrip().startswith("~")
+        and str(resolved) == os.path.join(directory, path)
+    )
 
 
 class _GatedKwargs(dict[str, Any]):
@@ -2286,7 +2445,15 @@ def _inherit_ambient_identity(context: AirlockContext[Any]) -> None:
     calls: the per-run amplification ledger and the session-keyed guards folded every
     such run into one anonymous key.
     """
-    ambient = get_current_context()
+    inherit_identity_from(context, get_current_context())
+
+
+def inherit_identity_from(
+    context: AirlockContext[Any], ambient: AirlockContext[Any] | None
+) -> None:
+    """:func:`_inherit_ambient_identity` from a given context set around the call: also run by
+    ``DecisionEngine`` for an in-process adapter, which decides a call under the context its
+    host set around the run."""
     if ambient is None or ambient is context:
         return
     if ambient.agent_id and context.agent_id and ambient.agent_id != context.agent_id:
@@ -2317,8 +2484,35 @@ def _run_context(context: AirlockContext[Any]) -> AirlockContext[Any] | None:
     )
     if wrapper is not None and isinstance(wrapper.context, AirlockContext):
         return wrapper.context
-    ambient = get_current_context()
-    if ambient is None or ambient is context:
+    return ambient_run(context, get_current_context())
+
+
+def refusal_halt_reason(
+    policy: SecurityPolicy | None, func_name: str, block_reason: str | None
+) -> str | None:
+    """Why a refusal of ``func_name`` halts its run under ``policy``'s ``RunGuard``: its
+    block reason is in ``halt_on``, or the tool is one of ``irreversible_tools``. None when
+    it does not halt (no run guard, or a refusal of an already halted run). Shared by
+    ``@Airlock`` and ``DecisionEngine``, which applies it to the refusals a door makes
+    outside the proxy."""
+    guard = policy.run_guard if policy is not None else None
+    if guard is None or policy is None or block_reason == BlockReason.RUN_HALTED.value:
+        return None
+    reason = block_reason or ""
+    if reason in guard.halt_on:
+        return reason
+    if any(policy._matches_pattern(func_name, glob) for glob in guard.irreversible_tools):
+        return f"a call of irreversible '{func_name}' was refused ({reason})"
+    return None
+
+
+def ambient_run(
+    context: AirlockContext[Any], ambient: AirlockContext[Any] | None
+) -> AirlockContext[Any] | None:
+    """``ambient``, the context set around a call, when it is that call's run: not the call's
+    own context, not one naming a different agent, and not one a door marked as belonging
+    to no run (``_not_a_run``). None otherwise."""
+    if ambient is None or ambient is context or ambient._not_a_run:
         return None
     if ambient.agent_id and context.agent_id and ambient.agent_id != context.agent_id:
         return None
@@ -2337,19 +2531,52 @@ def _share_run_state(context: AirlockContext[Any]) -> AirlockContext[Any] | None
     """
     run = _run_context(context)
     if run is None:
+        _join_runless_call(context)
         return None
+    join_run(context, run)
+    return run
+
+
+def _join_runless_call(context: AirlockContext[Any]) -> None:
+    """Give a call decided in a door's runless call context (``_not_a_run``: the context
+    ``DecisionEngine`` sets around its proxy for a call naming no session) that context's
+    metadata under its own and its guard key (``doors.runs.guard_key``), as
+    :func:`join_run` gives a run's call, and no run state: a run guard or reauth policy
+    still refuses the call, as one made with no context around it."""
+    ambient = get_current_context()
+    if ambient is None or ambient is context or not ambient._not_a_run:
+        return
+    if ambient.agent_id and context.agent_id and ambient.agent_id != context.agent_id:
+        return
+    context.metadata = {**ambient.metadata, **context.metadata}
+    context._door_session_key = ambient._door_session_key
+
+
+def join_run(context: AirlockContext[Any], run: AirlockContext[Any]) -> None:
+    """Point ``context`` at ``run``'s guard state by reference, and put ``run``'s metadata
+    under its own (:func:`_share_run_state`). The one list of what a run shares: the
+    untrusted-output counts, the ``authorize_once`` grants, the data-flow taint, the halt
+    latch and call history, the delegation chain, and a door run's guard key."""
     context.untrusted_reinvocation_count = run.untrusted_reinvocation_count
     context._authorized_once = run._authorized_once
     context._flow = run._flow
     context._run_state = run._run_state
     context._ceiling = run._ceiling
     context._delegation_agents = run._delegation_agents
+    context._door_session_key = run._door_session_key
     context.metadata = {**run.metadata, **context.metadata}
-    return run
 
 
 # The keyword arguments a router once tagged a call with. See _warn_on_retired_control_arguments.
 _RETIRED_CONTROL_ARGUMENTS = ("_airlock_tier", "_airlock_input_tokens")
+
+
+def _held_unscoped(guard: Any, call_id: str) -> bool:
+    """Whether ``guard``'s store holds a record under the bare ``call_id``, which a door
+    keys under its principal and session instead. A store that cannot be read by id (one
+    without ``get``) is not looked in."""
+    lookup = getattr(guard.store, "get", None)
+    return callable(lookup) and lookup(call_id) is not None
 
 
 def _call_metadata(context: AirlockContext[Any], key: str) -> Any:
@@ -3308,9 +3535,10 @@ class Airlock:
             # str or pathlib argument is then rebound to the absolute path it resolved to
             # when checked, so the tool opens what was checked (GHSA-52hc-jp32-qrr3).
             path_bindings: dict[str, tuple[str, Any]] = {}
-            fs_error = self._validate_filesystem_paths(
-                func_name, arguments, path_bindings, call_roles, passed_names=cleaned_kwargs
-            )
+            with remembering_entries():  # (1.3.10) each first part looked up once
+                fs_error = self._validate_filesystem_paths(
+                    func_name, arguments, path_bindings, call_roles, passed_names=cleaned_kwargs
+                )
             if fs_error is not None:
                 context._refused_at = "3:filesystem_paths"
                 if not self._shadowed(func_name, context, resolved_policy, fs_error):
@@ -3611,7 +3839,9 @@ class Airlock:
                 and resolved_policy is not None
                 and resolved_policy.reauth_on_untrusted_reinvocation
             ):
-                context.mark_untrusted_output(func_name)
+                context.mark_untrusted_output(
+                    func_name, threshold=resolved_policy.untrusted_reinvocation_threshold
+                )
 
             # V0.8.7: reconcile actual vs estimated cost for the tier
             # budget. Never raises — reconciliation is observability, not
@@ -5047,7 +5277,9 @@ class Airlock:
             return None
 
         decision = guard.record_and_check(
-            session_key=context.session_id,
+            # A door's key (doors/runs.guard_key): two principals naming one session have
+            # two runs, so two ledgers, and a door's calls naming no session one each.
+            session_key=context._door_session_key or context.session_id,
             tool_name=func_name,
             input_tokens=input_tokens,
         )
@@ -5319,10 +5551,27 @@ class Airlock:
         if guard is None:
             return None
         call_id = _call_metadata(context, "tool_call_id")
+        call_id = call_id if isinstance(call_id, str) and call_id else None
+        # A door's call: its record is kept under its principal and session, and a replay
+        # is refused by the door's answer (the context the door set around the call).
+        door = get_current_context()
+        scope = door._effect_scope if door is not None else None
+        if call_id is not None and scope is not None:
+            if _held_unscoped(guard, call_id):
+                # Kept under the bare tool_call_id (by a door before 1.3.10, or by an
+                # @Airlock call on a shared store): a call this door did not admit.
+                refused = door._replay_refusal if door is not None else None
+                logger.warning("effect_replay_refused", function=func_name, unscoped=True)
+                if isinstance(refused, AirlockResponse):
+                    return self._effect_refused(func_name, refused.error or "", refused)
+                return self._effect_refused(
+                    func_name, "the effect guard already holds a call under this tool_call_id"
+                )
+            call_id = f"{scope}:{call_id}"  # the id as sent, after a fixed-length scope
         try:
             ticket = guard.admit(
                 tool_name=func_name,
-                tool_call_id=call_id if isinstance(call_id, str) and call_id else None,
+                tool_call_id=call_id,
                 arguments=call.arguments,
                 kind=get_reversibility(tool),
             )
@@ -5334,6 +5583,10 @@ class Airlock:
                 "key can be built for it",
             )
         if ticket.refusal is None:
+            refused = door._replay_refusal if door is not None else None
+            if ticket.replay is not None and isinstance(refused, AirlockResponse):
+                logger.warning("effect_replay_refused", function=func_name, rule_id=refused.rule_id)
+                return self._effect_refused(func_name, refused.error or "", refused)
             context._effect = ticket
             if ticket.replay is not None:
                 logger.info("effect_replayed", function=func_name, tool_call_id=call_id)
@@ -5606,6 +5859,11 @@ class Airlock:
         was a bare ``pass``, so the real tool ran on the forbidden path. Only
         ``SOFT_BLOCK`` (log, then proceed) lets the call through.
 
+        A relative path is read where the tool opens it (1.3.10): under the call's base
+        directory when its host set one (``_base_dir``, a door's host's working directory),
+        else from this process's working directory, as before. With a base directory the
+        host named none for, a relative path is refused (``relative_path``).
+
         Args:
             func_name: Name of the function being called.
             arguments: Every argument of the call, by name (``bind_arguments``).
@@ -5624,6 +5882,7 @@ class Airlock:
             return None
         bind = bindings is not None and policy.bind_resolved_paths
         names_only: list[FilesystemPolicy] = []  # the policy without its roots, made once
+        base = current_base()  # (1.3.10) where the host opens a relative path
 
         try:
             for item, role in _with_argument_names(arguments, roles, passed_names):
@@ -5632,8 +5891,8 @@ class Airlock:
                     if from_bytes:
                         paths = _bytes_paths(item, role)
                     else:
-                        path = _filesystem_path(item, role)
-                        paths = () if path is None else (path,)
+                        found = _path_and_text(item, role)
+                        paths = () if found is None else (found,)
                 except _UnreadableBytes as e:
                     # (1.3.7) bytes whose own storage cannot be read: never content
                     logger.warning(
@@ -5647,13 +5906,25 @@ class Airlock:
                     return self._refuse_path(
                         func_name, item.path, "uninspectable_argument", reason, str(e)
                     )
-                for path in paths:
+                except (ValueError, UnicodeError) as e:
+                    return self._unreadable_path(func_name, item, e)
+                for path, sent in paths:
+                    prose = isinstance(item.value, str) and _prose(item, role, sent)
                     checked = policy
-                    if policy.allowed_roots and _bytes_word(item, path):
+                    if policy.allowed_roots and _bytes_word(item, path, role):
                         names_only = names_only or [_without_roots(policy)]
                         checked = names_only[0]
                     refusal = self._check_one_path(
-                        func_name, item, path, checked, bind, bindings, from_bytes=from_bytes
+                        func_name,
+                        item,
+                        path,
+                        checked,
+                        bind,
+                        bindings,
+                        from_bytes=from_bytes,
+                        base=base,
+                        sent=sent,
+                        prose=prose,
                     )
                     if refusal is not None:
                         return refusal
@@ -5679,12 +5950,32 @@ class Airlock:
         bindings: dict[str, tuple[str, Any]] | None,
         *,
         from_bytes: bool,
+        base: BaseDirectory | None = None,
+        sent: str | None = None,
+        prose: bool = False,
     ) -> AirlockResponse | None:
         """Step 3 for one path an argument value names: the refusal, or None (rebinding it
         when ``bind``). A refusal of a path read from bytes names the argument, never the
-        bytes (1.3.7): host code made them, and they may hold content."""
+        bytes (1.3.7): host code made them, and they may hold content.
+
+        (1.3.10) A relative path is read under ``base``, the call's base directory, when
+        its host set one, and refused when the host named none it could be read under. It
+        is rebound only where it resolves to somewhere else than where the host opens it as
+        sent (a link, a ``..``), so a door's host gets back what it sent unless the check
+        read another place. Every other form a tool may open it in (:func:`_other_forms`,
+        built from ``sent``, the text the path was read from) is read too, and its refusal
+        names the path as sent. Those forms are built first, so a ``file:`` URI no form of
+        which names one absolute path is refused as unreadable (:meth:`_unreadable_path`)
+        under a soft-blocking honeypot too."""
         try:
-            resolved = validate_path(path, policy)
+            forms = _other_forms(path, path if sent is None else sent, prose=prose)
+            directory = _path_base(path, base)
+            resolved = validate_path(path, policy, base=directory)
+            for form in forms:
+                try:
+                    validate_path(form, policy, base=_path_base(form, base))
+                except PathValidationError as e:  # named as sent; the log keeps the place
+                    raise PathValidationError(e.message, path, e.violation_type, e.details) from e
         except PathValidationError as e:
             logger.warning(
                 "path_validation_failed",
@@ -5702,11 +5993,33 @@ class Airlock:
                     func_name, e.path, e.violation_type, e.details, e.message, argument=item.path
                 )
             return self._refuse_path(func_name, e.path, e.violation_type, e.details, e.message)
+        except (ValueError, UnicodeError) as e:
+            return self._unreadable_path(func_name, item, e)
         if bind and bindings is not None and item.depth == 0 and not item.is_key:
             bound = _bound_path_value(item.value, path, resolved)
-            if bound is not None:
+            if bound is not None and not _opened_as_sent(path, resolved, directory):
                 bindings[item.path] = (item.key, bound)
         return None
+
+    def _unreadable_path(
+        self, func_name: str, item: ArgumentValue, error: ValueError | UnicodeError
+    ) -> AirlockResponse:
+        """(1.3.10) The refusal of a value whose path step 3 cannot read (a ``file:`` URI no
+        URL parser reads, ``file://[x``), whatever its role or name: a refusal the call
+        returns and the audit log records, never an exception out of the call. Refused
+        under a soft-blocking honeypot too, as unreadable bytes are. It names the argument,
+        never the value."""
+        logger.warning(
+            "path_validation_failed",
+            function=func_name,
+            argument=masked_for_log(item.path),
+            violation_type="uninspectable_argument",
+            error=type(error).__name__,
+        )
+        reason = {"reason": "its path could not be read"}
+        return self._refuse_path(
+            func_name, item.path, "uninspectable_argument", reason, type(error).__name__
+        )
 
     def _refuse_path(
         self,
@@ -5921,20 +6234,20 @@ class Airlock:
         self, func_name: str, context: AirlockContext[Any], refusal: AirlockResponse
     ) -> None:
         """Halt the run when ``refusal`` is a hard stop under the call's ``RunGuard``: its
-        block reason is in ``halt_on``, or the tool is one of ``irreversible_tools``."""
+        block reason is in ``halt_on``, or the tool is one of ``irreversible_tools``. Also
+        mark the run when its reauth guard refused the call: every refusal the call returns
+        comes here, a shadowed one never does, and the mark lands on the run's state, shared
+        by reference, which a door's run store reads (``doors.runs.holds_refusals``)."""
+        if refusal.rule_id == ViolationType.REAUTH_REQUIRED.value:
+            context._run_state.mark_reauth_refused()
         policy = context._resolved_policy
         if policy is None and isinstance(self.policy, SecurityPolicy):
             policy = self.policy  # a refusal before step 2 resolved nothing
-        guard = policy.run_guard if policy is not None else None
-        if guard is None or refusal.block_reason is BlockReason.RUN_HALTED:
+        reason = refusal.block_reason.value if refusal.block_reason is not None else None
+        halt = refusal_halt_reason(policy, func_name, reason)
+        if halt is None:
             return
-        reason = refusal.block_reason.value if refusal.block_reason is not None else ""
-        if reason in guard.halt_on:
-            context._run_state.halt(reason)
-        elif any(policy._matches_pattern(func_name, glob) for glob in guard.irreversible_tools):
-            context._run_state.halt(f"a call of irreversible '{func_name}' was refused ({reason})")
-        else:
-            return
+        context._run_state.halt(halt)
         logger.warning("run_halted", function=func_name, halt_reason=context._run_state.halt_reason)
 
     def _check_data_flow(
@@ -6099,7 +6412,12 @@ class Airlock:
         # guard logs a warning in that case but does not error, so
         # deployments without identity still record (just all into one
         # bucket).
-        if guard.session_key_kind == "session_id":
+        if context._door_session_key is not None:
+            # A door's call (doors/runs.guard_key): the door's principal is a credential
+            # many sessions share, so the trace is the principal's session (or, with no
+            # session, the principal's own), whatever the kind.
+            session_key = context._door_session_key
+        elif guard.session_key_kind == "session_id":
             session_key = context.session_id or context.agent_id or "__anonymous__"
         else:
             session_key = context.agent_id or context.session_id or "__anonymous__"
@@ -6198,9 +6516,12 @@ class Airlock:
 
         gate = resolved_policy.action_contradiction_gate
 
-        # Resolve the session key the same way the sequence guard does:
-        # caller-preferred id first, fall back, fall back to anonymous.
-        if gate.session_key_kind == "session_id":
+        # Resolve the session key the same way the sequence guard does: a door's key
+        # (per principal and session), else caller-preferred id first, fall back, fall
+        # back to anonymous.
+        if context._door_session_key is not None:
+            session_key = context._door_session_key
+        elif gate.session_key_kind == "session_id":
             session_key = context.session_id or context.agent_id or "__anonymous__"
         else:
             session_key = context.agent_id or context.session_id or "__anonymous__"

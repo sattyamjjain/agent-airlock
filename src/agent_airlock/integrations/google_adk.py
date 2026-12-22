@@ -94,10 +94,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from .._log import structlog
+from .._tool_tags import carry_tags
 from ..core import Airlock
 from ..exceptions import AirlockError
 from ..policy import SecurityPolicy
-from ..roles import ROLES_ATTRIBUTE
 from ._tool_proxy import already_guarded, mark_guarded
 
 logger = structlog.get_logger("agent-airlock.integrations.google_adk")
@@ -222,18 +222,24 @@ def _adopt_identity(
     shim.__module__ = getattr(func, "__module__", shim.__module__)
     shim.__annotations__ = annotations
     shim.__signature__ = signature
-    # (1.3.0) the tool's argument roles, or @Airlock reads none and a role is dropped
-    declared = getattr(func, ROLES_ATTRIBUTE, None)
-    if declared is not None:
-        setattr(shim, ROLES_ATTRIBUTE, declared)
+    # With no ``__wrapped__``, @Airlock reads only what the shim carries: every
+    # declaration on ``func`` (roles, @source / @sink, @requires, @lease_scoped,
+    # @reversibility) is copied, merged down its own ``__wrapped__`` chain.
+    carry_tags(shim, func)
 
 
 def _airlock_guard(
-    func: Callable[..., Any], *, policy: SecurityPolicy | None
+    func: Callable[..., Any], *, policy: SecurityPolicy | None, tool: Any = None
 ) -> Callable[..., Any]:
-    """Airlock-decorate one ADK tool callable, marked so a second walk leaves it alone."""
+    """Airlock-decorate one ADK tool callable, marked so a second walk leaves it alone.
+
+    ``tool`` is the ``FunctionTool`` holding ``func``, when there is one: a declaration
+    applied to it is carried onto the guarded callable too, merged with ``func``'s.
+    """
     airlock = Airlock(policy=policy) if policy is not None else Airlock()
     guarded: Callable[..., Any] = airlock(_relax_injected_params(func))
+    if tool is not None and tool is not func:
+        carry_tags(guarded, tool, guarded)
     mark_guarded(guarded, policy, beneath=func)
     return guarded
 
@@ -332,7 +338,7 @@ class GoogleADKAdapter:
         func = getattr(tool, "func", None)
         if callable(func):
             if not already_guarded(func, policy, tool=_tool_name(tool)):
-                tool.func = _airlock_guard(func, policy=policy)
+                tool.func = _airlock_guard(func, policy=policy, tool=tool)
             return tool, None
 
         # 2. Toolsets build their tools per call, via an async ``get_tools``.

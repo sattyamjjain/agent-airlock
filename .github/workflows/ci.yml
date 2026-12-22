@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/**']
   pull_request:
-    branches: [main]
+    branches: [main, 'release/**']
   # Nightly (03:00 IST), so the jobs a pull request skips (`changes` below) still run every
   # day against the newest SDK and toolchain releases.
   schedule:
