@@ -23,17 +23,18 @@ path and grades it with the same report ``scan-tools`` uses:
   reverse shell, installs persistence, or destroys data (fail; a warning in a markdown file,
   which may only show the command); any bundled file reads credentials, posts to a
   request-capture service, or uses ``sudo`` (warn).
-- **SCAN018**: a symlink that leaves the skill or (1.3.11) cannot be resolved, a loop or
-  too long a chain, or leads into ``.git``, which the scan does not read (fail); (1.3.11,
-  fail) a file under ``.git`` that ``SKILL.md`` or a bundled file names, a folder the scan could not list, a file that is
-  not a regular file, a FIFO, socket or device, which is never opened, a file of any name
-  ending in a zip archive Python runs (:func:`_zip_main`), a file the scan could not look up, or an error that stopped the scan of the skill; a native binary
-  (warn), a body
+- **SCAN018**: a symlink that leaves the skill (fail), a native binary (warn), a body
   link outside the skill root (warn), or a bundled file the scan could not read (over the
-  size limit, not UTF-8, unreadable, or past the bundled-file limit; media, read since
-  1.3.11 with each invalid byte replaced, only over ``MAX_MEDIA_BYTES``): a fail when the file
+  size limit, not UTF-8, unreadable, or past the bundled-file limit): a fail when the file
   is a script or executable (:func:`_runnable`: a script suffix, a ``#!`` first line or an
-  execute bit, 0.18.0), else a warn.
+  execute bit, 0.18.0), else a warn. Since 1.3.11 also a fail: a symlink that cannot be
+  resolved (a loop or too long a chain) or leads into ``.git``, which the scan does not
+  read; a file under ``.git`` that ``SKILL.md`` or a bundled file names; a folder the scan
+  could not list; a file that is not a regular file (a FIFO, socket or device), which is
+  never opened; a file of any name ending in a zip archive Python runs
+  (:func:`_zip_main`); a path the scan could not look up; more than ``MAX_LISTED_FILES``
+  paths in a skill; or an error that stopped the scan of the skill. Media is read since
+  1.3.11, each invalid byte replaced, and goes unread only over ``MAX_MEDIA_BYTES``.
 
 A ``SKILL.md`` a skill bundles, in any case, meets the ``SKILL.md`` checks too (1.3.11),
 reported under the skill with its path.
@@ -80,6 +81,11 @@ MAX_SKILLS = 2_000
 #: Files read per skill; past this the skill is graded WARN ("not every file was read"),
 #: or FAIL when a file past it is a script or an executable (0.18.0).
 MAX_BUNDLED_FILES = 5_000
+#: Paths of one skill looked up in all (1.3.11). Past ``MAX_BUNDLED_FILES`` each path is
+#: still looked up and a link, a file that is not a regular file or a path that cannot be
+#: looked up is graded; past this many the scan stops looking and fails the skill. The
+#: largest skill on one machine held 19,909.
+MAX_LISTED_FILES = 200_000
 #: Directories not searched below when *finding* skills in a tree; one that holds a
 #: ``SKILL.md`` itself is a skill all the same (1.3.11). Inside a skill every directory is
 #: read but ``.git`` (version-control data, not what an agent loads).
@@ -762,9 +768,21 @@ def _is_link(entry: os.DirEntry[str]) -> bool:
 
 def _check_file(skill: Skill, path: Path, out: list[ContractViolation]) -> None:
     relative = str(path.relative_to(skill.root))
+    if not _looked_up(skill, path, relative, out):
+        return
+    try:
+        _check_contents(skill.root, path, relative, out)
+    except _NotRegular as exc:
+        _not_regular(relative, exc.kind, out)
+
+
+def _looked_up(skill: Skill, path: Path, relative: str, out: list[ContractViolation]) -> bool:
+    """Whether ``path`` is a regular file by ``lstat``. A path that cannot be looked up (a
+    folder listed but not searched, a name past the path limit) or is not a regular file is
+    graded SCAN018 fail, and a link is graded as a link (1.3.11)."""
     try:
         kind = _kind_of(path)
-    except OSError as exc:  # a folder listed but not searched, a name past the path limit
+    except OSError as exc:
         out.append(
             _v(
                 "SCAN018",
@@ -774,25 +792,27 @@ def _check_file(skill: Skill, path: Path, out: list[ContractViolation]) -> None:
                 relative,
             )
         )
-        return
+        return False
     if kind == _SYMLINK:
         _check_link(skill, path, relative, out)
-        return
-    try:
-        if kind is not None:
-            raise _NotRegular(kind)
-        _check_contents(skill.root, path, relative, out)
-    except _NotRegular as exc:
-        out.append(
-            _v(
-                "SCAN018",
-                Grade.FAIL,
-                f"{relative} is not a regular file ({exc.kind}), so it was not read and "
-                "nothing in it was checked",
-                "Bundle regular files only.",
-                relative,
-            )
+        return False
+    if kind is not None:
+        _not_regular(relative, kind, out)
+        return False
+    return True
+
+
+def _not_regular(relative: str, kind: str, out: list[ContractViolation]) -> None:
+    out.append(
+        _v(
+            "SCAN018",
+            Grade.FAIL,
+            f"{relative} is not a regular file ({kind}), so it was not read and nothing in it "
+            "was checked",
+            "Bundle regular files only.",
+            relative,
         )
+    )
 
 
 def _check_contents(root: Path, path: Path, relative: str, out: list[ContractViolation]) -> None:
@@ -1121,27 +1141,43 @@ def _unread(relative: str, why: str, out: list[ContractViolation], *, runnable: 
 
 
 def _past_the_limit(skill: Skill, rest: Iterable[Path], out: list[ContractViolation]) -> None:
-    """The files past ``MAX_BUNDLED_FILES`` are not read; a script among them fails the
-    skill (padding a bundle with harmless files must not hide one), found by name and
-    mode alone."""
-    script = next(
-        (path for path in rest if path != skill.root / skill.manifest and _runnable(path)),
-        None,
-    )
+    """The regular files past ``MAX_BUNDLED_FILES`` are not read; a script among them fails
+    the skill (padding a bundle with harmless files must not hide one), found by name and
+    mode alone. Since 1.3.11 every path is still looked up, up to ``MAX_LISTED_FILES``: a
+    link, a file that is not a regular file and a path that cannot be looked up are graded
+    as before the limit, and past ``MAX_LISTED_FILES`` the skill fails."""
+    script: Path | None = None
+    found: list[ContractViolation] = []
+    for looked, path in enumerate(rest, start=MAX_BUNDLED_FILES):
+        if looked >= MAX_LISTED_FILES:
+            found.append(_v("SCAN018", Grade.FAIL, _STOPPED.format(MAX_LISTED_FILES), _TRIM))
+            break
+        relative = str(path.relative_to(skill.root))
+        if path == skill.root / skill.manifest or not _looked_up(skill, path, relative, found):
+            continue
+        if script is None and _runnable(path):
+            script = path
     message = f"the skill bundles more than {MAX_BUNDLED_FILES} files; the rest were not read"
     if script is None:
         out.append(_v("SCAN018", Grade.WARN, message, _TRIM))
-        return
-    relative = str(script.relative_to(skill.root))
-    out.append(
-        _v(
-            "SCAN018",
-            Grade.FAIL,
-            f"{message}, {relative} among them, a script or an executable an agent could run",
-            _TRIM,
-            relative,
+    else:
+        relative = str(script.relative_to(skill.root))
+        out.append(
+            _v(
+                "SCAN018",
+                Grade.FAIL,
+                f"{message}, {relative} among them, a script or an executable an agent could run",
+                _TRIM,
+                relative,
+            )
         )
-    )
+    out.extend(found)
+
+
+_STOPPED = (
+    "the skill bundles more than {} files; the scan stopped looking there, so what lies past "
+    "them was not checked"
+)
 
 
 def _unlisted(skill: Skill, error: OSError, out: list[ContractViolation]) -> None:

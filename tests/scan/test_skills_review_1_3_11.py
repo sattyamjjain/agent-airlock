@@ -689,3 +689,84 @@ class TestAZipPythonRuns:
         assert _found(directory) == [
             (Grade.WARN, f"{name} was not read (not UTF-8 text), so nothing in it was checked")
         ]
+
+
+class TestPastTheFileLimit:
+    """Past ``MAX_BUNDLED_FILES`` the rest of a skill was judged by name and mode alone, so
+    a link out of the skill, a link that cannot be resolved or a FIFO there passed unseen.
+    Every path past the limit is still looked up, up to ``MAX_LISTED_FILES``; only the
+    contents of regular files go unread."""
+
+    def _padded(self, root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        monkeypatch.setattr(module, "MAX_BUNDLED_FILES", 2)
+        directory = _skill(root / "s")
+        for index in range(4):
+            (directory / f"a{index}.txt").write_text("fine\n", encoding="utf-8")
+        (directory / "zz").mkdir()
+        return directory
+
+    def test_what_is_not_a_regular_file_is_still_graded(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        directory = self._padded(tmp_path, monkeypatch)
+        zz = directory / "zz"
+        (tmp_path / "outside.txt").write_text("x\n", encoding="utf-8")
+        os.symlink(tmp_path / "outside.txt", zz / "data.txt")
+        os.symlink("loop", zz / "loop")
+        os.symlink("../.git/x", zz / "into-git")
+        (directory / ".git").mkdir()
+        (directory / ".git" / "x").write_text(FETCH, encoding="utf-8")
+        os.symlink(tmp_path, zz / "outdir")
+        fifos = hasattr(os, "mkfifo")
+        if fifos:
+            os.mkfifo(zz / "pipe")
+        found = _found(directory)
+        assert found[0] == (
+            Grade.WARN,
+            "the skill bundles more than 2 files; the rest were not read",
+        )
+        starts = [message.split(" is ")[0] for _, message in found[1:]]
+        assert starts == [
+            str(Path("zz", "data.txt")),
+            str(Path("zz", "into-git")),
+            str(Path("zz", "loop")),
+            *([str(Path("zz", "pipe"))] if fifos else []),
+            str(Path("zz", "outdir")),
+        ]
+        assert {grade for grade, _ in found[1:]} == {Grade.FAIL}
+
+    def test_a_link_inside_the_skill_still_passes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        directory = self._padded(tmp_path, monkeypatch)
+        os.symlink("../a0.txt", directory / "zz" / "data.txt")
+        assert [grade for grade, _ in _found(directory)] == [Grade.WARN]
+
+    def test_a_script_past_the_limit_still_fails_by_name(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        directory = self._padded(tmp_path, monkeypatch)
+        (directory / "zz" / "run.sh").write_text("echo hi\n", encoding="utf-8")
+        assert _found(directory) == [
+            (
+                Grade.FAIL,
+                "the skill bundles more than 2 files; the rest were not read, "
+                f"{Path('zz', 'run.sh')} among them, a script or an executable an agent "
+                "could run",
+            )
+        ]
+
+    def test_past_the_hard_cap_the_skill_fails(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        directory = self._padded(tmp_path, monkeypatch)
+        monkeypatch.setattr(module, "MAX_LISTED_FILES", 4)
+        os.symlink(tmp_path, directory / "zz" / "outdir")
+        assert _found(directory) == [
+            (Grade.WARN, "the skill bundles more than 2 files; the rest were not read"),
+            (
+                Grade.FAIL,
+                "the skill bundles more than 4 files; the scan stopped looking there, so "
+                "what lies past them was not checked",
+            ),
+        ]
