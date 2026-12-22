@@ -9,15 +9,22 @@ a one-line message naming the skill and the traceback on stderr.
 
 A folder the scan could not list (mode 0311: searchable, not readable) was skipped with no
 finding, though Node still loads ``lib/index.js`` from it by name. It is now SCAN018, fail.
+
+A FIFO in a skill stopped the scan for good: the reader opened it and waited for a writer.
+Only regular files are read now, decided by ``lstat`` before the open and by ``fstat`` on a
+descriptor opened with ``O_NONBLOCK``; a FIFO, socket or device is SCAN018, fail.
 """
 
 from __future__ import annotations
 
 import os
+import socket
 import sys
-from collections.abc import Iterator
-from contextlib import contextmanager
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from pathlib import Path
+from typing import TypeVar
 
 import pytest
 
@@ -48,6 +55,43 @@ FOLDER_MODES = [
         reason="root lists a folder whatever its mode",
     ),
 ]
+
+
+FIFOS = pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no FIFOs on this platform")
+#: Seconds a scan may take before a test calls it stuck. A scan of these skills takes
+#: milliseconds; the bound only turns a scan that blocks into a failure instead of a hang.
+STUCK_AFTER = 20
+T = TypeVar("T")
+
+
+def _finishes(work: Callable[[], T], fifos: list[Path]) -> T:
+    """``work()``'s result, failing the test if it is still running after ``STUCK_AFTER``
+    seconds; each FIFO is then opened for writing until the thread ends, so a reader
+    blocked opening it returns."""
+    done: list[T] = []
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            done.append(work())
+        except BaseException as exc:  # handed to the test thread below
+            errors.append(exc)
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(STUCK_AFTER)
+    if worker.is_alive():
+        for _ in range(200):
+            for fifo in fifos:
+                with suppress(OSError):  # ENXIO: no reader has it open at this moment
+                    os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+            worker.join(0.05)
+            if not worker.is_alive():
+                break
+        pytest.fail(f"the scan was still running after {STUCK_AFTER}s: it blocked on a FIFO")
+    if errors:
+        raise errors[0]
+    return done[0]
 
 
 @contextmanager
@@ -249,3 +293,120 @@ class TestAFolderThatCannotBeListed:
         (directory / ".git").mkdir()
         with _mode(directory / ".git", 0o311):
             assert _scan018(directory) == []
+
+
+@FIFOS
+class TestAFileThatIsNotRegular:
+    def test_a_fifo_fails_and_the_scan_finishes(self, tmp_path: Path) -> None:
+        directory = _skill(tmp_path)
+        (directory / "scripts").mkdir()
+        fifo = directory / "scripts" / "run.sh"
+        os.mkfifo(fifo)
+        assert _finishes(lambda: _scan018(directory), [fifo]) == [
+            (
+                Grade.FAIL,
+                "scripts/run.sh is not a regular file (a FIFO), so it was not read and "
+                "nothing in it was checked",
+            )
+        ]
+
+    @pytest.mark.parametrize("name", ["notes", "logo.png", "tool.pyc", "lib.so"])
+    def test_any_name_fails(self, tmp_path: Path, name: str) -> None:
+        """A media suffix skipped the read, so a FIFO named ``logo.png`` passed."""
+        directory = _skill(tmp_path)
+        fifo = directory / name
+        os.mkfifo(fifo)
+        [(grade, message)] = _finishes(lambda: _scan018(directory), [fifo])
+        assert grade is Grade.FAIL and message.startswith(f"{name} is not a regular file")
+
+    def test_a_socket_fails(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        directory = _skill(tmp_path)
+        monkeypatch.chdir(directory)  # a socket path is short: bind a relative name
+        with socket.socket(socket.AF_UNIX) as server:
+            server.bind("helper.sock")
+        assert _finishes(lambda: _scan018(directory), []) == [
+            (
+                Grade.FAIL,
+                "helper.sock is not a regular file (a socket), so it was not read and "
+                "nothing in it was checked",
+            )
+        ]
+
+    def test_a_fifo_named_skill_md_is_not_read(self, tmp_path: Path) -> None:
+        directory = tmp_path / "pdf-tables"
+        directory.mkdir()
+        fifo = directory / "SKILL.md"
+        os.mkfifo(fifo)
+
+        def scan() -> tuple[list[str], list[tuple[str, Grade]]]:
+            [skill] = load_skills(directory)
+            return skill.warnings, [(v.code, v.grade) for v in scan_skill(skill).violations]
+
+        warnings, found = _finishes(scan, [fifo])
+        assert warnings == ["SKILL.md: not a regular file (a FIFO), not read"]
+        assert found == [("SCAN012", Grade.FAIL)]
+
+    def test_a_fifo_is_never_opened(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The type is decided by ``lstat`` / ``stat`` before any open: neither the FIFO
+        bundled in the skill nor one standing as a skill's ``SKILL.md`` is opened."""
+        directory = _skill(tmp_path / "a")
+        os.mkfifo(directory / "notes")
+        bare = tmp_path / "b" / "pdf-tables"
+        bare.mkdir(parents=True)
+        os.mkfifo(bare / "SKILL.md")
+        opened: list[Path] = []
+        real = module._open_regular
+
+        def recorded(path: Path, follow: bool = False) -> int:
+            opened.append(path)
+            return real(path, follow)
+
+        monkeypatch.setattr(module, "_open_regular", recorded)
+        found = _finishes(lambda: _scan018(directory), [directory / "notes"])
+        [skill] = _finishes(lambda: load_skills(bare), [bare / "SKILL.md"])
+        assert [grade for grade, _ in found] == [Grade.FAIL]
+        assert skill.warnings == ["SKILL.md: not a regular file (a FIFO), not read"]
+        assert opened == [directory / "SKILL.md"]
+
+    def test_a_file_swapped_for_a_fifo_after_the_check(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The check before the open sees a regular file; the open finds a FIFO. The
+        descriptor is opened without blocking and its own type decides."""
+        directory = _skill(tmp_path)
+        fifo = directory / "run.sh"
+        os.mkfifo(fifo)
+        monkeypatch.setattr(module, "_kind_of", lambda path, follow=False: None)
+        [(grade, message)] = _finishes(lambda: _scan018(directory), [fifo])
+        assert grade is Grade.FAIL
+        assert message.startswith("run.sh is not a regular file (a FIFO)")
+
+    def test_skill_md_swapped_for_a_fifo_after_the_check(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        directory = tmp_path / "pdf-tables"
+        directory.mkdir()
+        fifo = directory / "SKILL.md"
+        os.mkfifo(fifo)
+        monkeypatch.setattr(module, "_kind_of", lambda path, follow=False: None)
+        [skill] = _finishes(lambda: load_skills(directory), [fifo])
+        assert skill.warnings == ["SKILL.md: not a regular file (a FIFO), not read"]
+
+    def test_a_link_to_a_fifo_is_graded_as_a_link(self, tmp_path: Path) -> None:
+        """A link is never opened; the FIFO it names inside the skill is graded itself."""
+        directory = _skill(tmp_path)
+        fifo = directory / "pipe"
+        os.mkfifo(fifo)
+        os.symlink("pipe", directory / "run.sh")
+        found = _finishes(lambda: _scan018(directory), [fifo])
+        assert [message.split()[0] for _, message in found] == ["pipe"]
+
+    def test_the_command_exits_two_and_grades_the_rest(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        fifo = _skill(tmp_path, "a-piped") / "run.sh"
+        os.mkfifo(fifo)
+        _skill(tmp_path, "b-clean")
+        assert _finishes(lambda: cli.main([str(tmp_path)]), [fifo]) == 2
+        out = capsys.readouterr().out
+        assert "FAIL  a-piped" in out and "PASS  b-clean" in out

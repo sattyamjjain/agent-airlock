@@ -24,7 +24,8 @@ path and grades it with the same report ``scan-tools`` uses:
   which may only show the command); any bundled file reads credentials, posts to a
   request-capture service, or uses ``sudo`` (warn).
 - **SCAN018**: a symlink that leaves the skill or (1.3.11) cannot be resolved, a loop
-  (fail), a folder the scan could not list (fail, 1.3.11), a native binary (warn), a body
+  (fail), a folder the scan could not list or a file that is not a regular file, a FIFO,
+  socket or device, which is never opened (fail, 1.3.11), a native binary (warn), a body
   link outside the skill root (warn), or a bundled file the scan could not read (over the
   size limit, not UTF-8, unreadable, or past the bundled-file limit): a fail when the file
   is a script or executable (:func:`_runnable`: a script suffix, a ``#!`` first line or an
@@ -137,6 +138,22 @@ _TRIM = "Trim the bundle, or review what it ships by hand."
 #: (``ERROR_CANT_RESOLVE_FILENAME``), which carries no ``ELOOP``.
 _LOOP = "a link loop"
 _WINDOWS_LINK_LOOP = 1921
+#: How a file is opened for reading (1.3.11): ``O_NONBLOCK``, so a FIFO put in place of a
+#: checked file cannot block the open, and ``O_NOCTTY``, so a terminal never becomes the
+#: scan's; each is 0 on a platform without it. ``O_NOFOLLOW`` is added for a bundled file,
+#: which was checked as no link.
+_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+_OPEN_FLAGS = os.O_RDONLY | _NONBLOCK | getattr(os, "O_NOCTTY", 0) | getattr(os, "O_BINARY", 0)
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+#: What a file that is not a regular file is, for SCAN018 (1.3.11).
+_SPECIAL = (
+    (stat.S_ISFIFO, "a FIFO"),
+    (stat.S_ISSOCK, "a socket"),
+    (stat.S_ISCHR, "a character device"),
+    (stat.S_ISBLK, "a block device"),
+    (stat.S_ISDIR, "a folder"),
+    (stat.S_ISLNK, "a symlink"),
+)
 _BINARY_MAGIC = (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"MZ")
 _BROAD_SHELL = re.compile(r"^(Bash|Shell|Exec|Terminal)(\((\*|\*:\*|:\*)\))?$", re.I)
 _RISKY_SHELL = re.compile(
@@ -164,12 +181,70 @@ class Skill:
 # -- loading ----------------------------------------------------------------------------
 
 
-def _read(path: Path) -> tuple[str | None, str]:
-    """The file's text, or None and why it was not read."""
+class _NotRegular(Exception):
+    """A path that is not a regular file, a FIFO, a socket or a device (1.3.11): it is never
+    read, since opening a FIFO waits for a writer and reading a device has effects."""
+
+    def __init__(self, kind: str) -> None:
+        super().__init__(kind)
+        self.kind = kind
+
+
+def _special(mode: int) -> str | None:
+    """What a file of ``mode`` is when it is not a regular file, else None."""
+    if stat.S_ISREG(mode):
+        return None
+    return next((kind for test, kind in _SPECIAL if test(mode)), "a special file")
+
+
+def _kind_of(path: Path, follow: bool = False) -> str | None:
+    """:func:`_special` of ``path`` by ``lstat`` (``stat`` when ``follow``), before any open.
+
+    Raises:
+        OSError: ``path`` cannot be looked up.
+    """
+    return _special(os.stat(path, follow_symlinks=follow).st_mode)
+
+
+def _open_regular(path: Path, follow: bool = False) -> int:
+    """A descriptor open for reading ``path`` when it is a regular file (1.3.11). It is
+    opened without blocking and judged by ``fstat`` on the descriptor itself, so a FIFO put
+    in place of a file :func:`_kind_of` passed cannot block the scan; once known to be a
+    regular file it blocks again. Without ``follow``, a link at ``path`` fails the open.
+
+    Raises:
+        _NotRegular: The opened file is not a regular file (the descriptor is closed).
+        OSError: ``path`` cannot be opened.
+    """
+    fd = os.open(path, _OPEN_FLAGS | (0 if follow else _NOFOLLOW))
     try:
+        kind = _special(os.fstat(fd).st_mode)
+        if kind is None and _NONBLOCK:
+            os.set_blocking(fd, True)
+    except BaseException:
+        os.close(fd)
+        raise
+    if kind is not None:
+        os.close(fd)
+        raise _NotRegular(kind)
+    return fd
+
+
+def _read(path: Path, *, follow: bool = True) -> tuple[str | None, str]:
+    """The file's text, or None and why it was not read. Only a regular file is opened
+    (1.3.11); ``follow`` reads a link's target, as ``SKILL.md`` may be one.
+
+    Raises:
+        _NotRegular: ``path`` is not a regular file.
+    """
+    try:
+        kind = _kind_of(path, follow)
+        if kind is not None:
+            raise _NotRegular(kind)
         if path.stat().st_size > MAX_FILE_BYTES:
             return None, f"over {MAX_FILE_BYTES} bytes"
-        return path.read_text(encoding="utf-8"), ""
+        with open(_open_regular(path, follow), encoding="utf-8") as handle:
+            return handle.read(), ""
     except UnicodeDecodeError:
         return None, "not UTF-8 text"
     except OSError as exc:
@@ -177,7 +252,10 @@ def _read(path: Path) -> tuple[str | None, str]:
 
 
 def _read_text(path: Path, warnings: list[str]) -> str | None:
-    text, why = _read(path)
+    try:
+        text, why = _read(path)
+    except _NotRegular as exc:
+        text, why = None, f"not a regular file ({exc.kind})"
     if text is None:
         warnings.append(f"{path.name}: {why}, not read")
     return text
@@ -339,7 +417,7 @@ def _looks_like_text(path: Path) -> bool:
     """Whether a file whose first bytes match a binary's magic decodes as text all the same
     (a script that starts ``MZ=1`` is a script)."""
     try:
-        with path.open("rb") as handle:
+        with open(_open_regular(path), "rb") as handle:
             head = handle.read(4096)
         head.decode("utf-8")
     except (OSError, UnicodeDecodeError):
@@ -506,10 +584,38 @@ def _check_file(skill: Skill, path: Path, out: list[ContractViolation]) -> None:
     if path.is_symlink():
         _check_link(skill, path, relative, out)
         return
+    try:
+        _check_contents(path, relative, out)
+    except _NotRegular as exc:
+        out.append(
+            _v(
+                "SCAN018",
+                Grade.FAIL,
+                f"{relative} is not a regular file ({exc.kind}), so it was not read and "
+                "nothing in it was checked",
+                "Bundle regular files only.",
+                relative,
+            )
+        )
+
+
+def _check_contents(path: Path, relative: str, out: list[ContractViolation]) -> None:
+    """The checks of a bundled file that is not a link.
+
+    Raises:
+        _NotRegular: The file is not a regular file (1.3.11), by ``lstat`` before it is
+            opened, whatever its name, or by ``fstat`` on the descriptor opened.
+    """
+    try:
+        kind = _kind_of(path)
+    except OSError:  # gone since the walk: the open below reports it, as before 1.3.11
+        kind = None
+    if kind is not None:
+        raise _NotRegular(kind)
     if path.suffix.lower() in _MEDIA_SUFFIXES:
         return
     try:
-        with path.open("rb") as handle:
+        with open(_open_regular(path), "rb") as handle:
             head = handle.read(4)
     except OSError as exc:
         why = f"unreadable ({exc.strerror or type(exc).__name__})"
@@ -539,7 +645,7 @@ def _check_file(skill: Skill, path: Path, out: list[ContractViolation]) -> None:
             )
         )
         return
-    text, why = _read(path)
+    text, why = _read(path, follow=False)
     if text is None:
         _unread(relative, why, out, runnable=_runnable(path, head))
         return
