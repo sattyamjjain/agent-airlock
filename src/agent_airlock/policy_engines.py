@@ -10,31 +10,38 @@ differently from the tool), but **checked facts**, normalised by Airlock first:
   each string step 3 reads as a path nested anywhere in an argument it reads as a path's,
   ``{"files": [{"name": "lnk/creds"}]}``, and, under any key, each value that names a place
   whatever the key: a ``file:`` URI, an ``os.PathLike``, and an absolute, home-relative or
-  traversing shape in any text a host reads it as) expanded and resolved (``~``, ``..`` and
-  symlinks), so ``/srv/data/../../etc/passwd`` arrives as ``/etc/passwd``. A relative path
-  resolves under the call's base directory, the directory a door's host opens it in
-  (``_base_dir``, 1.3.10). The call is refused when the host named none (rule
-  ``relative_path``): a value under a ``path`` role or a name step 3 reads as a path's
-  (``core.PATH_PARAM_NAMES``), or of a shape that names a place under any key. A plain word
-  (letters, digits, ``_`` and ``-``) is then no fact under a key none of whose words names a
-  path: a word that is or ends with a path word does (``keyfile``, ``workdir``), bar
-  ``profile``, ``direction``, ``xpath`` and their like, and a key that ``url`` or ``uri``
-  ends (``file_url``) names a URL unless an ``or`` offers a path beside it
-  (``path_or_url``). A URL under a ``path`` role or a name step 3 reads as a path's is read
-  as step 3 reads it, a relative path: a policy sees ``<base>/https:/x.io/a`` for ``{"path":
-  "https://x.io/a"}``. Under any other key a string holding ``://`` is a fact when its first
-  part names a directory or link where the tool opens it, or, for a scheme other than
-  http(s) and ws(s), by an absolute or traversing shape outside its query and fragment
-  (``zz://../../etc``); ``{"url": "https://example.com/a/../b"}`` is none. Under a base
-  directory that is there but that this process cannot search (EACCES, EPERM, ELOOP) a
-  relative fact is refused as unevaluable, as step 3 refuses it; one missing here (``airlock
-  serve`` in a container that does not mount the host's directory) is read as written, its
-  links unread: Airlock reads links only in a file system it can see. With no base directory
-  set (``@Airlock`` in process) a relative path resolves against this process's working
-  directory. Since 1.3.10 each value is a fact in every form a tool may open it in: as
-  written; trimmed of the whitespace and U+FEFF a host that trims it drops; the path a
-  ``file:`` URI names (a relative one is refused: a tool may open it in more than one
-  place), the URI's scheme being a fact too; and a ``~`` path both expanded and, under a
+  traversing shape in any text a host reads it as, read with the http(s) and ws(s) URLs in
+  it left out) expanded and resolved (``~``, ``..`` and symlinks), so
+  ``/srv/data/../../etc/passwd`` arrives as ``/etc/passwd``. Under a ``path`` role the fact
+  reads the argument as step 3 does (1.3.10): its value and each item reached through lists
+  whatever their shape, and a mapping key and an object's property by the nested rule as
+  under a path-named key, so ``{"doc": {"path": "/srv/a.txt", "mode": "r"}}`` gives one
+  fact. Bytes are no fact (an ``os.PathLike`` excepted), though step 3 reads them under a
+  path name or role. A relative path resolves under the call's base directory, the directory
+  a door's host opens it in (``_base_dir``, 1.3.10). The call is refused when the host named
+  none (rule ``relative_path``): a value under a ``path`` role or a name step 3 reads as a
+  path's (``core.PATH_PARAM_NAMES``), or of a shape that names a place under any key. A
+  plain word (letters, digits, ``_`` and ``-``) is then no fact under a key none of whose
+  words names a path: a word that is or ends with a path word does (``keyfile``,
+  ``workdir``), bar ``profile``, ``direction``, ``xpath`` and their like, and a key that
+  ``url`` or ``uri`` ends (``file_url``) names a URL unless an ``or`` offers a path beside
+  it (``path_or_url``). A URL under a ``path`` role or a name step 3 reads as a path's is
+  read as step 3 reads it, a relative path: a policy sees ``<base>/https:/x.io/a`` for
+  ``{"path": "https://x.io/a"}``. Under any other key a string holding ``://`` is a fact
+  when its first part names a directory or link where the tool opens it, or, for a scheme
+  other than http(s) and ws(s), by an absolute or traversing shape outside its query and
+  fragment (``zz://../../etc``); ``{"url": "https://example.com/a/../b"}`` and ``see
+  https://x/a/../b`` are none. Under a base directory that is there but that this process
+  cannot search or resolve (EACCES, EPERM, ELOOP, or ENAMETOOLONG for one too deep to look
+  up) a relative fact is refused as unevaluable, as step 3 refuses it; one missing here
+  (``airlock serve`` in a container that does not mount the host's directory) is read as
+  written, its links unread: Airlock reads links only in a file system it can see. With no
+  base directory set (``@Airlock`` in process) a relative path resolves against this
+  process's working directory, and a string holding ``://`` whose first part this process
+  cannot look up there is a URL. Since 1.3.10 each value is a fact in every form a tool may
+  open it in: as written; trimmed of the whitespace and U+FEFF a host that trims it drops;
+  the path a ``file:`` URI names (a relative one is refused: a tool may open it in more than
+  one place), the URI's scheme being a fact too; and a ``~`` path both expanded and, under a
   base directory, as written there;
 - ``hosts``: the lower-cased host of every http(s) URL anywhere in the arguments (URL
   objects too), read as every common parser reads it (``_url_host``), so a policy compares
@@ -207,11 +214,13 @@ def _names_a_place(value: Any, role: str | None) -> bool:
     whose shape is absolute, home-relative or traversing in some ``_base_dir.path_texts``
     form (``core._is_absolute_or_escaping``), ``://`` in it or not, as step 3 tests that
     shape before any other (a string holding ``://`` is then a fact only as
-    :func:`_url_read_as_a_path` says). A relative value shaped like a
-    path only by a separator or an extension (``owner/name``) is a fact only under a path
-    role or a path-named key, as before, and so is text with whitespace right after
-    ``file:``, which is prose here (``_base_dir.file_uri_prose``); ``free_text`` and
-    ``command`` arguments name none."""
+    :func:`_url_read_as_a_path` says). The shape is read with each http(s) and ws(s) URL
+    in the text left out (:func:`_escaping_outside_web_urls`), unless the string's first
+    part names an entry where the tool opens it: ``see https://x/a/../b`` names none. A
+    relative value shaped like a path only by a separator or an extension (``owner/name``)
+    is a fact only under a path role or a path-named key, as before, and so is text with
+    whitespace right after ``file:``, which is prose here (``_base_dir.file_uri_prose``);
+    ``free_text`` and ``command`` arguments name none."""
     if role in ("free_text", "command"):
         return False
     if path_text(value) is not None:
@@ -222,9 +231,32 @@ def _names_a_place(value: Any, role: str | None) -> bool:
     if _is_file_url_text(text):
         # (1.3.10) whitespace right after ``file:`` under a key that names no path: prose
         return not (isinstance(value, str) and file_uri_prose(text))
+    if not isinstance(value, str):
+        return False
+    if _escaping_outside_web_urls(text):
+        return True
+    # (1.3.10) a web URL's own ``..`` names a place only where its first part names an
+    # entry where the tool opens it, which makes the whole string a path
     from .core import _is_absolute_or_escaping
 
-    return isinstance(value, str) and _is_absolute_or_escaping(text)
+    return _is_absolute_or_escaping(text) and _local_entry(text) is True
+
+
+#: (1.3.10) An http(s) or ws(s) URL in text, up to the next whitespace.
+_WEB_URL_TOKEN = re.compile(r"(?<![A-Za-z0-9+.\-])(?:https?|wss?)://\S*", re.IGNORECASE)
+
+
+def _escaping_outside_web_urls(text: str) -> bool:
+    """(1.3.10) Whether ``text`` is absolute, home-relative or traversing by its shape in
+    some ``_base_dir.path_texts`` form, read with every http(s) and ws(s) URL in it left
+    out: ``see https://x/a/../b for details`` is not, ``see ../../etc/passwd`` and
+    ``zz://../../outside`` are."""
+    from .core import _absolute_or_escaping_text
+
+    return any(
+        _absolute_or_escaping_text(_WEB_URL_TOKEN.sub(" ", form).strip())
+        for form in path_texts(text)
+    )
 
 
 def _read_by_step_3(leaf: ArgumentValue, role: str | None) -> bool:
@@ -248,7 +280,7 @@ def _url_read_as_a_path(leaf: ArgumentValue, url: str, scheme: str, role: str | 
     a web URL (``http(s)``, ``ws(s)``) is no place by its ``..``, and no URL is by its query
     or fragment: ``{"url": "https://example.com/a/../b"}`` and ``?next=../dashboard`` name
     none, while ``zz://../../outside`` does."""
-    from .core import PATH_PARAM_NAMES, _is_absolute_or_escaping
+    from .core import PATH_PARAM_NAMES
 
     if not _read_by_step_3(leaf, role):
         return False
@@ -256,7 +288,7 @@ def _url_read_as_a_path(leaf: ArgumentValue, url: str, scheme: str, role: str | 
         return True
     if scheme in _HOST_SCHEMES:
         return False
-    return _is_absolute_or_escaping(_QUERY_OR_FRAGMENT.split(url, maxsplit=1)[0])
+    return _escaping_outside_web_urls(_QUERY_OR_FRAGMENT.split(url, maxsplit=1)[0])
 
 
 def _read_in_a_path(leaf: ArgumentValue, role: str | None) -> bool:
@@ -395,7 +427,13 @@ def _checked_facts(call: GuardCall) -> dict[str, Any]:
     for leaf in iter_argument_values(call.arguments):
         value = leaf.value
         role = roles.get(leaf.argument)
-        is_path = role == "path" or (role is None and _PATH_NAME.search(leaf.key) is not None)
+        if role == "path":
+            # (1.3.10) as step 3 reads the role: the argument's value and its items whatever
+            # their shape, a mapping key and an object's property by the nested rule
+            whole = not leaf.is_key and not leaf.in_object
+            is_path = whole or _read_by_step_3(leaf, role)
+        else:
+            is_path = role is None and _PATH_NAME.search(leaf.key) is not None
         is_path = is_path or _names_a_place(value, role) or _read_in_a_path(leaf, role)
         url = url_text(value) if not isinstance(value, str) else str.__str__(value)
         if url is None and isinstance(value, bytes | bytearray):

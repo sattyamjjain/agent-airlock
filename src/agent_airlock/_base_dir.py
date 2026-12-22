@@ -261,8 +261,9 @@ class NoBaseDirectory(AirlockError):
 
 class UnsearchableBase(AirlockError):
     """(1.3.10) A relative path under a base directory that is there but that this process
-    may not search (EACCES, EPERM) or resolve (ELOOP), so where the path leads, through the
-    links on its way, cannot be read (:func:`resolved_under_base`)."""
+    may not search (EACCES, EPERM) or resolve (ELOOP, or ENAMETOOLONG for one too deep to
+    look up), so where the path leads, through the links on its way, cannot be read
+    (:func:`resolved_under_base`)."""
 
     def __init__(self, path: str) -> None:
         self.path = path
@@ -396,8 +397,9 @@ _LOCKED = frozenset({errno.EACCES, errno.EPERM})
 def _directory_error(directory: str | None) -> int:
     """(1.3.10) The errno a lookup of ``directory`` itself (``<directory>/.``; None: this
     process's working directory) meets, 0 for none, remembered for the reading in
-    progress. Only :data:`_MISSING` and :data:`_LOCKED` are read: a directory too deep to
-    look up (ENAMETOOLONG) is there."""
+    progress. :func:`names_a_local_entry` reads only :data:`_MISSING` and :data:`_LOCKED`:
+    a directory too deep to look up (ENAMETOOLONG) is there, though links cannot be resolved
+    under it (:func:`resolved_under_base`)."""
     held = _ENTRIES.get()
     if held is not None and directory in held[2]:
         return held[2][directory]
@@ -463,14 +465,15 @@ def _too_long_for_a_name(part: str) -> bool:
 
 
 #: (1.3.10) A base directory these errors meet cannot be resolved under.
-_UNRESOLVABLE = frozenset({errno.EACCES, errno.EPERM, errno.ELOOP})
+_UNRESOLVABLE = frozenset({errno.EACCES, errno.EPERM, errno.ELOOP, errno.ENAMETOOLONG})
 
 
 def resolved_under_base(path: str) -> str:
     """(1.3.10) :func:`under_base`, for a reader that then resolves the links on the way
     (the ``paths`` fact, as step 3 does): a relative ``path`` under a base directory that
-    is there but cannot be searched or resolved is refused, as step 3 refuses it
-    (``symlink_check_failed``). A base directory missing here (``airlock serve`` in a
+    is there but cannot be searched or resolved (:data:`_UNRESOLVABLE`: one too deep to look
+    up among them) is refused, as step 3 refuses it (``symlink_check_failed``,
+    ``resolution_failed``). A base directory missing here (``airlock serve`` in a
     container where the host's directory is not mounted) is read as written: links are
     read only in a file system this process can see.
 

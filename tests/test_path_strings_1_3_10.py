@@ -1003,3 +1003,69 @@ class TestAPathRoleReadsBytesKeysAndObjects:
         for is_key in (False, True):
             found = _path_reading("lnk/x", key="mode", is_key=is_key, in_object=True, **common)
             assert found == ("lnk/x",), is_key
+
+
+class TestThePathsFactReadsAsStepThreeDoes:
+    """A web URL inside text, a base directory too deep to resolve under, and an object's
+    property under a ``path`` role."""
+
+    def test_prose_holding_a_web_url(self, ws: Path, tmp_path: Path) -> None:
+        # a web URL's own ``..`` is no traversal of the text; one outside it is
+        for base in (str(ws), ""):
+            for value in (
+                "see https://x.io/a/../b for details",
+                "moved to wss://x.io/a/..\\b",
+                "\ufeffhttps://x.io/../../etc",
+                "Docs: HTTPS://x.io/../a, then https://y.io/b/../c.",
+            ):
+                assert _facts({"text": value}, base) == [], (value, base)
+        passwd = os.path.realpath("/etc/passwd")
+        for value in ("see ../../outside/creds", "../x https://y.io/a", "/etc/passwd https://y"):
+            assert _facts({"text": value}, str(ws)), value
+            with pytest.raises(NoBaseDirectory):
+                _facts({"text": "see https://x.io/a then ../../outside/creds"}, "")
+        assert passwd in _facts({"text": "/etc/passwd"}, "")
+        outside = os.path.realpath(tmp_path / "outside")
+        assert os.path.join(outside, "creds") in _facts({"d": "zz://../../outside/creds"}, str(ws))
+        assert _facts({"d": "ahttps://../../outside/creds"}, str(ws))  # another scheme
+
+    def test_a_base_too_deep_to_resolve_under(
+        self, ws: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # step 3 refuses a relative path there (resolution_failed): so does the fact
+        from agent_airlock._base_dir import UnsearchableBase
+
+        real = os.lstat
+
+        def lstat(path: Any, *args: Any, **kwargs: Any) -> Any:
+            if str(path) == os.path.join(str(ws), "."):
+                raise OSError(errno.ENAMETOOLONG, "File name too long", path)
+            return real(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "lstat", lstat)
+        for arguments in ({"path": "link/creds"}, {"files": ["notes.txt"]}):
+            with pytest.raises(UnsearchableBase):
+                _facts(arguments, str(ws))
+        absolute = str(ws / "o.txt")
+        assert _facts({"path": absolute}, str(ws)) == [absolute]
+
+    def test_an_object_property_under_a_path_role(self, ws: Path, tmp_path: Path) -> None:
+        roles = {"doc": "path"}
+        inside = str(ws / "o.txt")
+        for base in (str(ws), ""):
+            for doc in (
+                {"path": inside, "mode": "r"},
+                [{"path": inside, "encoding": "utf-8", "label": "Quarterly report"}],
+            ):
+                assert _facts({"doc": doc}, base, roles=roles) == [inside], (doc, base)
+        creds = os.path.realpath(tmp_path / "outside" / "creds")
+        for doc in ({"a": "link/creds"}, [{"o": {"x": "xy://creds"}}], {"p": "../outside/creds"}):
+            assert creds in _facts({"doc": doc}, str(ws), roles=roles), doc
+        # the argument's value and its items are facts whatever their shape; a mapping key
+        # is read by the nested rule, as step 3 reads it
+        assert _facts({"doc": "r"}, str(ws), roles=roles) == [str(ws / "r")]
+        assert _facts({"doc": ["r"]}, str(ws), roles=roles) == [str(ws / "r")]
+        assert _facts({"doc": {"lnk": 1}}, str(ws), roles=roles) == []
+        assert creds in _facts({"doc": {"link/creds": 1}}, str(ws), roles=roles)
+        with pytest.raises(NoBaseDirectory):
+            _facts({"doc": {"path": inside, "mode": "r/x"}}, "", roles=roles)
