@@ -1084,10 +1084,11 @@ def _path_and_text(item: ArgumentValue, role: str | None = None) -> tuple[str, s
     0.10.28 a URL object never did, so ``FileUrl("file:///etc/shadow")`` skipped this gate.
     A URL object of any other scheme names no path; step 5 reads it as a URL. A top-level
     string does when :func:`_looks_like_path` says so (unchanged); a nested string or a
-    mapping key when :func:`_looks_like_nested_path` does. A ``path`` role makes every
-    string of the argument one whatever its shape (until 1.3.10 only a top-level one, so
-    ``["xy://creds"]`` under it was read by the nested rule); a mapping key in it is read
-    by the nested rule. ``free_text`` or ``command`` means none
+    mapping key when :func:`_looks_like_nested_path` does. A ``path`` role makes the
+    argument's string one whatever its shape, and (1.3.10) each string item of it reached
+    through sequences and sets alone (``["xy://creds"]``); a mapping key in it, and a
+    string under an object's property (``mode``, ``label``), is read by the nested rule as
+    under a path-named key. ``free_text`` or ``command`` means none
     (``roles.py``, 0.14.0). Bytes are read by :func:`_bytes_paths`, not here. Since 1.3.7
     a string is read by its own text (``str.__str__``), whatever a subclass's methods say,
     and a string or key nested anywhere in a path-named argument is read as one under a
@@ -1103,7 +1104,7 @@ def _path_and_text(item: ArgumentValue, role: str | None = None) -> tuple[str, s
         return None  # 0.14.0: text the tool stores or a command line, not a path
     if isinstance(value, str):
         value = str.__str__(value)  # (1.3.7) its own text, whatever a subclass overrides
-    if role == "path" and not item.is_key and isinstance(value, str):
+    if role == "path" and not item.is_key and not item.in_object and isinstance(value, str):
         return value, value
     pathlike = path_text(value)
     if pathlike is not None:
@@ -1119,9 +1120,16 @@ def _path_and_text(item: ArgumentValue, role: str | None = None) -> tuple[str, s
         return None
     if item.depth == 0:  # a top-level argument, or (1.3.7) an argument's own name
         return (text, text) if _looks_like_path(item.key, text) else None
-    # (1.3.7) in a path-named argument, whatever the key nearest it
-    named = item.argument if item.argument.lower() in PATH_PARAM_NAMES else item.key
-    return (text, text) if _looks_like_nested_path(named, text) else None
+    return (text, text) if _looks_like_nested_path(_nested_key(item, role), text) else None
+
+
+def _nested_key(item: ArgumentValue, role: str | None) -> str:
+    """The key a nested value or mapping key is read under: (1.3.7) in a path-named
+    argument that argument's name, whatever the key nearest it; (1.3.10) under a ``path``
+    role a path-named key; else the key nearest it."""
+    if role == "path":
+        return "path"
+    return item.argument if item.argument.lower() in PATH_PARAM_NAMES else item.key
 
 
 class _UnreadableBytes(Exception):
@@ -1158,15 +1166,17 @@ def _bytes_readings(value: bytes | bytearray | memoryview) -> tuple[bytes, ...]:
     return (exact,) if told == exact else (exact, told)
 
 
-def _bytes_name_a_path(item: ArgumentValue) -> bool:
+def _bytes_name_a_path(item: ArgumentValue, role: str | None = None) -> bool:
     """Whether bytes at ``item`` are read as a path (1.3.7): under a path-named key, the
     argument's own at the top level, and nested ones by the key they sit under as a string
-    nested there is (in a path-named argument, whatever the key nearest them). Bytes
-    anywhere else are content, an upload's ``data=b"..."``, and are not read, as in 1.3.5."""
+    nested there is (in a path-named argument, whatever the key nearest them), and (1.3.10)
+    anywhere in an argument with a ``path`` role. Bytes anywhere else are content, an
+    upload's ``data=b"..."``, and are not read, as in 1.3.5."""
+    if role == "path":
+        return True
     if item.depth == 0:
         return item.key.lower() in PATH_PARAM_NAMES
-    named = item.argument if item.argument.lower() in PATH_PARAM_NAMES else item.key
-    return named.lower() in PATH_PARAM_NAMES
+    return _nested_key(item, role).lower() in PATH_PARAM_NAMES
 
 
 def _bytes_paths(item: ArgumentValue, role: str | None) -> tuple[tuple[str, str], ...]:
@@ -1176,7 +1186,9 @@ def _bytes_paths(item: ArgumentValue, role: str | None) -> tuple[tuple[str, str]
     string there would be. An ``os.PathLike`` bytes subclass always names one, also as
     ``os.fspath`` gives it (as 1.3.5 read it). A subclass's own reading is tried under any
     key (1.3.5 called ``bytes()`` on every bytes value), and a released view is read only
-    where bytes name a path.
+    where bytes name a path. (1.3.10) Under a ``path`` role bytes are read as a string
+    there is (:func:`_path_and_text`): the argument's, or an item of it, as a path whatever
+    its shape; a mapping key and an object's property by the nested rule.
 
     Raises:
         _UnreadableBytes: A reading the value needs failed.
@@ -1186,7 +1198,7 @@ def _bytes_paths(item: ArgumentValue, role: str | None) -> tuple[tuple[str, str]
         return ()
     value = item.value
     pathlike = isinstance(value, PathLike)
-    named = _bytes_name_a_path(item)
+    named = _bytes_name_a_path(item, role)
     if not named and not pathlike and type(value) in _BYTES_TYPES:
         return ()  # content, read by nothing here (1.3.5 read none of it as a path)
     readings = _bytes_readings(value)
@@ -1202,8 +1214,13 @@ def _bytes_paths(item: ArgumentValue, role: str | None) -> tuple[tuple[str, str]
         return ()  # read only to see that it can be: 1.3.5 called bytes() on it
     # a ``file:`` URI names its path, as a string's does (1.3.10: in any text a host reads)
     found: list[tuple[str, str]] = []
-    key = item.argument if item.argument.lower() in PATH_PARAM_NAMES else item.key
+    key = _nested_key(item, role)
+    # (1.3.10) as a string there: a path whatever its shape (its URI read as its other form)
+    every = role == "path" and not item.is_key and not item.in_object
     for text in texts:
+        if every:
+            found.append((text, text))
+            continue
         uris = file_uri_paths(text)
         if uris is not None:
             found.append((uris[0], text))
@@ -1214,14 +1231,15 @@ def _bytes_paths(item: ArgumentValue, role: str | None) -> tuple[tuple[str, str]
     return tuple(dict.fromkeys(found))
 
 
-def _bytes_word(item: ArgumentValue, text: str) -> bool:
+def _bytes_word(item: ArgumentValue, text: str, role: str | None = None) -> bool:
     """Whether ``item`` holds bytes that are not shaped like a path (1.3.7): no absolute,
     home-relative or traversing shape, no separator and no file extension. Such bytes may
     be what a tool stores, an upload's ``file=b"hello world"``, so step 3 reads them
     against the deny rules (a pattern, where a link leads) but not against the allowed
     roots. Every bytes value 1.3.5 read as a path (under a path-named key, absolute or
-    escaping) is shaped, so it still meets the roots."""
-    if not isinstance(item.value, (bytes, bytearray, memoryview)):
+    escaping) is shaped, so it still meets the roots, and (1.3.10) so do bytes under a
+    ``path`` role, which declares them a path."""
+    if role == "path" or not isinstance(item.value, (bytes, bytearray, memoryview)):
         return False
     return not _looks_like_path("", text)
 
@@ -5736,7 +5754,7 @@ class Airlock:
                 for path, sent in paths:
                     prose = isinstance(item.value, str) and _prose(item, role, sent)
                     checked = policy
-                    if policy.allowed_roots and _bytes_word(item, path):
+                    if policy.allowed_roots and _bytes_word(item, path, role):
                         names_only = names_only or [_without_roots(policy)]
                         checked = names_only[0]
                     refusal = self._check_one_path(

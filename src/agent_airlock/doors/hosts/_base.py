@@ -260,17 +260,21 @@ class _Unanchorable(Exception):
 
 
 def _path_reading(
-    text: str, *, argument: str, key: str, depth: int, is_key: bool, role: Any, legacy: bool
-) -> tuple[str, ...]:
+    text: str, *, argument: str, key: str, depth: int, is_key: bool, role: Any, legacy: bool,
+    in_object: bool = False,
+) -> tuple[str, ...]:  # fmt: skip
     """The paths step 3 reads in one string of the call's arguments, if any.
 
-    A ``path`` role makes a string of the argument a path as written (1.3.10: at any
-    depth, as step 3 reads it), and (1.3.10) the paths a ``file:`` URI form of it names; ``free_text`` and ``command`` make
-    nothing one, and every other role is read as step 3 reads it (1.3.9; until then only
-    None and ``path`` were). Elsewhere a ``file:`` URI is read as each path it names
-    (``_base_dir.file_uri_paths``), and a string is a path when step 3 reads one there
-    (``core._filesystem_path``) or, at a ``legacy`` place (a top-level string or an item of
-    a top-level list), when the door's own wider test says so, as it did before 1.3.9.
+    A ``path`` role makes the argument's string a path as written, and (1.3.10) each
+    string item of it reached through arrays alone, as step 3 reads them, and the paths a
+    ``file:`` URI form of it names; a key, and a string under an object's property
+    (``in_object``), is read as step 3 reads it there, by the nested rule as under a
+    path-named key. ``free_text`` and ``command`` make nothing one, and every other role is
+    read as step 3 reads it (1.3.9; until then only None and ``path`` were). Elsewhere a
+    ``file:`` URI is read as each path it names (``_base_dir.file_uri_paths``), and a string
+    is a path when step 3 reads one there (``core._filesystem_path``) or, at a ``legacy``
+    place (a top-level string or an item of a top-level list), when the door's own wider
+    test says so, as it did before 1.3.9.
 
     Raises:
         UnreadableFileURI: A ``file:`` URI that names no single absolute path.
@@ -278,15 +282,16 @@ def _path_reading(
     if role in ("free_text", "command"):
         return ()
     uris = file_uri_paths(text)
-    if role == "path" and not is_key:
+    if role == "path" and not is_key and not in_object:
         return (text, *(uris or ()))
     if uris is not None:
         return uris
     if legacy and (role == "path" or _looks_like_path(key, text)):
         return (text,)
     item = ArgumentValue(
-        key=key, path=key, value=text, depth=depth, is_key=is_key, argument=argument
-    )
+        key=key, path=key, value=text, depth=depth, is_key=is_key, argument=argument,
+        in_object=in_object,
+    )  # fmt: skip
     return (text,) if _filesystem_path(item, role) is not None else ()
 
 
@@ -318,10 +323,11 @@ class _Anchoring:
 
     def text(
         self, text: str, *, argument: str, key: str, depth: int, is_key: bool, role: Any,
-        legacy: bool, sent: str,
+        legacy: bool, sent: str, in_object: bool = False,
     ) -> None:  # fmt: skip
         """Read one string, ``sent`` being what the engine reads in its place: the string
-        as the host sent it (for a trimmed reading, the untrimmed one).
+        as the host sent it (for a trimmed reading, the untrimmed one). ``in_object``
+        (1.3.10): an object's property, or a value in one, sits between it and its argument.
 
         Raises:
             _Unanchorable: A string the door cannot read as a path (``file://[x``, which
@@ -333,7 +339,7 @@ class _Anchoring:
             try:
                 readings = _path_reading(
                     form, argument=argument, key=key, depth=depth, is_key=is_key, role=role,
-                    legacy=legacy,
+                    legacy=legacy, in_object=in_object,
                 )  # fmt: skip
             except UnreadableFileURI as exc:
                 rule = "door_relative_uri" if exc.relative else "door_path_unreadable"
@@ -342,11 +348,12 @@ class _Anchoring:
                 raise _Unanchorable("door_path_unreadable") from None
             for reading in readings:
                 self._reading(reading, form, is_key=is_key, role=role, sent=sent,
-                              argument=argument, key=key, depth=depth)  # fmt: skip
+                              argument=argument, key=key, depth=depth,
+                              in_object=in_object)  # fmt: skip
 
     def _reading(
         self, reading: str, text: str, *, is_key: bool, role: Any, sent: str, argument: str,
-        key: str, depth: int,
+        key: str, depth: int, in_object: bool = False,
     ) -> None:  # fmt: skip
         """Read one path ``reading`` found in ``text`` (see :meth:`text`)."""
         if not reading:
@@ -362,11 +369,17 @@ class _Anchoring:
         form = self._absolute(reading, text)
         if form == sent or (sent == text and os.path.isabs(reading)):
             return  # step 3 reads this very path
-        if not is_key and reading == text == sent and self._step3_reads(text, argument, key, depth):
+        if (
+            not is_key
+            and reading == text == sent
+            and self._step3_reads(text, argument, key, depth, in_object)
+        ):
             return  # (1.3.10) and this very string, under the same base directory
         self.own_reads.append(form)
 
-    def _step3_reads(self, text: str, argument: str, key: str, depth: int) -> bool:
+    def _step3_reads(
+        self, text: str, argument: str, key: str, depth: int, in_object: bool = False
+    ) -> bool:
         """(1.3.10) Whether step 3 reads ``text``, a value of the declared argument
         ``argument`` at ``depth`` under ``key``, as a path, as written: it then reads it
         under ``cwd``, the call's base directory, against the same policy, and refuses
@@ -375,8 +388,9 @@ class _Anchoring:
         if roles is None or argument not in roles:
             return False
         item = ArgumentValue(
-            key=key, path=key, value=text, depth=depth, is_key=False, argument=argument
-        )
+            key=key, path=key, value=text, depth=depth, is_key=False, argument=argument,
+            in_object=in_object,
+        )  # fmt: skip
         try:
             return _filesystem_path(item, roles[argument]) == text
         except ValueError:  # a URI it cannot read: the door reads, and refuses, it itself
@@ -426,14 +440,16 @@ class _Anchoring:
 
     def value(
         self, value: Any, *, argument: str, key: str, depth: int, role: Any, legacy: bool,
-        sent: Any,
+        sent: Any, in_object: bool = False,
     ) -> None:  # fmt: skip
         """Read every string in ``value``; ``sent`` is what the engine reads in its place,
-        which since 1.3.10 is ``value`` itself, as the host sent it."""
+        which since 1.3.10 is ``value`` itself, as the host sent it. ``in_object``
+        (1.3.10): ``value`` is an object's property, or sits in one."""
         if isinstance(value, str):
             self.text(
                 value, argument=argument, key=key, depth=depth, is_key=False, role=role,
                 legacy=legacy, sent=sent if isinstance(sent, str) else value,
+                in_object=in_object,
             )  # fmt: skip
             return
         if depth >= _MAX_ANCHOR_DEPTH:
@@ -443,7 +459,7 @@ class _Anchoring:
             for item, item_sent in zip(value, sents, strict=True):
                 self.value(
                     item, argument=argument, key=key, depth=depth + 1, role=role,
-                    legacy=depth == 0, sent=item_sent,
+                    legacy=depth == 0, sent=item_sent, in_object=in_object,
                 )  # fmt: skip
             return
         if isinstance(value, dict):
@@ -451,11 +467,11 @@ class _Anchoring:
                 if isinstance(name, str):
                     self.text(
                         name, argument=argument, key=key, depth=depth + 1, is_key=True,
-                        role=role, legacy=False, sent=name,
+                        role=role, legacy=False, sent=name, in_object=True,
                     )  # fmt: skip
                 self.value(
                     item, argument=argument, key=name if isinstance(name, str) else key,
-                    depth=depth + 1, role=role, legacy=False, sent=item,
+                    depth=depth + 1, role=role, legacy=False, sent=item, in_object=True,
                 )  # fmt: skip
 
 

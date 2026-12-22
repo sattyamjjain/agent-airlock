@@ -816,3 +816,106 @@ class TestThePathsFact:
         missing = tmp_path / "client" / "proj"
         expected = os.path.join(os.path.realpath(tmp_path), "client", "proj", "lnk", "creds")
         assert _facts({"path": "lnk/creds"}, str(missing)) == [expected]
+
+
+class TestAPathRoleReadsBytesKeysAndObjects:
+    """``x-airlock-role: path`` makes the argument's string, and each string item reached
+    through arrays alone, a path whatever its shape. Bytes there are read as a string there
+    is. A mapping key, and a string under an object's property (``mode``, ``label``), are
+    read by the nested rule as under a path-named key."""
+
+    @staticmethod
+    def _tool(ws: Path) -> Any:
+        from agent_airlock.roles import argument_roles
+
+        @Airlock(config=_config(ws))
+        @argument_roles(doc="path")
+        def get(doc: Any) -> str:
+            return "ran"
+
+        return get
+
+    def test_bytes(self, ws: Path) -> None:
+        get = self._tool(ws)
+        for doc in (
+            b"link/creds",
+            [b"link/creds"],
+            bytearray(b"link/creds"),
+            memoryview(b"link/creds"),
+            b"de:/.env",
+            b"xy://creds",
+            b"link",  # a path whatever its shape, as a string there is
+            {"k": [b"link/creds"]},
+        ):
+            assert isinstance(get(doc=doc), dict), doc
+        for doc in (b"o.txt", [b"de:/notes.txt"], {"data": b"hello world"}):
+            assert get(doc=doc) == "ran", doc
+
+    def test_bytes_meet_the_roots(
+        self, ws: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        get = self._tool(ws)
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        monkeypatch.chdir(elsewhere)  # a plain word opens elsewhere/notes, outside the roots
+        for doc in ("notes", b"notes", [b"notes"]):
+            assert isinstance(get(doc=doc), dict), doc
+
+    def test_mapping_keys(self, ws: Path) -> None:
+        get = self._tool(ws)
+        for doc in ({"link/pwn2": "x"}, {"de://.env": 1}, [{"link/creds": "x"}], {"xy://c": 1}):
+            assert isinstance(get(doc=doc), dict), doc
+        assert get(doc={"notes": "x", "de:/notes.txt": "y"}) == "ran"
+
+    def test_object_properties_are_read_by_the_nested_rule(self, ws: Path) -> None:
+        get = self._tool(ws)
+        inside = str(ws / "o.txt")
+        for doc in (
+            [{"path": inside, "mode": "r", "encoding": "utf-8"}],
+            {"path": inside, "label": "Quarterly report"},
+            {"a": {"b": ["north", "south"]}},
+        ):
+            assert get(doc=doc) == "ran", doc
+        for doc in ({"path": "xy://creds"}, {"a": "link/creds"}, [{"o": {"x": "de:/.env"}}]):
+            assert isinstance(get(doc=doc), dict), doc
+
+    def test_through_a_door(self, ws: Path, tmp_path: Path) -> None:
+        engine = _engine(tmp_path, ws)
+        inside = str(ws / "o.txt")
+
+        def check(doc: Any, base: str) -> str:
+            kind = "array" if isinstance(doc, list) else "object"
+            role = {"type": kind, "x-airlock-role": "path"}
+            request = {
+                "schema": "airlock.check/v1",
+                "tool": {
+                    "name": "get",
+                    "input_schema": {"type": "object", "properties": {"doc": role}},
+                },
+                "arguments": {"doc": doc},
+            }
+            with reading_under(base):
+                return str(engine.check(request).decision)
+
+        for base in (str(ws), ""):
+            for doc in (
+                [{"path": inside, "mode": "r", "encoding": "utf-8"}],
+                {"path": inside, "label": "Quarterly report"},
+            ):
+                assert check(doc, base) == "allow", (doc, base)
+            for doc in ({"link/creds": 1}, [{"link/creds": "x"}], {"path": "xy://creds"}):
+                assert check(doc, base) == "deny", (doc, base)
+
+    def test_the_hook_doors_own_reading(self) -> None:
+        from agent_airlock.doors.hosts._base import _Anchoring, _path_reading
+
+        anchoring = _Anchoring(cwd="", usable=False)  # a hook that named no directory
+        doc = [{"path": "/srv/a.txt", "mode": "r", "label": "Quarterly report"}]
+        anchoring.value(doc, argument="doc", key="doc", depth=0, role="path", legacy=True, sent=doc)
+        assert anchoring.own_reads == [], anchoring.own_reads
+        common: dict[str, Any] = {"argument": "doc", "depth": 2, "role": "path", "legacy": False}
+        assert _path_reading("r", key="mode", is_key=False, in_object=True, **common) == ()
+        assert _path_reading("r", key="doc", is_key=False, in_object=False, **common) == ("r",)
+        for is_key in (False, True):
+            found = _path_reading("lnk/x", key="mode", is_key=is_key, in_object=True, **common)
+            assert found == ("lnk/x",), is_key
