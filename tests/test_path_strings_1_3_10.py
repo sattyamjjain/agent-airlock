@@ -599,6 +599,47 @@ class TestTheDoorsReadItWhereTheHostOpensIt:
             for other in ({"note": "xy://creds"}, {"o": {"note": "xy://creds.txt"}}):
                 assert engine.check({**request, "arguments": other}).decision == "allow"
 
+    def test_no_directory_named_and_a_url_in_a_path_named_argument(
+        self, ws: Path, tmp_path: Path
+    ) -> None:
+        # with nothing to look in, the key nearest the value decides, not the argument's
+        # name: a document source's url is a URL, a list of files keeps the list's name
+        engine = _engine(tmp_path, ws)
+        schema = {"type": "object", "properties": {"source": {}, "files": {}, "o": {}}}
+
+        def check(arguments: dict[str, Any]) -> tuple[str, str | None]:
+            request = {
+                "schema": "airlock.check/v1",
+                "tool": {"name": "get", "input_schema": schema},
+                "arguments": arguments,
+            }
+            with reading_under(""):
+                verdict = engine.check(request)
+            return verdict.decision, verdict.rule_id
+
+        url = {"type": "url", "url": "https://example.com/doc.pdf"}
+        allowed = ({"source": url}, {"files": [url]}, {"source": [{"href": "s3://b/k"}]})
+        for i, arguments in enumerate(allowed):
+            assert check(arguments) == ("allow", None), arguments
+            payload = {"hook_event_name": "PreToolUse", "tool_name": f"mcp__fs__get{i}"}
+            payload["tool_input"] = arguments  # a hook that sends no cwd
+            assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 0, arguments
+        for arguments in (
+            {"files": ["xy://creds"]},
+            {"o": {"path": "xy://creds"}},
+            {"source": {"path": "https://x.io/a"}},
+            {"files": {"xy://creds": 1}},  # a mapping key keeps its mapping's name
+        ):
+            assert check(arguments) == ("deny", "relative_path"), arguments
+
+        @Airlock(config=_config(ws))
+        def fetch(source: Any) -> str:
+            return "ran"
+
+        with reading_under(""):  # bytes too
+            assert fetch(source={"url": b"https://example.com/doc.pdf"}) == "ran"
+            assert isinstance(fetch(source=[b"xy://creds"]), dict)
+
     @pytest.mark.parametrize(
         "doc",
         [["xy://creds"], ["xy:/creds"], {"a": "xy://creds"}, [["xy://creds"]]],

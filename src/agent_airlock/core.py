@@ -1020,7 +1020,7 @@ def _absolute_or_escaping_text(stripped: str) -> bool:
     )
 
 
-def _looks_like_nested_path(key: str, value: str) -> bool:
+def _looks_like_nested_path(key: str, value: str, nearest: str | None = None) -> bool:
     """Whether a string inside a container (or a mapping key) is a filesystem path.
 
     Stricter than :func:`_looks_like_path`, which still decides top-level arguments: a
@@ -1028,25 +1028,28 @@ def _looks_like_nested_path(key: str, value: str) -> bool:
     when it sits under a path-named key and has a separator or a file extension, or when
     it has both a separator and a file extension. A MIME type (``application/json``),
     ``and/or`` in prose, or a bare word under ``source`` is not. Since 1.3.10 each test
-    reads every text a host may read the value as (``_base_dir.path_texts``).
+    reads every text a host may read the value as (``_base_dir.path_texts``). ``nearest``
+    (1.3.10): the key nearest the value, when ``key`` is another (:func:`_nested_key`).
     """
     if _is_absolute_or_escaping(value):
         return True
-    return any(_nested_path_text(key, form) for form in path_texts(value))
+    return any(_nested_path_text(key, form, nearest) for form in path_texts(value))
 
 
-def _nested_path_text(key: str, value: str) -> bool:
+def _nested_path_text(key: str, value: str, nearest: str | None = None) -> bool:
     """:func:`_looks_like_nested_path`'s separator and extension tests, for one text (1.3.10:
     each text a host may read the value as). A string holding ``://`` whose first part names
     no entry where the tool opens it (``_base_dir.names_a_local_entry``) is a URL; one whose
-    first part does meets these tests as any other string does. Where a door's host named no
-    directory to look in, it is a path under a path-named key, which step 3 refuses as
-    relative, and a URL under any other."""
+    first part does meets these tests as any other string does. Where nothing can be looked
+    in (a door's host named no directory), it is a path under a path-named key nearest it
+    (``nearest``, else ``key``), which step 3 refuses as relative, and a URL under any other:
+    ``{"source": {"url": "https://..."}}`` is a URL, ``{"files": ["xy://c"]}`` a path."""
     path_key = key.lower() in PATH_PARAM_NAMES
     if "://" in value:
         entry = names_a_local_entry(value)
         if not entry:
-            return entry is None and path_key
+            named = key if nearest is None else nearest
+            return entry is None and named.lower() in PATH_PARAM_NAMES
     has_separator = "/" in value or "\\" in value
     has_extension = value.lower().endswith(_PATH_EXTENSIONS)
     if path_key:
@@ -1120,7 +1123,8 @@ def _path_and_text(item: ArgumentValue, role: str | None = None) -> tuple[str, s
         return None
     if item.depth == 0:  # a top-level argument, or (1.3.7) an argument's own name
         return (text, text) if _looks_like_path(item.key, text) else None
-    return (text, text) if _looks_like_nested_path(_nested_key(item, role), text) else None
+    shaped = _looks_like_nested_path(_nested_key(item, role), text, _nearest_key(item, role))
+    return (text, text) if shaped else None
 
 
 def _nested_key(item: ArgumentValue, role: str | None) -> str:
@@ -1130,6 +1134,13 @@ def _nested_key(item: ArgumentValue, role: str | None) -> str:
     if role == "path":
         return "path"
     return item.argument if item.argument.lower() in PATH_PARAM_NAMES else item.key
+
+
+def _nearest_key(item: ArgumentValue, role: str | None) -> str:
+    """(1.3.10) The key nearest a nested value (a list's items keep the list's name), which
+    decides a string holding ``://`` where nothing can be looked in; under a ``path`` role
+    a path-named key."""
+    return "path" if role == "path" else item.key
 
 
 class _UnreadableBytes(Exception):
@@ -1226,7 +1237,8 @@ def _bytes_paths(item: ArgumentValue, role: str | None) -> tuple[tuple[str, str]
             found.append((uris[0], text))
             continue
         shaped = _looks_like_path(item.key, text) if item.depth == 0 else None
-        if shaped or (shaped is None and _looks_like_nested_path(key, text)):
+        nested = shaped is None and _looks_like_nested_path(key, text, _nearest_key(item, role))
+        if shaped or nested:
             found.append((text, text))
     return tuple(dict.fromkeys(found))
 
