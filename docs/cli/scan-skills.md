@@ -26,7 +26,9 @@ on part of a tree. Exit codes: 0 every skill passed, 1 warnings only, 2 a skill 
 it holds more than `--max-skills` skills, or an error stopped the scan. Since 1.3.11 an
 error while grading one skill fails that skill, naming the error, and the other skills are
 still graded; each error's traceback and a line naming what was being read go to stderr
-(before, the traceback exited 1 and graded nothing).
+(before, the traceback exited 1 and graded nothing), and a character the terminal's
+encoding lacks, in a skill or file name, is printed as a backslash escape (before, a report
+that could not be printed exited 1).
 
 | Code | Grade | What it finds |
 |---|---|---|

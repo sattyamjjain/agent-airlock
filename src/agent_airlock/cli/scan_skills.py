@@ -7,7 +7,8 @@ Exit codes: 0 every skill passed, 1 warnings only, 2 a skill failed (a script or
 executable the scan could not read fails it, and so does an error while grading it), the
 path could not be read, it holds more skills than ``--max-skills``, or an error stopped the
 scan (1.3.11: each error's traceback and one line naming what was being read go to stderr;
-until then the traceback exited 1, the warnings code).
+until then the traceback exited 1, the warnings code). A character stdout's encoding lacks
+is printed as a backslash escape (1.3.11).
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import argparse
 import json
 import sys
 import traceback
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 
@@ -84,15 +85,33 @@ def main(argv: Sequence[str] | None = None) -> int:
     report = _report([_graded(skill, errors) for skill in skills])  # an error fails its skill
     for skill, error in errors:
         _stopped(f"scan skill {skill.name!r} at {skill.root}", error)
-    if args.output == "json":
-        print(json.dumps(skills_report_json(report, list(skills)), indent=2))
-    elif args.output == "sarif":
-        sources = [str(s.root / "SKILL.md") for s in skills]
-        sarif = to_sarif(report, version=__version__, sources=sources, result_uris=sources)
-        print(json.dumps(sarif, indent=2))
-    else:
-        _print_text(report, list(skills))
+    restore = _escape_unencodable(sys.stdout)
+    try:  # printing is guarded too: a report that cannot be printed exits 2, never 1
+        if args.output == "json":
+            print(json.dumps(skills_report_json(report, list(skills)), indent=2))
+        elif args.output == "sarif":
+            sources = [str(s.root / "SKILL.md") for s in skills]
+            sarif = to_sarif(report, version=__version__, sources=sources, result_uris=sources)
+            print(json.dumps(sarif, indent=2))
+        else:
+            _print_text(report, list(skills))
+    except Exception as exc:
+        return _stopped("print the report", exc)
+    finally:
+        restore()
     return report.exit_code
+
+
+def _escape_unencodable(stream: object) -> Callable[[], None]:
+    """Make ``stream`` write a character its encoding lacks as a backslash escape (1.3.11),
+    and return what puts its old setting back: a skill or file name a cp1252 terminal cannot
+    show raised while the report was printed, and the command exited 1 for a FAIL."""
+    reconfigure = getattr(stream, "reconfigure", None)
+    previous = getattr(stream, "errors", None)
+    if not callable(reconfigure) or not isinstance(previous, str):
+        return lambda: None
+    reconfigure(errors="backslashreplace")
+    return lambda: reconfigure(errors=previous)
 
 
 if __name__ == "__main__":  # pragma: no cover

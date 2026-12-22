@@ -7,6 +7,7 @@ the scan never read could still run.
 
 from __future__ import annotations
 
+import io
 import os
 import sys
 from collections.abc import Iterator
@@ -166,3 +167,42 @@ class TestAnErrorInOneSkill:
             ("b-second", Grade.PASS),
         ]
         assert report.exit_code == 2
+
+
+class TestTheReportPrinted:
+    """A report the terminal's encoding cannot hold (cp1252 and a skill named in Chinese)
+    raised while printing, outside the exit-2 guard: a FAIL exited 1. Characters stdout
+    cannot encode are now escaped."""
+
+    def test_an_unencodable_name_is_escaped(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        directory = tmp_path / "表格"
+        directory.mkdir()
+        (directory / "SKILL.md").write_text("---\nname: x\ndescription: x\n---\n", "utf-8")
+        (directory / "run.sh").write_text(FETCH, encoding="utf-8")
+        raw = io.BytesIO()
+        stdout = io.TextIOWrapper(raw, encoding="cp1252")
+        monkeypatch.setattr(sys, "stdout", stdout)
+        assert cli.main([str(tmp_path)]) == 2
+        stdout.flush()
+        text = raw.getvalue().decode("cp1252")
+        assert "FAIL  x" in text and "1 skill(s) scanned: FAILED" in text
+        assert stdout.errors == "strict"
+
+    def test_an_error_while_printing_exits_two(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _skill(tmp_path)
+
+        def stops(report: object, skills: list[object]) -> None:
+            raise OSError(5, "Input/output error")
+
+        monkeypatch.setattr(cli, "_print_text", stops)
+        assert cli.main([str(tmp_path)]) == 2
+        assert capsys.readouterr().err.rstrip("\n").splitlines()[-1] == (
+            "airlock scan-skills: could not print the report: OSError: [Errno 5] Input/output error"
+        )
