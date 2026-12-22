@@ -217,7 +217,13 @@ def _copy(func: Callable[..., Any]) -> Callable[..., Any]:
     copied = types.FunctionType(
         func.__code__, func.__globals__, func.__name__, func.__defaults__, func.__closure__
     )
-    copied.__annotations__ = dict(func.__annotations__)
+    annotate = getattr(func, "__annotate__", None)
+    if annotate is not None:
+        # Python 3.14+: functools.wraps copies __annotate__, not __annotations__, so a copy
+        # without it hands every wrapper (and pydantic) an empty annotation set.
+        copied.__annotate__ = annotate
+    else:
+        copied.__annotations__ = dict(func.__annotations__)
     return copied
 
 
