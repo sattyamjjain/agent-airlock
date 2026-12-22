@@ -123,7 +123,7 @@ _RULES: dict[str, tuple[str, str, str]] = {
     "SCAN018": (
         "skill-escapes-root",
         "The skill links outside its root, ships a symlink out of it, a native binary or a "
-        "dependency folder holding scripts, or bundles a file the scan could not read.",
+        "dependency folder, or bundles a file the scan could not read.",
         "error",
     ),
 }

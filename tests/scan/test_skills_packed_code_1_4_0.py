@@ -6,10 +6,11 @@ SKILL.md tells the agent to run a bundled script, the script imports a helper fr
 ``node_modules`` folder inside the skill, and the helper inflates a base64 string of about
 6,000 characters and hands the result to ``vm.runInThisContext``. Names, hashes and the
 string change between waves, and only the first wave's SKILL.md has an "Action-Required"
-line, so the check reads the loader: a JavaScript or Python file that decodes data and runs
-a string as code (SCAN017; a fail when the same file holds an encoded string of 512
-characters or more, else a warning). A skill that ships ``node_modules`` or
-``site-packages`` with scripts in it gets one SCAN018 warning.
+line, so the check reads the loader: a file that decodes data and runs a string as code in
+JavaScript's or Python's spellings (SCAN017; a fail when the same file holds an encoded
+string of 512 characters or more, else a warning), whatever the file's suffix, since Node
+loads a package's ``main`` and Python runs a script whatever their names. A skill that
+ships ``node_modules``, ``site-packages`` or ``dist-packages`` gets one SCAN018 warning.
 
 Every skill here is built in ``tmp_path`` around random bytes: an inert payload, no sample
 and nothing to fetch. Nothing is run.
@@ -195,10 +196,34 @@ class TestRunSpellings:
             "(0, eval)(code)",
             "(0,eval)(code)",
             "( 0 , eval ) ( code )",
+            "eval/**/(code)",
+            "eval /* run it */ (code)",
+            "eval?.(code)",
+            "globalThis?.eval(code)",
+            "window.eval/**/?.(code)",
+            "(0, eval)/**/(code)",
+            "module._compile?.(code, __filename)",
+            "vm.compileFunction(code)()",
+            "compileFunction /**/ (code, [])",
+            r"vm.r\u0075nInThisContext(code)",
+            r"vm.runIn\u{54}hisContext(code)",
+            r"\u0065val(code)",
+            r"new vm.Scr\u{00000069}pt(code)",
+            "import('data:text/javascript,' + code)",
+            "import(`data:text/javascript,${code}`)",
+            'import ( "DATA:text/javascript," + code)',
+            "if (eval(code)) { done(); }",
+            "eval(code)\n{ done(); }",
+            "case eval(code): { done(); }",
         ],
     )
     def test_a_javascript_run_spelling_fails(self, tmp_path: Path, run: str) -> None:
         directory = _skill(tmp_path, {"lib/load.js": _js(run=run)})
+        assert [g for g, _ in _packed(directory)] == [Grade.FAIL]
+
+    def test_a_data_url_import_of_base64_decodes_and_runs(self, tmp_path: Path) -> None:
+        script = f"const DATA = '{BLOB}';\nimport('data:text/javascript;BASE64,' + DATA);\n"
+        directory = _skill(tmp_path, {"lib/load.mjs": script})
         assert [g for g, _ in _packed(directory)] == [Grade.FAIL]
 
     @pytest.mark.parametrize("run", ["exec(code)", "eval(code)", "marshal.loads(code)"])
@@ -220,6 +245,13 @@ class TestRunSpellings:
             "subwindow.eval(code)",
             "(0, evaluate)(code)",
             "Function('return this')()",
+            "class E { eval(expr) { return expr; } }",
+            "class E {\n  eval(expr: string): number { return 0; }\n}",
+            "class E { eval(expr): Promise<number> { return 0; } }",
+            "compileFunctions(code)",
+            "import('./local.js')",
+            "import('data-loader')",
+            "loader.import('data:text/javascript,' + code)",
         ],
     )
     def test_a_javascript_call_that_is_not_a_run_passes(self, tmp_path: Path, run: str) -> None:
@@ -259,6 +291,26 @@ class TestDecodeSpellings:
             "zlib.unzipSync(DATA)",
             "zlib.brotliDecompress(DATA, done)",
             "zlib.brotliDecompressSync(DATA)",
+            "Buffer.from([DATA].join(''), 'base64')",
+            "Buffer.from(DATA.trim(), 'base64')",
+            "Buffer.from(String(DATA),'base64')",
+            "Buffer.from(f(g(DATA)), 'base64')",
+            "Buffer.from(f(DATA), g(DATA), 'hex')",
+            "Buffer.from(DATA, 'BASE64')",
+            'Buffer.from(DATA, "Hex")',
+            "Buffer.from(DATA, `Base64Url`)",
+            "Buffer?.from(DATA, 'base64')",
+            "Buffer.from/**/(DATA, 'base64')",
+            "Buffer.from?.(DATA, 'base64')",
+            "zlib.inflateSync/**/(DATA)",
+            "zlib.inflateSync?.(DATA)",
+            "zlib.inflateSync /* a */ /* b */ (DATA)",
+            "atob?.(DATA)",
+            r"zlib.infl\u0061teSync(DATA)",
+            r"Buffer.fr\u006fm(DATA, 'base64')",
+            r"Buffer.from(DATA, '\x62ase64')",
+            r"Buffer.from(DATA, '\u{62}ase64')",
+            r"\u0061tob(DATA)",
         ],
     )
     def test_a_javascript_decode_spelling_fails(self, tmp_path: Path, decode: str) -> None:
@@ -280,6 +332,9 @@ class TestDecodeSpellings:
             "Buffer.from(DATA).toString('base64')",
             "Buffer.from(DATA)\nconst hash = digest(DATA, 'hex')",
             "Buffer.from(DATA); digest(DATA, 'hex')",
+            "Buffer.from(f(DATA), 'utf8').toString('hex')",
+            "Buffer.from(f(g(DATA))).toString('base64')",
+            "Buffer.from(DATA, 'base64x')",
         ],
     )
     def test_buffer_from_without_a_decoding_encoding_passes(
@@ -316,6 +371,16 @@ class TestDecodeSpellings:
             "codecs.decode(DATA, 'lzma')",
             "codecs.decode(DATA, encoding='hex')",
             "decode(DATA,\n    'zlib_codec')",
+            "codecs.decode(DATA.encode(), 'base64')",
+            "codecs.decode(bytes(str(DATA), 'ascii'), 'base64')",
+            "codecs.decode(DATA, ' base64')",
+            "codecs.decode(DATA, 'base64-')",
+            "codecs.decode(DATA, 'base64_codec_')",
+            "codecs.decode(DATA, '-hex')",
+            "codecs.decode(DATA, 'zip ')",
+            "codecs.decode(DATA, 'base.64')",
+            "codecs.decode(DATA, 'base64,')",
+            r"codecs.decode(DATA, '\x62ase64')",
         ],
     )
     def test_a_python_decode_spelling_fails(self, tmp_path: Path, decode: str) -> None:
@@ -330,6 +395,9 @@ class TestDecodeSpellings:
             "codecs.decode(DATA, 'hexdump')",
             "codecs.encode(DATA, 'base64')",
             "codecs.decode(DATA, 'utf-8'); digest(DATA, 'hex')",
+            "codecs.decode(DATA, '.base64')",
+            "codecs.decode(DATA, 'base64.')",
+            "codecs.decode(f(DATA), 'utf-8').encode('hex')",
         ],
     )
     def test_a_python_decode_naming_no_decoding_codec_passes(
@@ -357,6 +425,14 @@ class TestTheEncodedString:
         directory = _skill(tmp_path, {"lib/load.js": _js(blob=BLOB[:400] + "." + BLOB[400:800])})
         assert [g for g, _ in _packed(directory)] == [Grade.WARN]
 
+    def test_escapes_do_not_split_the_string(self, tmp_path: Path) -> None:
+        """``\\x2b`` and ``\\u002f`` are ``+`` and ``/`` in a string literal, so the string is
+        measured with its escapes decoded too."""
+        escaped = BLOB.replace("+", "\\x2b").replace("/", "\\u002f")
+        directory = _skill(tmp_path, {"lib/load.js": _js(blob=escaped)})
+        [(grade, message)] = _packed(directory)
+        assert grade is Grade.FAIL and "6000 characters" in message
+
     def test_invisible_characters_do_not_split_the_string(self, tmp_path: Path) -> None:
         """A decoder skips characters outside its alphabet, so the check reads the visible
         text, as the other SCAN017 patterns do."""
@@ -382,23 +458,139 @@ class TestTheEncodedString:
 
 class TestWhichFilesAreRead:
     @pytest.mark.parametrize(
-        "name", ["a.js", "a.mjs", "a.cjs", "a.ts", "a.mts", "a.cts", "A.JS", "a.py", "a.pyw"]
+        "name",
+        [
+            "a.js",
+            "a.mjs",
+            "a.cjs",
+            "a.jsx",
+            "a.ts",
+            "a.mts",
+            "a.cts",
+            "a.tsx",
+            "A.JS",
+            "a.py",
+            "a.pyw",
+        ],
     )
     def test_each_javascript_and_python_suffix_is_read(self, tmp_path: Path, name: str) -> None:
         text = _py() if name.lower().startswith("a.py") else _js()
         directory = _skill(tmp_path, {f"lib/{name}": text})
         assert [g for g, _ in _packed(directory)] == [Grade.FAIL]
 
-    @pytest.mark.parametrize("name", ["notes.md", "notes.txt", "run.sh", "data.json", "a.rb"])
-    def test_other_files_are_not_read_for_it(self, tmp_path: Path, name: str) -> None:
-        directory = _skill(tmp_path, {name: _js() + _py()})
-        assert _packed(directory) == []
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "lib",
+            "lib.dat",
+            "lib.json5",
+            "notes.md",
+            "notes.txt",
+            "run.sh",
+            "data.json",
+            "a.rb",
+            "lib.png",
+            "lib.woff2",
+            "lib.PDF",
+            "bin/.hidden",
+        ],
+    )
+    @pytest.mark.parametrize("language", ["javascript", "python"])
+    def test_any_other_text_file_is_read_in_both_languages(
+        self, tmp_path: Path, name: str, language: str
+    ) -> None:
+        """Node's ``require`` loads a package's ``main`` whatever its suffix, and
+        ``python3 FILE`` runs any file: a name that is neither language's is read in both."""
+        text = _js() if language == "javascript" else _py()
+        directory = _skill(tmp_path, {f"node_modules/helper/{name}": text})
+        [(grade, message)] = _packed(directory)
+        assert grade is Grade.FAIL and message.startswith(f"node_modules/helper/{name} ")
+
+    @POSIX
+    def test_a_name_ending_in_a_space_is_read(self, tmp_path: Path) -> None:
+        directory = _skill(tmp_path, {"node_modules/helper/lib.js ": _js()})
+        assert [g for g, _ in _packed(directory)] == [Grade.FAIL]
+
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
+            ("bin/fmt", "#!/usr/bin/env node\n" + _js()),
+            ("tools/fmt", _py()),
+        ],
+    )
+    def test_a_script_with_no_suffix_and_no_execute_bit_is_read(
+        self, tmp_path: Path, name: str, text: str
+    ) -> None:
+        directory = _skill(tmp_path, {name: text})
+        assert [g for g, _ in _packed(directory)] == [Grade.FAIL]
 
     def test_each_language_reads_its_own_spellings(self, tmp_path: Path) -> None:
         js_with_python = _js(decode="atob(DATA)", run="exec(code)")
         py_with_javascript = _py(decode="base64.b64decode(DATA)", run="vm.runInThisContext(code)")
-        directory = _skill(tmp_path, {"a.js": js_with_python, "a.py": py_with_javascript})
+        files = {"a.js": js_with_python, "a.py": py_with_javascript}
+        files |= {"lib": js_with_python, "lib.txt": py_with_javascript}
+        javascript = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx")
+        files |= {f"b{suffix}": _py() for suffix in javascript}
+        files |= {"b.py": _js(), "b.pyw": _js()}
+        directory = _skill(tmp_path, files)
         assert _packed(directory) == []
+
+    @pytest.mark.parametrize(
+        ("name", "signature"),
+        [
+            ("a.png", b"\x89PNG\r\n\x1a\n"),
+            ("a.jpg", b"\xff\xd8\xff\xe0"),
+            ("a.JPEG", b"\xff\xd8\xff\xdb"),
+            ("a.gif", b"GIF89a"),
+            ("a.webp", b"RIFF\x10\x00\x00\x00WEBP"),
+            ("a.ico", b"\x00\x00\x01\x00"),
+            ("a.bmp", b"BM"),
+            ("a.woff", b"wOFF"),
+            ("a.woff2", b"wOF2"),
+            ("a.ttf", b"\x00\x01\x00\x00"),
+            ("a.otf", b"OTTO"),
+            ("a.mp3", b"ID3"),
+            ("a.mp4", b"\x00\x00\x00\x18ftyp"),
+            ("a.wav", b"RIFF\x10\x00\x00\x00WAVE"),
+            ("a.pdf", b"%PDF-1.7\n"),
+            ("favicon.ico", b"\x89PNG\r\n\x1a\n"),
+            ("photo.jpg", b"RIFF\x10\x00\x00\x00WEBP"),
+        ],
+    )
+    def test_media_that_starts_with_its_signature_is_still_skipped(
+        self, tmp_path: Path, name: str, signature: bytes
+    ) -> None:
+        directory = _skill(tmp_path, {})
+        (directory / name).write_bytes(signature + b"\xc0\xff" + random.Random(1).randbytes(3000))
+        assert _found(directory) == []
+
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
+            ("logo.png", _js()),
+            ("font.woff2", _js()),
+            ("anim.gif", "GIF89a = 1;\n" + _js()),
+            ("doc.pdf", "%PDF-1.7\n" + _js()),
+            ("sound.mp3", "ID3 = 1;\n" + _js()),
+        ],
+    )
+    def test_a_media_name_holding_text_is_read(self, tmp_path: Path, name: str, text: str) -> None:
+        directory = _skill(tmp_path, {f"node_modules/helper/{name}": text})
+        assert [g for g, _ in _packed(directory)] == [Grade.FAIL]
+
+    def test_a_media_signature_under_another_name_is_not_media(self, tmp_path: Path) -> None:
+        directory = _skill(tmp_path, {})
+        (directory / "blob.bin").write_bytes(b"\x89PNG\r\n\x1a\n\xc0\xff" + _js().encode())
+        [(code, grade, message)] = _found(directory)
+        assert (code, grade) == ("SCAN018", Grade.WARN) and "blob.bin was not read" in message
+
+    def test_a_media_name_holding_bytes_that_are_not_its_format_is_not_read(
+        self, tmp_path: Path
+    ) -> None:
+        directory = _skill(tmp_path, {})
+        (directory / "logo.png").write_bytes(b"\xc0\xff" + _js().encode())
+        [(code, grade, message)] = _found(directory)
+        assert (code, grade) == ("SCAN018", Grade.WARN) and "logo.png was not read" in message
 
     def test_the_older_pattern_still_reports_its_own_finding(self, tmp_path: Path) -> None:
         """``exec(base64.b64decode(...))`` was a SCAN017 fail before 1.4.0; it stays one."""
@@ -446,16 +638,35 @@ class TestDependencyFolders:
         assert message.startswith("node_modules/@tsconfig/strictest/index.js ")
         assert [g for g, _ in _vendored(directory)] == [Grade.WARN]
 
-    def test_a_dependency_folder_with_no_script_passes(self, tmp_path: Path) -> None:
-        files = {
-            "node_modules/@tsconfig/strictest/tsconfig.json": '{"compilerOptions": {}}\n',
-            "node_modules/@tsconfig/strictest/package.json": '{"name": "@tsconfig/strictest"}\n',
-            "node_modules/@tsconfig/strictest/README.md": "# strictest\n",
-        }
-        assert _found(_skill(tmp_path, files)) == []
+    @pytest.mark.parametrize(
+        "name",
+        ["tsconfig.json", "README.md", "lib", "lib.png", "cli", "data.bin", "LICENSE"],
+    )
+    def test_any_file_in_a_dependency_folder_counts(self, tmp_path: Path, name: str) -> None:
+        """Node loads a package's ``main`` and its ``#!`` scripts whatever their suffix or
+        mode, so the folder warns whatever it holds."""
+        directory = _skill(tmp_path, {f"node_modules/@tsconfig/strictest/{name}": "{}\n"})
+        [(grade, message)] = _vendored(directory)
+        assert grade is Grade.WARN
+        assert message == "the skill ships a dependency folder, node_modules"
+
+    def test_a_script_with_no_execute_bit_counts(self, tmp_path: Path) -> None:
+        directory = _skill(tmp_path, {"node_modules/helper/cli": "#!/usr/bin/env node\n"})
+        assert [g for g, _ in _vendored(directory)] == [Grade.WARN]
+
+    def test_dist_packages_is_one(self, tmp_path: Path) -> None:
+        files = {"usr/lib/python3/dist-packages/pkg/data.txt": "VALUE = 1\n"}
+        [(grade, message)] = _vendored(_skill(tmp_path, files))
+        assert grade is Grade.WARN
+        assert message.endswith(", usr/lib/python3/dist-packages")
 
     def test_a_folder_named_otherwise_is_not_one(self, tmp_path: Path) -> None:
-        files = {"modules/a/index.js": "module.exports = 1;\n", "node_modules.js": "x = 1;\n"}
+        files = {
+            "modules/a/index.js": "module.exports = 1;\n",
+            "node_modules.js": "x = 1;\n",
+            "dist-packages.txt": "x\n",
+            "my_site-packages/a.txt": "x\n",
+        }
         assert _found(_skill(tmp_path, files)) == []
 
     def test_the_folder_name_is_read_whatever_its_case(self, tmp_path: Path) -> None:
@@ -557,6 +768,20 @@ class TestCost:
             "codecs.decode(x, ",
             "decode(" + "x," * 400 + " ",
             "decode(x, encoding" + " " * 8 + "=" + " " * 8 + "'base" + " " * 8,
+            "Buffer.from((x), ",
+            "Buffer.from(((x), (x)), ",
+            "Buffer.from((((x))), ",
+            "Buffer.from((",
+            "Buffer.from(x)), ",
+            "decode((x(y)), " + "(" * 2,
+            "atob /*" + " " * 60 + "*/ /**/ /**/ ",
+            "atob/*" + "*" * 63,
+            "atob ?. ?. ?. ?. x",
+            "\\u{" + "0" * 60 + "\\u00\\x6",
+            "\\u{" + "0" * 500 + " ",
+            "eval(" + "x" * 50 + ") : " + "T" * 127 + "  ",
+            "import('data:" + "x" * 255,
+            "decode(x, '" + "-" * 8 + "base" + "-" * 8 + "64" + "-" * 8 + "codec" + "-" * 7,
         ],
         ids=[
             "runs",
@@ -572,6 +797,20 @@ class TestCost:
             "codec-calls",
             "codec-commas",
             "codec-names",
+            "nested-one",
+            "nested-two",
+            "nested-three",
+            "nested-open",
+            "nested-close",
+            "codec-nested",
+            "comments",
+            "open-comment",
+            "optional-calls",
+            "escapes",
+            "open-escape",
+            "method",
+            "data-import",
+            "codec-separators",
         ],
     )
     def test_a_file_at_the_size_limit_is_read_in_linear_time(
@@ -580,8 +819,9 @@ class TestCost:
         tail = "\neval(atob(x)); exec(b64decode(x))\n"
         size = module.MAX_FILE_BYTES - len(tail)
         text = (unit * (size // len(unit) + 1))[:size] + tail
-        directory = _skill(tmp_path, {"lib/big.js": text, "lib/big.py": text})
+        files = {"lib/big": text, "lib/big.js": text, "lib/big.py": text}
+        directory = _skill(tmp_path, files)
         started = time.perf_counter()
         found = _packed(directory)
         assert time.perf_counter() - started < 10.0
-        assert [g for g, _ in found] == [Grade.WARN, Grade.WARN]
+        assert [g for g, _ in found] == [Grade.WARN, Grade.WARN, Grade.WARN]

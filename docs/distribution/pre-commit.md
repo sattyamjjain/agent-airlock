@@ -26,7 +26,7 @@ repos:
 Set `files:` in your own config when your tool manifests or policy files have other names.
 A hook fails the commit on any non-zero exit of the command it runs, so for scan-tools and
 scan-skills a warning fails it too. scan-skills reads the whole skill folder on disk, so a
-`node_modules` or `site-packages` folder with scripts in it (SCAN018, a warning) fails the
+`node_modules`, `site-packages` or `dist-packages` folder (SCAN018, a warning) fails the
 hook even when git ignores the folder.
 
 ## Options
