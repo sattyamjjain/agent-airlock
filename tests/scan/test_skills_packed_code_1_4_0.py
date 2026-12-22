@@ -557,9 +557,11 @@ class TestWhichFilesAreRead:
             ("photo.jpg", b"RIFF\x10\x00\x00\x00WEBP"),
         ],
     )
-    def test_media_that_starts_with_its_signature_is_still_skipped(
+    def test_media_that_starts_with_its_signature_and_holds_no_script_passes(
         self, tmp_path: Path, name: str, signature: bytes
     ) -> None:
+        """Media is read with each invalid byte replaced (1.3.11); bytes that hold no
+        script pattern give no finding."""
         directory = _skill(tmp_path, {})
         (directory / name).write_bytes(signature + b"\xc0\xff" + random.Random(1).randbytes(3000))
         assert _found(directory) == []
@@ -584,13 +586,12 @@ class TestWhichFilesAreRead:
         [(code, grade, message)] = _found(directory)
         assert (code, grade) == ("SCAN018", Grade.WARN) and "blob.bin was not read" in message
 
-    def test_a_media_name_holding_bytes_that_are_not_its_format_is_not_read(
-        self, tmp_path: Path
-    ) -> None:
+    def test_a_media_name_holding_bytes_that_are_not_utf_8_is_read(self, tmp_path: Path) -> None:
+        """Since 1.3.11 a media file is read with each invalid byte replaced, whatever it
+        starts with, so the loader after two bytes that are not UTF-8 fails the skill."""
         directory = _skill(tmp_path, {})
         (directory / "logo.png").write_bytes(b"\xc0\xff" + _js().encode())
-        [(code, grade, message)] = _found(directory)
-        assert (code, grade) == ("SCAN018", Grade.WARN) and "logo.png was not read" in message
+        assert [(code, grade) for code, grade, _ in _found(directory)] == [("SCAN017", Grade.FAIL)]
 
     def test_the_older_pattern_still_reports_its_own_finding(self, tmp_path: Path) -> None:
         """``exec(base64.b64decode(...))`` was a SCAN017 fail before 1.4.0; it stays one."""

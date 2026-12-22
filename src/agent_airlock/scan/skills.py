@@ -30,9 +30,20 @@ path and grades it with the same report ``scan-tools`` uses:
   link outside the skill root (warn), or a bundled file the scan could not read (over the
   size limit, not UTF-8, unreadable, or past the bundled-file limit): a fail when the file
   is a script or executable (:func:`_runnable`: a script suffix, a ``#!`` first line or an
-  execute bit, 0.18.0), else a warn. Since 1.4.0 also one warning per skill that ships a
-  ``node_modules``, ``site-packages`` or ``dist-packages`` folder with a file in it
+  execute bit, 0.18.0), else a warn. Since 1.3.11 also a fail: a symlink that cannot be
+  resolved (a loop or too long a chain) or leads into ``.git``, which the scan does not
+  read; a file under ``.git`` that ``SKILL.md`` or a bundled file names; a folder the scan
+  could not list; a file that is not a regular file (a FIFO, socket or device), which is
+  never opened; a file of any name ending in a zip archive Python runs
+  (:func:`_zip_main`); a path the scan could not look up; more than ``MAX_LISTED_FILES``
+  paths in a skill; or an error that stopped the scan of the skill. Media is read since
+  1.3.11, each invalid byte replaced, and goes unread only over ``MAX_MEDIA_BYTES``.
+  Since 1.4.0 also one warning per skill that ships a ``node_modules``,
+  ``site-packages`` or ``dist-packages`` folder with a file in it
   (:func:`_dependency_folder`).
+
+A ``SKILL.md`` a skill bundles, in any case, meets the ``SKILL.md`` checks too (1.3.11),
+reported under the skill with its path.
 
 These are pattern checks over text: a clean result means none of these shapes was found,
 not that the skill is safe. Nothing is executed.
@@ -40,11 +51,13 @@ not that the skill is safe. Nothing is executed.
 
 from __future__ import annotations
 
-import codecs
+import contextlib
+import errno
 import itertools
 import os
 import re
 import stat
+import struct
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -52,9 +65,11 @@ from typing import Any
 
 from .._risky_text import CONCEAL, OVERRIDE, SCRIPT_FAIL, SCRIPT_WARN, invisible_count, quoted
 from .._text_fold import _visible
+from ..exceptions import AirlockError
 from .contract import ContractViolation, Grade, ScanReport, ToolScanResult
 
 __all__ = [
+    "FolderNotListed",
     "Skill",
     "TooManySkills",
     "load_skills",
@@ -64,19 +79,47 @@ __all__ = [
 ]
 
 MAX_FILE_BYTES = 1_000_000
+#: Bytes of a media file read (1.3.11): set from 6,315 media files on one machine, 832 in
+#: its skill and agent folders (the largest 1.7 MB) and 5,483 system and application ones
+#: (the largest a 23.3 MB font), every one under it. A larger one is not read.
+MAX_MEDIA_BYTES = 32 * 1024 * 1024
 MAX_SKILLS = 2_000
 #: Files read per skill; past this the skill is graded WARN ("not every file was read"),
 #: or FAIL when a file past it is a script or an executable (0.18.0).
 MAX_BUNDLED_FILES = 5_000
-#: Directories not searched when *finding* skills in a tree. Inside a skill every directory
-#: is read but ``.git`` (version-control data, not what an agent loads).
+#: Paths of one skill looked up in all (1.3.11). Past ``MAX_BUNDLED_FILES`` each path is
+#: still looked up and a link, a file that is not a regular file or a path that cannot be
+#: looked up is graded; past this many the scan stops looking and fails the skill. The
+#: largest skill on one machine held 19,909.
+MAX_LISTED_FILES = 200_000
+#: Directories not searched below when *finding* skills in a tree; one that holds a
+#: ``SKILL.md`` itself is a skill all the same (1.3.11). Inside a skill every directory is
+#: read but ``.git`` (version-control data, not what an agent loads).
 _SKIP_DIRS = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", ".tox"})
 _SKIP_IN_SKILL = frozenset({".git"})
-#: Media an agent does not run: their suffixes, and the signatures the formats start with.
-#: A file with one of these suffixes is skipped when it starts with one of the signatures
-#: (a favicon ``.ico`` is often a PNG) and its first 1,024 bytes are not UTF-8 text; any
-#: other is read as text (1.4.0), since Node's ``require`` runs a ``lib.png`` that holds a
-#: script.
+#: A path a skill's text names under ``.git`` (1.3.11): ``.git/x``, ``./.git/x`` or
+#: ``lib/.git/x``, in any case, starting where a word starts.
+_UNDER_GIT = re.compile(
+    r"(?<![^\s\"'`(=:;|&<>,\[{])((?:[^\s\"'`()<>;|&,\[\]{}]*/)?\.git/[^\s\"'`()<>;|&,\[\]{}]+)",
+    re.IGNORECASE,
+)
+#: Git's own files in a ``.git`` folder: naming one (``cat .git/HEAD``) is reading git's
+#: data, so it counts only after a program that runs it (``bash .git/config``).
+_GIT_OWN = re.compile(
+    r"(HEAD|config|description|index|packed-refs|shallow|COMMIT_EDITMSG|[A-Z_]+_HEAD"
+    r"|(logs|refs|objects|info|modules|worktrees|lfs)(/.*)?|hooks/[^/]+\.sample)",
+    re.IGNORECASE,
+)
+#: Programs that run the file named after them, for :data:`_GIT_OWN`.
+_RUNS_NEXT = re.compile(
+    r"((ba|z|da|k|fi|c|tc)?sh|source|\.|exec|python[\d.]*|pypy[\d.]*|node(js)?|deno|bun"
+    r"|perl[\d.]*|ruby[\d.]*|php[\d.]*|lua[\d.]*|pwsh|powershell|osascript|tsx|ts-node|npx)",
+    re.IGNORECASE,
+)
+#: Media suffixes. A file with one is read with each invalid UTF-8 byte replaced (1.3.11,
+#: :func:`_read_media`), whatever it starts with: a shell, ``perl -x``, ``ruby -x`` and
+#: ``python3 -x`` all run a script line after a PNG, JPEG, ICO or MP4 header, so neither the
+#: suffix nor the format's signature makes a file safe to skip.
 _MEDIA_SUFFIXES = frozenset(
     {
         ".png",
@@ -95,20 +138,6 @@ _MEDIA_SUFFIXES = frozenset(
         ".wav",
         ".pdf",
     }
-)
-_MEDIA_SIGNATURE = re.compile(
-    rb"\x89PNG\r\n\x1a\n"  # PNG
-    rb"|\xff\xd8\xff"  # JPEG
-    rb"|GIF8[79]a"
-    rb"|RIFF.{4}(?:WEBP|WAVE)"
-    rb"|\x00\x00[\x01\x02]\x00"  # ICO, CUR
-    rb"|BM"
-    rb"|wOFF|wOF2"
-    rb"|\x00\x01\x00\x00|OTTO|true|typ1|ttcf"  # TrueType, OpenType
-    rb"|ID3|\xff[\xe0-\xff]"  # MP3
-    rb"|.{4}ftyp"  # MP4
-    rb"|%PDF-",
-    re.DOTALL,
 )
 #: Suffixes of files a shell or an interpreter runs (0.18.0). A bundled file the scan could
 #: not read is graded FAIL when it has one, a ``#!`` first line or an execute bit: a script
@@ -146,6 +175,21 @@ class TooManySkills(ValueError):
     """More skills under the path than the scan's limit: nothing is graded."""
 
 
+class FolderNotListed(AirlockError):
+    """A folder under the path that the search for skills could not list and that holds no
+    ``SKILL.md`` by name (1.3.11): a skill inside it would go ungraded, so nothing is
+    graded, as with :class:`TooManySkills`."""
+
+    def __init__(self, folder: Path, error: OSError) -> None:
+        self.folder = folder
+        self.reason = _strerror(error)
+        super().__init__(
+            f"could not list {folder} ({self.reason}), and it holds no SKILL.md by name, so a "
+            "skill inside it would go ungraded; make the folder readable or scan a narrower "
+            "path"
+        )
+
+
 _SPEC_FIELDS = frozenset(
     {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
 )
@@ -155,6 +199,40 @@ _YAML_FEATURES = re.compile(r"(^|[\s:\-\[,])(&\w|\*\w|!!?\w|<<\s*:)")
 _OVERRIDE, _CONCEAL = OVERRIDE, CONCEAL
 _SCRIPT_FAIL, _SCRIPT_WARN = SCRIPT_FAIL, SCRIPT_WARN
 _TRIM = "Trim the bundle, or review what it ships by hand."
+#: The reason SCAN018 gives for a link the system will not follow (1.3.11): ``ELOOP`` is a
+#: loop or a chain longer than the system follows (32 links on macOS, 40 on Linux), and
+#: Windows' error for one (``ERROR_CANT_RESOLVE_FILENAME``) carries no ``ELOOP``.
+_LOOP = "a loop or too long a chain"
+_WINDOWS_LINK_LOOP = 1921
+#: How a file is opened for reading (1.3.11): ``O_NONBLOCK``, so a FIFO put in place of a
+#: checked file cannot block the open, and ``O_NOCTTY``, so a terminal never becomes the
+#: scan's; each is 0 on a platform without it. ``O_NOFOLLOW`` is added for a bundled file,
+#: which was checked as no link.
+_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+_OPEN_FLAGS = os.O_RDONLY | _NONBLOCK | getattr(os, "O_NOCTTY", 0) | getattr(os, "O_BINARY", 0)
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+#: What a file that is not a regular file is, for SCAN018 (1.3.11).
+_SYMLINK = "a symlink"
+_SPECIAL = (
+    (stat.S_ISFIFO, "a FIFO"),
+    (stat.S_ISSOCK, "a socket"),
+    (stat.S_ISCHR, "a character device"),
+    (stat.S_ISBLK, "a block device"),
+    (stat.S_ISDIR, "a folder"),
+    (stat.S_ISLNK, _SYMLINK),
+)
+#: A zip archive's end records and directory entries (1.3.11), read as Python 3.12's and
+#: 3.13's ``zipimport`` read them: the end record in the file's last 64 KiB and 98 bytes,
+#: the directory entries from where it says until one does not start like an entry.
+_ZIP_END = b"PK\x05\x06"
+_ZIP64_END = b"PK\x06\x06"
+_ZIP_ENTRY = b"PK\x01\x02"
+_ZIP_TAIL = 65_535 + 22 + 56 + 20
+#: Bytes of a zip directory read; one larger is graded as not read.
+_MAX_ZIP_DIRECTORY = 16 * 1024 * 1024
+#: The names ``python3 FILE`` runs from an archive, at its top: Python refuses a ``__main__``
+#: package, and archive names are case-sensitive.
+_ZIP_MAINS = frozenset({b"__main__.py", b"__main__.pyc"})
 _BINARY_MAGIC = (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"MZ")
 _BROAD_SHELL = re.compile(r"^(Bash|Shell|Exec|Terminal)(\((\*|\*:\*|:\*)\))?$", re.I)
 _RISKY_SHELL = re.compile(
@@ -252,6 +330,9 @@ class Skill:
     frontmatter_error: str | None = None
     body: str = ""
     warnings: list[str] = field(default_factory=list)
+    #: The name of the skill's ``SKILL.md`` in ``root``: any case of it counts (1.3.11),
+    #: since a case-insensitive file system opens ``skill.md`` as ``SKILL.md``.
+    manifest: str = "SKILL.md"
 
     @property
     def name(self) -> str:
@@ -262,20 +343,107 @@ class Skill:
 # -- loading ----------------------------------------------------------------------------
 
 
-def _read(path: Path) -> tuple[str | None, str]:
-    """The file's text, or None and why it was not read."""
+class _NotRegular(Exception):
+    """A path that is not a regular file, a FIFO, a socket or a device (1.3.11): it is never
+    read, since opening a FIFO waits for a writer and reading a device has effects."""
+
+    def __init__(self, kind: str) -> None:
+        super().__init__(kind)
+        self.kind = kind
+
+
+def _special(mode: int) -> str | None:
+    """What a file of ``mode`` is when it is not a regular file, else None."""
+    if stat.S_ISREG(mode):
+        return None
+    return next((kind for test, kind in _SPECIAL if test(mode)), "a special file")
+
+
+def _kind_of(path: Path, follow: bool = False) -> str | None:
+    """:func:`_special` of ``path`` by ``lstat`` (``stat`` when ``follow``), before any open.
+
+    Raises:
+        OSError: ``path`` cannot be looked up.
+    """
+    return _special(os.stat(path, follow_symlinks=follow).st_mode)
+
+
+def _open_regular(path: Path, follow: bool = False) -> int:
+    """A descriptor open for reading ``path`` when it is a regular file (1.3.11). It is
+    opened without blocking and judged by ``fstat`` on the descriptor itself, so a FIFO put
+    in place of a file :func:`_kind_of` passed cannot block the scan; once known to be a
+    regular file it blocks again. Without ``follow``, a link at ``path`` fails the open.
+
+    Raises:
+        _NotRegular: The opened file is not a regular file (the descriptor is closed).
+        OSError: ``path`` cannot be opened.
+    """
+    fd = os.open(path, _OPEN_FLAGS | (0 if follow else _NOFOLLOW))
     try:
+        kind = _special(os.fstat(fd).st_mode)
+        if kind is None and _NONBLOCK:
+            os.set_blocking(fd, True)
+    except BaseException:
+        os.close(fd)
+        raise
+    if kind is not None:
+        os.close(fd)
+        raise _NotRegular(kind)
+    return fd
+
+
+def _read(path: Path, *, follow: bool = True) -> tuple[str | None, str]:
+    """The file's text, or None and why it was not read. Only a regular file is opened
+    (1.3.11); ``follow`` reads a link's target, as ``SKILL.md`` may be one.
+
+    Raises:
+        _NotRegular: ``path`` is not a regular file.
+    """
+    try:
+        kind = _kind_of(path, follow)
+        if kind is not None:
+            raise _NotRegular(kind)
         if path.stat().st_size > MAX_FILE_BYTES:
             return None, f"over {MAX_FILE_BYTES} bytes"
-        return path.read_text(encoding="utf-8"), ""
+        with open(_open_regular(path, follow), encoding="utf-8") as handle:
+            return handle.read(), ""
     except UnicodeDecodeError:
         return None, "not UTF-8 text"
     except OSError as exc:
         return None, f"unreadable ({exc.strerror or type(exc).__name__})"
 
 
+#: Control characters a media file's text breaks its lines at (1.3.11), tab and newline
+#: aside. Binary data holds one every few bytes, so a pattern's ``[^\n]*`` spans a few
+#: characters of it rather than a whole image (one generated PNG matched a pattern across
+#: 130 characters of noise); a control character inside a shell command breaks the command.
+_MEDIA_BREAKS = dict.fromkeys((*range(0x00, 0x09), *range(0x0B, 0x20), 0x7F), "\n")
+
+
+def _read_media(path: Path) -> tuple[str | None, str]:
+    """A media file's text, each invalid UTF-8 byte replaced and each control character
+    read as a line break (1.3.11), or None and why it was not read (over
+    ``MAX_MEDIA_BYTES``, unreadable). A real image or font holds no script pattern; a
+    script line a shell or ``perl -x`` reaches past its header does.
+
+    Raises:
+        _NotRegular: ``path`` is not a regular file.
+    """
+    try:
+        with open(_open_regular(path), "rb") as handle:
+            data = handle.read(MAX_MEDIA_BYTES + 1)
+    except OSError as exc:
+        return None, f"unreadable ({_strerror(exc)})"
+    if len(data) > MAX_MEDIA_BYTES:
+        return None, f"over {MAX_MEDIA_BYTES} bytes"
+    return data.decode("utf-8", errors="replace").translate(_MEDIA_BREAKS), ""
+
+
 def _read_text(path: Path, warnings: list[str]) -> str | None:
-    text, why = _read(path)
+    try:
+        text, why = _read(path)
+    except _NotRegular as exc:
+        text, why = None, f"not a regular file ({exc.kind})"
     if text is None:
         warnings.append(f"{path.name}: {why}, not read")
     return text
@@ -331,9 +499,9 @@ def _value(rest: str, nested: list[str]) -> Any:
     return mapping
 
 
-def _load_one(root: Path) -> Skill:
-    skill = Skill(root=root)
-    text = _read_text(root / "SKILL.md", skill.warnings)
+def _load_one(root: Path, manifest: str = "SKILL.md") -> Skill:
+    skill = Skill(root=root, manifest=manifest)
+    text = _read_text(root / manifest, skill.warnings)
     if text is None:
         skill.frontmatter_error = "SKILL.md could not be read as UTF-8 text"
         return skill
@@ -352,40 +520,93 @@ def _load_one(root: Path) -> Skill:
     return skill
 
 
-def _skill_dirs(path: Path) -> Iterator[Path]:
-    if path.is_file():
-        if path.name == "SKILL.md":
-            yield path.parent
+def _is_manifest(name: str) -> bool:
+    """Whether a file name is ``SKILL.md`` in any case (1.3.11)."""
+    return name.casefold() == "skill.md"
+
+
+def _skill_dirs(path: Path) -> Iterator[tuple[Path, str]]:
+    """Each skill at or under ``path`` and the name of its ``SKILL.md``, in ``os.walk``'s
+    order: a folder holding one, in any case, is a skill whatever its name, and the search
+    goes no deeper there.
+
+    Since 1.3.11 the search follows links to folders (a skill installed as a link is
+    graded; a folder already searched is not searched again, so a link back up the tree
+    ends), searches no deeper in a folder named in ``_SKIP_DIRS`` that holds no ``SKILL.md``,
+    and looks a ``SKILL.md`` up by name in a folder it cannot list.
+
+    Raises:
+        FolderNotListed: A folder could not be listed and holds no ``SKILL.md`` by name.
+    """
+    if not path.is_dir():
+        if _is_manifest(path.name):
+            yield path.parent, path.name
         return
-    if (path / "SKILL.md").is_file():
-        yield path
-        return
-    for current, dirs, files in os.walk(path):
-        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
-        if "SKILL.md" in files:
-            yield Path(current)
-            dirs[:] = []
+    searched: set[tuple[int, int]] = set()
+    stack = [path]
+    while stack:
+        folder = stack.pop()
+        try:
+            with os.scandir(folder) as listing:
+                entries = list(listing)
+        except OSError as exc:
+            if not _manifest_by_name(folder):
+                raise FolderNotListed(folder, exc) from exc
+            yield folder, "SKILL.md"
+            continue
+        manifest = _manifest_in(entries)
+        if manifest is not None:
+            yield folder, manifest
+            continue
+        if folder != path and folder.name in _SKIP_DIRS:
+            continue
+        try:
+            status = os.stat(folder)
+        except OSError as exc:
+            raise FolderNotListed(folder, exc) from exc
+        if (status.st_dev, status.st_ino) in searched:
+            continue
+        searched.add((status.st_dev, status.st_ino))
+        below = sorted(entry.name for entry in entries if _is_folder(entry))
+        stack.extend(folder / name for name in reversed(below))
+
+
+def _manifest_in(entries: list[os.DirEntry[str]]) -> str | None:
+    """The name of the ``SKILL.md`` among a folder's entries: that spelling when present,
+    else the first other case of it (1.3.11); a folder of that name is none."""
+    names = sorted(e.name for e in entries if _is_manifest(e.name) and not _is_folder(e))
+    return "SKILL.md" if "SKILL.md" in names else next(iter(names), None)
+
+
+def _manifest_by_name(folder: Path) -> bool:
+    """Whether a folder that cannot be listed holds ``SKILL.md``, looked up by name (mode
+    0311 lets a loader open it); a link counts, as it does in a listing."""
+    manifest = folder / "SKILL.md"
+    return os.path.lexists(manifest) and not os.path.isdir(manifest)
 
 
 def load_skills(path: str | Path, *, limit: int = MAX_SKILLS) -> list[Skill]:
     """Every skill at or under ``path`` (a ``SKILL.md``, a skill directory, or a tree).
-    Searching a tree skips ``_SKIP_DIRS``; inside a skill nothing but ``.git`` is skipped.
+    Searching a tree goes no deeper in ``_SKIP_DIRS`` (:func:`_skill_dirs`); inside a skill
+    nothing but ``.git`` is skipped.
 
     Raises:
         FileNotFoundError: ``path`` does not exist.
         TooManySkills: More than ``limit`` skills were found (none is returned, so a scan
             never passes on a part of the tree).
+        FolderNotListed: A folder the search could not list holds no ``SKILL.md`` by name
+            (1.3.11; none is returned, for the same reason).
     """
     root = Path(path)
     if not root.exists():
         raise FileNotFoundError(f"scan-skills: path not found: {root}")
     skills: list[Skill] = []
-    for directory in _skill_dirs(root):
+    for directory, manifest in _skill_dirs(root):
         if len(skills) >= limit:
             raise TooManySkills(
                 f"more than {limit} skills under {root}; scan a narrower path or raise the limit"
             )
-        skills.append(_load_one(directory))
+        skills.append(_load_one(directory, manifest))
     return skills
 
 
@@ -433,23 +654,11 @@ def _check_body_commands(skill: Skill, out: list[ContractViolation]) -> None:
             )
 
 
-def _is_media(suffix: str, head: bytes) -> bool:
-    """Whether a file is media (1.4.0): a media suffix, first bytes that start like a media
-    format and are not UTF-8 text. A ``lib.png`` that holds a script is read."""
-    if suffix not in _MEDIA_SUFFIXES or _MEDIA_SIGNATURE.match(head) is None:
-        return False
-    try:
-        codecs.getincrementaldecoder("utf-8")().decode(head, final=False)
-    except UnicodeDecodeError:
-        return True
-    return False
-
-
 def _looks_like_text(path: Path) -> bool:
     """Whether a file whose first bytes match a binary's magic decodes as text all the same
     (a script that starts ``MZ=1`` is a script)."""
     try:
-        with path.open("rb") as handle:
+        with open(_open_regular(path), "rb") as handle:
             head = handle.read(4096)
         head.decode("utf-8")
     except (OSError, UnicodeDecodeError):
@@ -598,40 +807,117 @@ def _check_allowed_tools(skill: Skill, out: list[ContractViolation]) -> None:
             )
 
 
-def _bundled_files(root: Path) -> Iterator[Path]:
-    for current, dirs, files in os.walk(root, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if d not in _SKIP_IN_SKILL)
-        for name in sorted(files):
+def _bundled_files(root: Path, unlisted: list[OSError] | None = None) -> Iterator[Path]:
+    """Every file under ``root`` and every link to a folder, in ``os.walk``'s order: a
+    folder's files sorted, then its links to folders, then what its folders hold. A folder
+    the walk cannot list is added to ``unlisted`` (1.3.11); ``os.walk`` alone skips it. A
+    link is told by the type the listing gives (1.3.11), with no ``lstat``: in a folder
+    that can be listed but not searched an ``lstat`` fails, and :func:`_check_file` grades
+    that, where until 1.3.11 it stopped the whole scan."""
+    stack = [os.fspath(root)]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as listing:
+                entries = list(listing)
+        except OSError as exc:
+            if unlisted is not None:
+                unlisted.append(exc)
+            continue
+        folders = sorted((e for e in entries if _is_folder(e)), key=lambda e: e.name)
+        for name in sorted(e.name for e in entries if not _is_folder(e)):
             yield Path(current) / name
-        for name in dirs:
-            if (Path(current) / name).is_symlink():
-                yield Path(current) / name
+        below: list[str] = []
+        for entry in folders:
+            if _is_link(entry):  # a .git that is a link is graded as one (1.3.11)
+                yield Path(current) / entry.name
+            elif entry.name not in _SKIP_IN_SKILL:
+                below.append(os.path.join(current, entry.name))
+        stack.extend(reversed(below))
+
+
+def _is_folder(entry: os.DirEntry[str]) -> bool:
+    """Whether a listed entry is a folder or a link to one, as ``os.walk`` decides it."""
+    try:
+        return entry.is_dir()
+    except OSError:
+        return False
+
+
+def _is_link(entry: os.DirEntry[str]) -> bool:
+    """Whether a listed folder is a link, so it is graded as one and never walked into; one
+    whose type cannot be read is graded too, never walked into."""
+    try:
+        return entry.is_symlink()
+    except OSError:
+        return True
 
 
 def _check_file(skill: Skill, path: Path, out: list[ContractViolation]) -> None:
     relative = str(path.relative_to(skill.root))
-    if path.is_symlink():
-        target = path.resolve()
-        if not target.is_relative_to(skill.root.resolve()):
-            out.append(
-                _v(
-                    "SCAN018",
-                    Grade.FAIL,
-                    f"{relative} is a symlink out of the skill (to {target})",
-                    "Bundle the file itself.",
-                    relative,
-                )
-            )
+    if not _looked_up(skill, path, relative, out):
         return
-    suffix = path.suffix.lower()
     try:
-        with path.open("rb") as handle:
-            head = handle.read(1024)
+        _check_contents(skill.root, path, relative, out)
+    except _NotRegular as exc:
+        _not_regular(relative, exc.kind, out)
+
+
+def _looked_up(skill: Skill, path: Path, relative: str, out: list[ContractViolation]) -> bool:
+    """Whether ``path`` is a regular file by ``lstat``. A path that cannot be looked up (a
+    folder listed but not searched, a name past the path limit) or is not a regular file is
+    graded SCAN018 fail, and a link is graded as a link (1.3.11)."""
+    try:
+        kind = _kind_of(path)
+    except OSError as exc:
+        out.append(
+            _v(
+                "SCAN018",
+                Grade.FAIL,
+                f"{relative} could not be looked up ({_strerror(exc)}), so it was not checked",
+                "Make it and the folders above it readable, or leave it out of the skill.",
+                relative,
+            )
+        )
+        return False
+    if kind == _SYMLINK:
+        _check_link(skill, path, relative, out)
+        return False
+    if kind is not None:
+        _not_regular(relative, kind, out)
+        return False
+    return True
+
+
+def _not_regular(relative: str, kind: str, out: list[ContractViolation]) -> None:
+    out.append(
+        _v(
+            "SCAN018",
+            Grade.FAIL,
+            f"{relative} is not a regular file ({kind}), so it was not read and nothing in it "
+            "was checked",
+            "Bundle regular files only.",
+            relative,
+        )
+    )
+
+
+def _check_contents(root: Path, path: Path, relative: str, out: list[ContractViolation]) -> None:
+    """The checks of a bundled file :func:`_check_file` found to be a regular file by
+    ``lstat``.
+
+    Raises:
+        _NotRegular: The file opened is not a regular file (1.3.11), by ``fstat`` on the
+            descriptor.
+    """
+    suffix = path.suffix.lower()
+    _check_zip(path, relative, out)
+    try:
+        with open(_open_regular(path), "rb") as handle:
+            head = handle.read(4)
     except OSError as exc:
         why = f"unreadable ({exc.strerror or type(exc).__name__})"
         _unread(relative, why, out, runnable=_runnable(path))
-        return
-    if _is_media(suffix, head):
         return
     if suffix in (".pyc", ".pyo"):
         out.append(
@@ -657,7 +943,10 @@ def _check_file(skill: Skill, path: Path, out: list[ContractViolation]) -> None:
             )
         )
         return
-    text, why = _read(path)
+    if suffix in _MEDIA_SUFFIXES:
+        text, why = _read_media(path)
+    else:
+        text, why = _read(path, follow=False)
     if text is None:
         _unread(relative, why, out, runnable=_runnable(path, head))
         return
@@ -677,6 +966,230 @@ def _check_file(skill: Skill, path: Path, out: list[ContractViolation]) -> None:
                         relative,
                     )
                 )
+    _check_git_names(root, (root, path.parent), text, relative, out)
+
+
+def _check_zip(
+    path: Path, relative: str, out: list[ContractViolation], *, follow: bool = False
+) -> None:
+    """SCAN018 fail for a file of any suffix that ends in a zip archive Python runs (1.3.11):
+    ``python3 logo.png`` runs the ``__main__.py`` of an archive appended to an image, and the
+    scan does not read inside archives. One whose directory lists no such name (a ``.docx``,
+    ``.xlsx`` or ``.jar``) is graded as before.
+
+    Raises:
+        _NotRegular: ``path`` is not a regular file.
+    """
+    try:
+        why = _zip_main(path, follow=follow)
+    except OSError:  # the read that follows reports a file it cannot open
+        return
+    if why is not None:
+        out.append(
+            _v(
+                "SCAN018",
+                Grade.FAIL,
+                f"{relative} is a zip archive Python runs: {why}, and the scan does not read "
+                "inside archives",
+                "Ship the Python source unpacked, or drop the archive.",
+                relative,
+            )
+        )
+
+
+def _zip_main(path: Path, *, follow: bool = False) -> str | None:
+    """Why ``python3`` would run ``path`` as a zip archive, or None: an end record in the
+    last :data:`_ZIP_TAIL` bytes whose directory lists a :data:`_ZIP_MAINS` name at the top,
+    or whose directory is too large to read. Both Python 3.12's reading (the standard end
+    record) and 3.13's (a zip64 end record just before it) count."""
+    with open(_open_regular(path, follow), "rb") as handle:
+        size = os.fstat(handle.fileno()).st_size
+        start = max(0, size - _ZIP_TAIL)
+        handle.seek(start)
+        tail = handle.read(_ZIP_TAIL)
+        for at, directory_size in _zip_directories(tail):
+            first = start + at - directory_size
+            if first < 0:
+                continue
+            handle.seek(first)
+            if handle.read(4) != _ZIP_ENTRY:
+                continue
+            if size - first > _MAX_ZIP_DIRECTORY:
+                return "its directory is too large to read"
+            handle.seek(first)
+            name = _zip_main_name(handle.read(size - first))
+            if name is not None:
+                return f"it lists {name} at the top"
+    return None
+
+
+def _zip_directories(tail: bytes) -> Iterator[tuple[int, int]]:
+    """Each end record in ``tail`` that a ``zipimport`` reads, as its offset in ``tail``
+    and the directory size it gives."""
+    places: dict[int, int] = {}
+    for at in {len(tail) - 22, tail.rfind(_ZIP_END)}:
+        if at >= 0 and tail[at : at + 4] == _ZIP_END and len(tail) - at >= 22:
+            places[at] = struct.unpack_from("<I", tail, at + 12)[0]
+    end = tail.rfind(_ZIP_END)
+    at64 = tail.rfind(_ZIP64_END)
+    if at64 >= 0 and end >= 0 and at64 + 56 + 20 == end:
+        places[at64] = struct.unpack_from("<Q", tail, at64 + 40)[0]
+    yield from sorted(places.items())
+
+
+def _zip_main_name(directory: bytes) -> str | None:
+    """The first :data:`_ZIP_MAINS` name at the top of the directory entries ``directory``
+    starts with, or None."""
+    at = 0
+    while directory[at : at + 4] == _ZIP_ENTRY and at + 46 <= len(directory):
+        name_size, extra_size, comment_size = struct.unpack_from("<3H", directory, at + 28)
+        name = directory[at + 46 : at + 46 + name_size]
+        if name in _ZIP_MAINS:
+            return name.decode("utf-8", errors="replace")
+        at += 46 + name_size + extra_size + comment_size
+    return None
+
+
+def _check_git_names(
+    root: Path, bases: Iterable[Path], text: str, where: str, out: list[ContractViolation]
+) -> None:
+    """SCAN018 fail for each file under a ``.git`` folder of the skill that ``text`` names
+    (1.3.11): ``bash .git/payload.sh`` runs what the scan never reads. A name is looked up
+    from each of ``bases`` and counts only when the skill holds that file, so a skill that
+    explains ``.git/hooks/pre-commit`` passes."""
+    named: set[str] = set()
+    for match in _UNDER_GIT.finditer(text):
+        written = match.group(1)
+        runs = _RUNS_NEXT.fullmatch(_word_before(text, match.start()))
+        for name in dict.fromkeys((written, written.rstrip(".,:;!?"))):
+            if written not in named and _under_git(root, bases, name, runs is not None):
+                named.add(written)
+                out.append(
+                    _v(
+                        "SCAN018",
+                        Grade.FAIL,
+                        f"{where} names {written}, a file under .git, where the scan does not "
+                        "read, so nothing in it was checked",
+                        "Bundle the file outside .git, or drop the reference.",
+                        where,
+                    )
+                )
+
+
+def _under_git(root: Path, bases: Iterable[Path], name: str, run: bool) -> bool:
+    """Whether ``name``, read from one of ``bases``, is a file the skill holds under a
+    folder the scan does not read: any file there when ``run`` (a program that runs it
+    comes before the name), else one that is not git's own (:data:`_GIT_OWN`)."""
+    for base in bases:
+        full = Path(os.path.normpath(base / name))
+        if not full.is_relative_to(root):
+            continue
+        parts = full.relative_to(root).parts
+        at = _pruned_at(parts)
+        if at is None or not os.path.lexists(full) or os.path.isdir(full):
+            continue
+        if run or _GIT_OWN.fullmatch("/".join(parts[at + 1 :])) is None:
+            return True
+    return False
+
+
+def _word_before(text: str, at: int) -> str:
+    """The word before ``at`` on its line, without the quotes and brackets around it."""
+    line = text[text.rfind("\n", 0, at) + 1 : at].split()
+    return line[-1].strip("\"'`([{$") if line else ""
+
+
+def _pruned_in(relative: Path) -> str | None:
+    """The folder in ``relative`` the scan does not read inside a skill, else None."""
+    at = _pruned_at(relative.parts)
+    return None if at is None else relative.parts[at]
+
+
+def _pruned_at(parts: tuple[str, ...]) -> int | None:
+    """Where in ``parts`` the first folder the scan does not read inside a skill is,
+    matched in any case (a case-insensitive file system opens ``.GIT`` as ``.git``)."""
+    pruned = {name.casefold() for name in _SKIP_IN_SKILL}
+    return next((at for at, part in enumerate(parts) if part.casefold() in pruned), None)
+
+
+def _check_link(skill: Skill, path: Path, relative: str, out: list[ContractViolation]) -> None:
+    """SCAN018 for a symlink: a fail when it leads out of the skill, or (1.3.11) when it
+    cannot be resolved, a loop or a target the scan cannot look up, since where it leads is
+    unknown. A link whose target is missing is graded by where it points, as before."""
+    why = _unfollowable(path)
+    if why != _LOOP:
+        try:
+            target = path.resolve()
+        except (OSError, RuntimeError, ValueError) as exc:
+            why = why or _unresolved(exc)
+        else:
+            root = skill.root.resolve()
+            if not target.is_relative_to(root):
+                out.append(
+                    _v(
+                        "SCAN018",
+                        Grade.FAIL,
+                        f"{relative} is a symlink out of the skill (to {target})",
+                        "Bundle the file itself.",
+                        relative,
+                    )
+                )
+                return
+            pruned = _pruned_in(target.relative_to(root))
+            if pruned is not None:  # into .git, which the scan does not read (1.3.11)
+                out.append(
+                    _v(
+                        "SCAN018",
+                        Grade.FAIL,
+                        f"{relative} is a symlink to {target.relative_to(root)}, which leads "
+                        f"where the scan does not read ({pruned}), so nothing there was "
+                        "checked",
+                        "Bundle the file itself, outside .git.",
+                        relative,
+                    )
+                )
+                return
+    if why is not None:
+        out.append(
+            _v(
+                "SCAN018",
+                Grade.FAIL,
+                f"{relative} is a symlink that cannot be resolved ({why}), so where it leads "
+                "was not checked",
+                "Bundle the file itself.",
+                relative,
+            )
+        )
+
+
+def _unfollowable(path: Path) -> str | None:
+    """Why the link at ``path`` cannot be followed (1.3.11), or None when it can be or its
+    target is only missing. Python 3.12's ``Path.resolve()`` raises on a loop and 3.13's
+    returns a path inside it, so a loop is found by ``os.stat`` on every version."""
+    try:
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as exc:
+        return _unresolved(exc)
+    return None
+
+
+def _unresolved(exc: Exception) -> str:
+    """The reason an error resolving a link gives, for a SCAN018 message."""
+    if (
+        isinstance(exc, RuntimeError)
+        or getattr(exc, "errno", None) == errno.ELOOP
+        or getattr(exc, "winerror", None) == _WINDOWS_LINK_LOOP
+    ):
+        return _LOOP
+    return _strerror(exc)
+
+
+def _strerror(exc: BaseException) -> str:
+    """An error's own words, or its type's name, for a SCAN018 message."""
+    strerror = getattr(exc, "strerror", None)
+    return strerror if isinstance(strerror, str) and strerror else type(exc).__name__
 
 
 def _check_packed(relative: str, suffix: str, visible: str, out: list[ContractViolation]) -> None:
@@ -791,23 +1304,62 @@ def _unread(relative: str, why: str, out: list[ContractViolation], *, runnable: 
 
 
 def _past_the_limit(skill: Skill, rest: Iterable[Path], out: list[ContractViolation]) -> None:
-    """The files past ``MAX_BUNDLED_FILES`` are not read; a script among them fails the
-    skill (padding a bundle with harmless files must not hide one), found by name and
-    mode alone."""
-    script = next(
-        (path for path in rest if path != skill.root / "SKILL.md" and _runnable(path)), None
-    )
+    """The regular files past ``MAX_BUNDLED_FILES`` are not read; a script among them fails
+    the skill (padding a bundle with harmless files must not hide one), found by name and
+    mode alone. Since 1.3.11 every path is still looked up, up to ``MAX_LISTED_FILES``: a
+    link, a file that is not a regular file and a path that cannot be looked up are graded
+    as before the limit, and past ``MAX_LISTED_FILES`` the skill fails."""
+    script: Path | None = None
+    found: list[ContractViolation] = []
+    for looked, path in enumerate(rest, start=MAX_BUNDLED_FILES):
+        if looked >= MAX_LISTED_FILES:
+            found.append(_v("SCAN018", Grade.FAIL, _STOPPED.format(MAX_LISTED_FILES), _TRIM))
+            break
+        relative = str(path.relative_to(skill.root))
+        if path == skill.root / skill.manifest or not _looked_up(skill, path, relative, found):
+            continue
+        if script is None and _runnable(path):
+            script = path
     message = f"the skill bundles more than {MAX_BUNDLED_FILES} files; the rest were not read"
     if script is None:
         out.append(_v("SCAN018", Grade.WARN, message, _TRIM))
-        return
-    relative = str(script.relative_to(skill.root))
+    else:
+        relative = str(script.relative_to(skill.root))
+        out.append(
+            _v(
+                "SCAN018",
+                Grade.FAIL,
+                f"{message}, {relative} among them, a script or an executable an agent could run",
+                _TRIM,
+                relative,
+            )
+        )
+    out.extend(found)
+
+
+_STOPPED = (
+    "the skill bundles more than {} files; the scan stopped looking there, so what lies past "
+    "them was not checked"
+)
+
+
+def _unlisted(skill: Skill, error: OSError, out: list[ContractViolation]) -> None:
+    """SCAN018 fail for a folder the walk could not list (1.3.11): what it holds is unknown,
+    and a loader can still open a file in it by name (mode 0311 lets Node ``require``
+    ``lib/index.js`` from a folder nobody can list)."""
+    folder = skill.root if error.filename is None else Path(os.fsdecode(error.filename))
+    try:
+        relative = str(folder.relative_to(skill.root))
+    except ValueError:
+        relative = str(folder)
+    where = "the skill's folder" if relative == "." else f"folder {relative}"
     out.append(
         _v(
             "SCAN018",
             Grade.FAIL,
-            f"{message}, {relative} among them, a script or an executable an agent could run",
-            _TRIM,
+            f"could not read {where} ({error.strerror or type(error).__name__}), so nothing "
+            "in it was checked",
+            "Make the folder readable, or leave it out of the skill.",
             relative,
         )
     )
@@ -827,11 +1379,11 @@ def _check_links(skill: Skill, out: list[ContractViolation]) -> None:
             )
 
 
-def scan_skill(skill: Skill) -> ToolScanResult:
-    """Grade one skill."""
-    violations: list[ContractViolation] = []
+def _check_manifest(skill: Skill, out: list[ContractViolation]) -> None:
+    """The checks of a skill's ``SKILL.md``: frontmatter, fields, hidden instructions, the
+    commands and links in its body."""
     if skill.frontmatter_error:
-        violations.append(
+        out.append(
             _v(
                 "SCAN012",
                 Grade.FAIL,
@@ -840,22 +1392,61 @@ def scan_skill(skill: Skill) -> ToolScanResult:
             )
         )
     else:
-        _check_fields(skill, violations)
-        _check_yaml_features(skill, violations)
-        _check_allowed_tools(skill, violations)
-        _check_hooks(skill, violations)
-    _check_hidden(skill, violations)
-    _check_body_commands(skill, violations)
-    _check_links(skill, violations)
-    files = _bundled_files(skill.root)
+        _check_fields(skill, out)
+        _check_yaml_features(skill, out)
+        _check_allowed_tools(skill, out)
+        _check_hooks(skill, out)
+    _check_hidden(skill, out)
+    _check_body_commands(skill, out)
+    _check_links(skill, out)
+    text = skill.frontmatter_text + "\n" + skill.body
+    _check_git_names(skill.root, (skill.root,), text, skill.manifest, out)
+
+
+def _check_nested(skill: Skill, path: Path, out: list[ContractViolation]) -> None:
+    """``SKILL.md``'s own checks for a ``SKILL.md`` the skill bundles, in any case (1.3.11),
+    each reported under the outer skill and prefixed with its path. An agent pointed at
+    that folder loads it as a skill, and until 1.3.11 a ``SKILL.md`` at the top of a tree
+    made every skill below it a markdown file read only for script patterns."""
+    if os.path.isdir(path):
+        return
+    relative = str(path.relative_to(skill.root))
+    found: list[ContractViolation] = []
+    _check_manifest(_load_one(path.parent, path.name), found)
+    for violation in found:
+        out.append(
+            _v(
+                violation.code,
+                violation.grade,
+                f"{relative}: {violation.message}",
+                violation.suggestion or "",
+                relative,
+            )
+        )
+
+
+def scan_skill(skill: Skill) -> ToolScanResult:
+    """Grade one skill."""
+    violations: list[ContractViolation] = []
+    _check_manifest(skill, violations)
+    # ``python3 SKILL.md`` reads through a link, as the scan read the file; one that is not
+    # a regular file load_skills reported.
+    with contextlib.suppress(_NotRegular):
+        _check_zip(skill.root / skill.manifest, skill.manifest, violations, follow=True)
+    unlisted: list[OSError] = []
+    files = _bundled_files(skill.root, unlisted)
     vendored: str | None = None
     for count, path in enumerate(files):
         if count >= MAX_BUNDLED_FILES:
             _past_the_limit(skill, itertools.chain([path], files), violations)
             break
-        if path != skill.root / "SKILL.md":
+        if path != skill.root / skill.manifest:
             _check_file(skill, path, violations)
             vendored = vendored or _dependency_folder(skill, path)
+            if _is_manifest(path.name):
+                _check_nested(skill, path, violations)
+    for error in unlisted:
+        _unlisted(skill, error, violations)
     if vendored:
         violations.append(
             _v(
@@ -898,5 +1489,37 @@ def skills_report_json(report: ScanReport, skills: list[Skill]) -> dict[str, Any
 
 
 def scan_skills(skills: list[Skill]) -> ScanReport:
-    """Grade every skill into one report (exit code 0 pass, 1 warn, 2 fail)."""
-    return ScanReport(results=[scan_skill(s) for s in skills], policy_name="agent-skills")
+    """Grade every skill into one report (exit code 0 pass, 1 warn, 2 fail). An error while
+    grading one skill fails that skill (1.3.11); the rest are graded."""
+    return _report([_graded(s) for s in skills])
+
+
+def _graded(skill: Skill, errors: list[tuple[Skill, Exception]] | None = None) -> ToolScanResult:
+    """:func:`scan_skill`, or, when an error stops it, a FAIL naming the error (1.3.11), the
+    skill and error added to ``errors``: a skill the scan did not finish never passes, and
+    the skills after it are still graded."""
+    try:
+        return scan_skill(skill)
+    except Exception as exc:  # any error: the skill fails, never passes unread
+        if errors is not None:
+            errors.append((skill, exc))
+        error = " ".join(f"{type(exc).__name__}: {exc}".splitlines())
+        stopped = _v(
+            "SCAN018",
+            Grade.FAIL,
+            f"an error stopped the scan of this skill ({error}), so what was left of it was "
+            "not checked",
+            "Scan the skill again once the error is fixed; until then it is not graded.",
+        )
+        return ToolScanResult(
+            tool_name=skill.name,
+            grade=Grade.FAIL,
+            violations=[stopped],
+            inferred_capability="SKILL",
+        )
+
+
+def _report(results: list[ToolScanResult]) -> ScanReport:
+    """The report of graded skills; the CLI grades them one at a time so that an error names
+    its skill (1.3.11)."""
+    return ScanReport(results=results, policy_name="agent-skills")
