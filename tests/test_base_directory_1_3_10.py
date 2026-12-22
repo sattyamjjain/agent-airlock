@@ -318,18 +318,34 @@ class TestAPolicyEngineReadsAPathWhereTheHostOpensIt:
 
 
 class TestWithNoWorkingDirectoryAKeyStepThreeReadsNoPathIn:
-    """A door whose host named no directory refuses a relative ``paths`` fact, but under a
-    key the fact reads as a path's and step 3 does not (``direction``, ``profile``,
-    ``file_url``) only when step 3 would read the text as a path: a plain word is no fact."""
+    """A door whose host named no directory refuses a relative ``paths`` fact, except a
+    plain word (letters, digits, ``_``, ``-``) under a key the fact reads as a path's only
+    because a path word sits inside another word (``direction``, ``profile``) or beside
+    ``url`` or ``uri`` (``file_url``, ``redirect_uri``)."""
 
     _PLAIN = (
         {"direction": "north"},
         {"profile": "dev"},
         {"file_url": "report"},
-        {"o": {"image_file": " cover"}},
         {"redirect_uri": ["callback"]},
+        {"o": {"redirectURI": "callback_2"}},
     )
     _REFUSED = (
+        {"key_file": ".netrc"},
+        {"ssh_dir": ".ssh"},
+        {"work_dir": "."},
+        {"cert_file": "server.pem"},
+        {"key_path": "id_rsa"},
+        {"config_path": "settings.toml"},
+        {"home_dir": "~root"},
+        {"o": {"keyFile": "id_rsa"}},
+        {"image_file": "cover"},
+        {"key_files": ["pgpass"]},
+        {"cache_paths": ["build"]},
+        {"log_directory": "logs"},
+        {"direction": " north"},
+        {"profile": "~root"},
+        {"profile": "dev.yaml"},
         {"download_dir": "lnk/config"},
         {"o": {"profile": "lnk/config"}},
         {"image_file": ".env"},

@@ -14,9 +14,9 @@ differently from the tool), but **checked facts**, normalised by Airlock first:
   a door's host opens it in (``_base_dir``, 1.3.10), and the call is refused when the host
   named none (rule ``relative_path``): a value under a ``path`` role or a name step 3
   reads as a path's (``core.PATH_PARAM_NAMES``), or of a shape that names a place under
-  any key. A plain word under another key named like a path (``direction``, ``profile``),
-  text step 3 reads as no path under any key (no separator, no file extension), is then
-  no fact, as under a key that names no path. With no base directory
+  any key. A plain word (letters, digits, ``_`` and ``-``) is then no fact under a key whose
+  path word sits inside another word (``direction``, ``profile``) or beside ``url`` or
+  ``uri`` (``file_url``), as under a key that names no path. With no base directory
   set (``@Airlock`` in process) it resolves against this process's working directory.
   Since 1.3.10 each value is a fact in every form a tool may open it in: as written;
   trimmed of the whitespace and U+FEFF a host that trims it drops; the path a ``file:``
@@ -245,24 +245,57 @@ def _local_path(leaf: ArgumentValue, value: Any, url: str, role: str | None) -> 
     return role == "path" or leaf.key.lower() in PATH_PARAM_NAMES
 
 
+#: (1.3.10) The words of a key that name a path whatever the words beside them.
+_PATH_WORDS = frozenset(
+    {
+        "path",
+        "paths",
+        "pathname",
+        "pathnames",
+        "file",
+        "files",
+        "filename",
+        "filenames",
+        "filepath",
+        "filepaths",
+        "dir",
+        "dirs",
+        "dirname",
+        "directory",
+        "directories",
+        "folder",
+        "folders",
+    }
+)
+#: (1.3.10) The words of a key that make it name a URL (``file_url``, ``redirect_uri``).
+_URL_WORDS = frozenset({"url", "urls", "uri", "uris"})
+#: (1.3.10) A word in a key: split on ``_``, ``-`` and any other mark, and where the case
+#: changes (``keyFile``, ``SSHDir``).
+_KEY_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
+#: (1.3.10) A plain word: letters, digits, ``_`` and ``-``, so no dot, ``~`` or separator.
+_PLAIN_WORD = re.compile(r"[A-Za-z0-9_-]+")
+
+
 def _unread_without_a_base(leaf: ArgumentValue, role: str | None, text: str) -> bool:
-    """(1.3.10) Whether a door's host named no directory to read the call's relative paths
-    under, ``leaf`` sits under a key named like a path (``_PATH_NAME``) that step 3 does
-    not read as a path's (no ``path`` role, no ``core.PATH_PARAM_NAMES`` key), and
-    ``text`` is a plain word: step 3 reads it as no path under any key
-    (``core._looks_like_path``: no separator, no file extension, no absolute, home-relative
-    or traversing shape). ``{"direction": "north"}`` and ``{"profile": "dev"}`` are then no
-    fact, where they were refused as relative. Text shaped like a path (``lnk/config``,
-    ``.env``) and a value that names a place under any key (:func:`_names_a_place`) are
-    still read, and refused when relative."""
-    from .core import PATH_PARAM_NAMES, _looks_like_path
+    """(1.3.10) Whether ``text`` is no ``paths`` fact although the fact reads its key as a
+    path's (``_PATH_NAME``): a door's host named no directory to read relative paths under,
+    the argument has no ``path`` role, the key is no ``core.PATH_PARAM_NAMES`` name and none
+    of its words names a path (:data:`_PATH_WORDS`) unless one names a URL
+    (:data:`_URL_WORDS`), and ``text`` is a plain word (:data:`_PLAIN_WORD`).
+    ``{"direction": "north"}``, ``{"profile": "dev"}`` and ``{"file_url": "report"}`` are
+    then no fact, where they were refused as relative; ``{"key_file": "id_rsa"}``,
+    ``{"ssh_dir": ".ssh"}`` and ``{"home_dir": "~root"}`` are still read, and refused."""
+    from .core import PATH_PARAM_NAMES
 
     base = current_base()
     if base is None or base.path:
         return False
     if role == "path" or leaf.key.lower() in PATH_PARAM_NAMES:
         return False
-    return not _looks_like_path("", text)
+    words = {word.lower() for word in _KEY_WORD.findall(leaf.key)}
+    if words & _PATH_WORDS and not words & _URL_WORDS:
+        return False
+    return _PLAIN_WORD.fullmatch(text) is not None
 
 
 def _is_file_url_text(url: str) -> bool:
