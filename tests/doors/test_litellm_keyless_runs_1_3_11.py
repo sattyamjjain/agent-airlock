@@ -230,3 +230,149 @@ class TestTheKeyOnTheHook:
         assert "halted" in _hooked(guardrail, "read", _Auth(raw), "conv-1")
         written = "".join(p.read_text() for p in tmp_path.rglob("*") if p.is_file())
         assert raw not in written
+
+
+class TestAKeylessCallKeepsNoGuardState:
+    """1.3.11: a call made with no key has session-scoped guard state of its own (the
+    amplification ledger, the sequence trace, the contradiction flag), never stored in the
+    stores keyed calls use: no keyless caller's calls count against another's, and a flood
+    of keyless calls evicts no keyed run's state."""
+
+    def test_one_callers_budget_refuses_no_other_keyless_caller(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock.amplification import AmplificationBudget
+
+        policy = SecurityPolicy(
+            allowed_tools=["*"], amplification_budget=AmplificationBudget(max_calls_per_run=3)
+        )
+        guardrail = _litellm(_engine(tmp_path, policy), monkeypatch)
+        a = [_through_litellm(guardrail, "read", READ, {"x": "v"}, NO_KEY) for _ in range(4)]
+        b = _through_litellm(guardrail, "read", READ, {"x": "v"}, NO_KEY, {"mcp-session-id": "B"})
+        assert a == ["allow"] * 4 and b == "allow"
+        assert len(policy._amplification_guard._ledgers) == 0  # type: ignore[union-attr]
+
+    def test_a_keyed_runs_budget_still_counts(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock.amplification import AmplificationBudget
+
+        policy = SecurityPolicy(
+            allowed_tools=["*"], amplification_budget=AmplificationBudget(max_calls_per_run=3)
+        )
+        guardrail = _litellm(_engine(tmp_path, policy), monkeypatch)
+        same = {"mcp-session-id": "s"}
+        calls = [_through_litellm(guardrail, "read", READ, {"x": "v"}, KEY, same) for _ in range(4)]
+        assert calls[:3] == ["allow"] * 3 and "AIRLOCK_BLOCK" in calls[3]
+
+    def test_keyless_calls_evict_no_keyed_ledger(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock.amplification import AmplificationBudget
+
+        budget = AmplificationBudget(max_calls_per_run=2, max_sessions=1)
+        policy = SecurityPolicy(allowed_tools=["*"], amplification_budget=budget)
+        guardrail = _litellm(_engine(tmp_path, policy), monkeypatch)
+        same = {"mcp-session-id": "s"}
+        assert _through_litellm(guardrail, "read", READ, {"x": "v"}, KEY, same) == "allow"
+        for _ in range(5):
+            _through_litellm(guardrail, "read", READ, {"x": "v"}, NO_KEY)
+        assert _through_litellm(guardrail, "read", READ, {"x": "v"}, KEY, same) == "allow"
+        third = _through_litellm(guardrail, "read", READ, {"x": "v"}, KEY, same)
+        assert "AIRLOCK_BLOCK" in third  # the keyed run's two calls were still counted
+
+    def test_one_callers_sequence_refuses_no_other_keyless_caller(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock.sequence_guard import SequenceGuard
+
+        guard = SequenceGuard(mode="declared", dag={"__entry__": ["read", "send"], "read": []})
+        policy = SecurityPolicy(allowed_tools=["*"], sequence_guard=guard)
+        guardrail = _litellm(_engine(tmp_path, policy), monkeypatch)
+        assert _through_litellm(guardrail, "read", READ, {"x": "v"}, NO_KEY) == "allow"
+        # "read" -> "send" is no transition the DAG lists; a second keyless caller's first
+        # call is an entry of its own
+        assert _through_litellm(guardrail, "send", READ, {"x": "v"}, NO_KEY) == "allow"
+        assert guard._traces == {}
+        # a keyed run's trace still carries
+        same = {"mcp-session-id": "s"}
+        assert _through_litellm(guardrail, "read", READ, {"x": "v"}, KEY, same) == "allow"
+        assert "AIRLOCK_BLOCK" in _through_litellm(guardrail, "send", READ, {"x": "v"}, KEY, same)
+
+    def test_a_keyless_call_is_still_checked_as_an_entry(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock.sequence_guard import SequenceGuard
+
+        guard = SequenceGuard(mode="declared", dag={"__entry__": ["read"], "read": ["send"]})
+        policy = SecurityPolicy(allowed_tools=["*"], sequence_guard=guard)
+        guardrail = _litellm(_engine(tmp_path, policy), monkeypatch)
+        assert "AIRLOCK_BLOCK" in _through_litellm(guardrail, "send", READ, {"x": "v"}, NO_KEY)
+
+    def test_one_callers_contradiction_refuses_no_other_keyless_caller(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock.action_contradiction_gate import ActionContradictionGate
+
+        trips = iter([True])  # the first call's detector trips, no later one's
+
+        gate = ActionContradictionGate(
+            predicate=lambda _context: next(trips, False), privileged_sinks=("transfer",)
+        )
+        policy = SecurityPolicy(allowed_tools=["*"], action_contradiction_gate=gate)
+        guardrail = _litellm(_engine(tmp_path, policy), monkeypatch)
+        assert _through_litellm(guardrail, "read", READ, {"x": "v"}, NO_KEY) == "allow"
+        assert _through_litellm(guardrail, "transfer", READ, {"x": "v"}, NO_KEY) == "allow"
+        assert gate._states == {}
+        # nor does it read a flag stored under the door's own key
+        from agent_airlock.action_contradiction_gate import _ContradictionState
+        from agent_airlock.doors.runs import guard_key
+
+        flag = _ContradictionState(tripped=True, last_detector_kind="predicate")
+        gate._states[guard_key("litellm", None)] = flag
+        assert _through_litellm(guardrail, "transfer", READ, {"x": "v"}, NO_KEY) == "allow"
+
+    def test_a_keyless_calls_own_contradiction_still_refuses_it(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock.action_contradiction_gate import ActionContradictionGate
+
+        gate = ActionContradictionGate(predicate=lambda _c: True, privileged_sinks=("transfer",))
+        policy = SecurityPolicy(allowed_tools=["*"], action_contradiction_gate=gate)
+        guardrail = _litellm(_engine(tmp_path, policy), monkeypatch)
+        refused = _through_litellm(guardrail, "transfer", READ, {"x": "v"}, NO_KEY)
+        assert "AIRLOCK_BLOCK" in refused and gate._states == {}
+
+    def test_warns_once_under_run_scoped_guards(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock.doors import engine as engine_module
+
+        monkeypatch.setattr(engine_module, "_WARNED_UNKEPT", set())
+        events: list[dict[str, object]] = []
+        monkeypatch.setattr(
+            engine_module.logger, "warning", lambda event, **kw: events.append({"e": event, **kw})
+        )
+        policy = SecurityPolicy(
+            allowed_tools=["*"], run_guard=RunGuard(loop_repeats=3, max_loop_period=1)
+        )
+        guardrail = _litellm(_engine(tmp_path, policy), monkeypatch)
+        for _ in range(3):
+            _through_litellm(guardrail, "read", READ, {"x": "v"}, NO_KEY)
+        _through_litellm(guardrail, "read", READ, {"x": "v"}, KEY)
+        warned = [e for e in events if e["e"] == "door_call_in_no_kept_run"]
+        assert len(warned) == 1 and warned[0]["guards"] == ["run_guard"]
+
+    def test_no_warning_without_run_scoped_guards(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock.doors import engine as engine_module
+
+        monkeypatch.setattr(engine_module, "_WARNED_UNKEPT", set())
+        events: list[str] = []
+        monkeypatch.setattr(
+            engine_module.logger, "warning", lambda event, **kw: events.append(event)
+        )
+        guardrail = _litellm(_engine(tmp_path, SecurityPolicy(allowed_tools=["*"])), monkeypatch)
+        _through_litellm(guardrail, "read", READ, {"x": "v"}, NO_KEY)
+        assert "door_call_in_no_kept_run" not in events

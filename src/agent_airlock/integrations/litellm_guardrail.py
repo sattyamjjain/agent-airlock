@@ -344,4 +344,6 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
                 },
                 session_names_identity=session is None,
                 tenant=tenant,
+                # (1.3.11) a call with no key has no credential to keep state under
+                keep_run=tenant is not None,
             )

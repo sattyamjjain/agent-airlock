@@ -2516,11 +2516,19 @@ def _join_runless_call(context: AirlockContext[Any]) -> None:
     context._door_session_key = ambient._door_session_key
 
 
+def _unkept(context: AirlockContext[Any]) -> dict[str, bool]:
+    """``keep=False`` for a session-scoped guard's record call when a door keeps the call
+    in no run (``context._door_unkept``, 1.3.11), else nothing: a guard subclass that
+    overrides the record call with its pre-1.3.11 signature still serves every other call."""
+    return {"keep": False} if context._door_unkept else {}
+
+
 def join_run(context: AirlockContext[Any], run: AirlockContext[Any]) -> None:
     """Point ``context`` at ``run``'s guard state by reference, and put ``run``'s metadata
     under its own (:func:`_share_run_state`). The one list of what a run shares: the
     untrusted-output counts, the ``authorize_once`` grants, the data-flow taint, the halt
-    latch and call history, the delegation chain, and a door run's guard key."""
+    latch and call history, the delegation chain, and a door run's guard key (and whether
+    the door keeps that key's guard state, ``_door_unkept``, 1.3.11)."""
     context.untrusted_reinvocation_count = run.untrusted_reinvocation_count
     context._authorized_once = run._authorized_once
     context._flow = run._flow
@@ -2528,6 +2536,7 @@ def join_run(context: AirlockContext[Any], run: AirlockContext[Any]) -> None:
     context._ceiling = run._ceiling
     context._delegation_agents = run._delegation_agents
     context._door_session_key = run._door_session_key
+    context._door_unkept = run._door_unkept
     context.metadata = {**run.metadata, **context.metadata}
 
 
@@ -5140,6 +5149,7 @@ class Airlock:
             session_key=context._door_session_key or context.session_id,
             tool_name=func_name,
             input_tokens=input_tokens,
+            **_unkept(context),
         )
         # Stashed even when OK: the counters are the point, and an operator
         # establishing a baseline needs the numbers from passing runs too.
@@ -6301,6 +6311,7 @@ class Airlock:
                 tool_name=func_name,
                 args=args,
                 kwargs=kwargs,
+                **_unkept(context),
             )
         except SequenceViolation as e:
             response = handle_policy_violation(
@@ -6395,6 +6406,7 @@ class Airlock:
                 tool_name=func_name,
                 session_key=session_key,
                 args_digest=call.digest,
+                **_unkept(context),
             )
         except ActionContradictionViolation as e:
             response = handle_policy_violation(

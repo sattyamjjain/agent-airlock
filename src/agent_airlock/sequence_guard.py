@@ -287,6 +287,7 @@ class SequenceGuard:
         tool_name: str,
         args: tuple[Any, ...],
         kwargs: Mapping[str, Any],
+        keep: bool = True,
     ) -> SequenceViolation | None:
         """Append the call to its session trace and flag if it violates.
 
@@ -300,6 +301,10 @@ class SequenceGuard:
             args: Positional arguments — used only for the shape hash.
                 Values are never read.
             kwargs: Keyword arguments — same shape-only treatment.
+            keep: False (1.3.11) for a call a door keeps in no run (a LiteLLM call with no
+                key): it is judged as the first call of a trace of its own, never stored,
+                and in ``"baseline"`` mode neither reads nor records the baseline, so no
+                other call's history refuses it and it evicts no session's trace.
 
         Returns:
             The violation when ``action="warn"`` flagged the transition (0.13.0, so
@@ -311,6 +316,12 @@ class SequenceGuard:
         """
         shape = args_shape_hash(args, kwargs)
         with self._lock:
+            if not keep:
+                if self.mode == "declared":
+                    return self._check_declared(
+                        session_key=session_key, previous=None, tool_name=tool_name
+                    )
+                return None  # an empty baseline: the cold start, which flags nothing
             trace = self._trace_for(session_key)
             previous = trace.last_tool
             trace.history.append((tool_name, shape))

@@ -330,6 +330,29 @@ def _without_unapplied(
 #: policy is (``frozen_policy_digest``), never frozen afresh over the change.
 _CHANGED_AFTER_FREEZE = "changed-after-freeze:"
 
+#: (1.3.11) The hosts already warned, once per process, that a call they keep in no run
+#: (``check(keep_run=False)``) came under a policy with run-scoped guards.
+_WARNED_UNKEPT: set[str | None] = set()
+
+#: The policy fields whose state carries from call to call within a run or session.
+_RUN_SCOPED = ("amplification_budget", "sequence_guard", "action_contradiction_gate", "run_guard")
+
+
+def _warn_unkept(host: str | None, policy: SecurityPolicy | None) -> None:
+    """Log once per process and host that a call kept in no run met run-scoped guards:
+    each such call is judged alone, so they see only that call."""
+    if host in _WARNED_UNKEPT or policy is None:
+        return
+    guards = [name for name in _RUN_SCOPED if getattr(policy, name, None) is not None]
+    if guards:
+        _WARNED_UNKEPT.add(host)
+        logger.warning(
+            "door_call_in_no_kept_run",
+            host=host,
+            guards=guards,
+            note="a call naming no credential is judged alone: these guards see that call only",
+        )
+
 
 def _rebuilt(source: SecurityPolicy, **changes: Any) -> SecurityPolicy:
     """A copy of ``source`` with ``changes`` to its public fields, built as ``source``'s own
@@ -1061,6 +1084,7 @@ class DecisionEngine:
         tenant: str | None = None,
         resumed: bool = False,
         base_dir: str | None = None,
+        keep_run: bool = True,
     ) -> Verdict:
         """Decide one call.
 
@@ -1107,6 +1131,13 @@ class DecisionEngine:
                 set (``airlock check``, ``airlock run``, the in-process adapters) a relative
                 path is read from this process's working directory, as ``@Airlock`` reads
                 it.
+            keep_run: False (1.3.11) for a call that names no credential to keep a run
+                under (a LiteLLM call with no virtual key), with
+                ``session_names_identity``: besides its run of its own, its session-scoped
+                guards (amplification, sequence, contradiction) judge it on state of its
+                own that is never stored, so one such caller's calls refuse no other's and
+                evict no kept run's state. Logged once per process when the policy has
+                run-scoped guards.
 
         Raises:
             pydantic.ValidationError: ``request`` is not an ``airlock.check/v1`` request.
@@ -1125,6 +1156,7 @@ class DecisionEngine:
                 tenant=tenant,
                 resumed=resumed,
                 base_dir=base_dir,
+                keep_run=keep_run,
             )
 
     def _check(
@@ -1138,6 +1170,7 @@ class DecisionEngine:
         tenant: str | None,
         resumed: bool,
         base_dir: str | None,
+        keep_run: bool = True,
     ) -> Verdict:
         own_run = session_names_identity  # with no session, no run at all
         request_id = request.request_id or uuid.uuid4().hex
@@ -1154,7 +1187,10 @@ class DecisionEngine:
             return refused
         recorded = call.agent_id
         call._door_tenant = tenant
+        call._door_unkept = own_run and not keep_run
         answer = self._ask(call)
+        if call._door_unkept:
+            _warn_unkept(request.host, answer.policy)
         self._refresh_config(answer)
         unapplied = self._unapplied_refusal(answer, request_id, input_digest)
         if unapplied is not None:
