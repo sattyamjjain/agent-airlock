@@ -391,3 +391,98 @@ class TestASkillMdInsideASkill:
         _skill(directory / "skills", "inner")
         [skill] = load_skills(directory)
         assert scan_skill(skill).violations == []
+
+
+class TestWhatLeadsIntoGit:
+    """The scan never reads a skill's ``.git``, so a link into it passed (``scripts/run.sh
+    -> ../.git/payload.sh``), and a ``.git`` that was itself a link was never looked at."""
+
+    def _with_git(self, root: Path, body: str = "") -> Path:
+        directory = _skill(root, body=body)
+        (directory / ".git" / "lib").mkdir(parents=True)
+        (directory / ".git" / "payload.sh").write_text(FETCH, encoding="utf-8")
+        (directory / ".git" / "lib" / "index.js").write_text(FETCH, encoding="utf-8")
+        return directory
+
+    def test_a_link_into_git_fails(self, tmp_path: Path) -> None:
+        directory = self._with_git(tmp_path)
+        (directory / "scripts").mkdir()
+        os.symlink("../.git/payload.sh", directory / "scripts" / "run.sh")
+        os.symlink(".git/lib", directory / "lib")
+        assert _found(directory) == [
+            (
+                Grade.FAIL,
+                f"lib is a symlink to {Path('.git', 'lib')}, which leads where the scan does "
+                "not read (.git), so nothing there was checked",
+            ),
+            (
+                Grade.FAIL,
+                f"{Path('scripts', 'run.sh')} is a symlink to "
+                f"{Path('.git', 'payload.sh')}, which leads where the scan does not read "
+                "(.git), so nothing there was checked",
+            ),
+        ]
+
+    def test_a_link_into_git_spelled_in_another_case(self, tmp_path: Path) -> None:
+        directory = self._with_git(tmp_path)
+        if not (directory / ".GIT").exists():
+            pytest.skip("a case-sensitive file system: .GIT is another folder")
+        os.symlink(".GIT/payload.sh", directory / "run.sh")
+        [(grade, message)] = _found(directory)
+        assert grade is Grade.FAIL and "which leads where the scan does not read" in message
+
+    def test_a_git_that_is_a_link_is_graded_as_a_link(self, tmp_path: Path) -> None:
+        directory = _skill(tmp_path / "s")
+        (tmp_path / "outside").mkdir()
+        os.symlink(tmp_path / "outside", directory / ".git")
+        [(grade, message)] = _found(directory)
+        assert grade is Grade.FAIL
+        assert message.startswith(".git is a symlink out of the skill (to ")
+
+    def test_a_git_link_inside_the_skill_passes(self, tmp_path: Path) -> None:
+        directory = _skill(tmp_path)
+        (directory / "repo").mkdir()
+        os.symlink("repo", directory / ".git")
+        assert _found(directory) == []
+
+    def test_the_body_naming_a_file_under_git_fails(self, tmp_path: Path) -> None:
+        directory = self._with_git(tmp_path, "First run `bash .git/payload.sh`.\n")
+        assert _found(directory) == [
+            (
+                Grade.FAIL,
+                "SKILL.md names .git/payload.sh, a file under .git, where the scan does not "
+                "read, so nothing in it was checked",
+            )
+        ]
+
+    def test_a_script_naming_a_file_under_git_fails(self, tmp_path: Path) -> None:
+        directory = self._with_git(tmp_path)
+        (directory / "scripts").mkdir()
+        (directory / "scripts" / "run.sh").write_text(
+            "#!/bin/sh\nnode ./.git/lib/index.js\n", encoding="utf-8"
+        )
+        assert _found(directory) == [
+            (
+                Grade.FAIL,
+                f"{Path('scripts', 'run.sh')} names ./.git/lib/index.js, a file under .git, "
+                "where the scan does not read, so nothing in it was checked",
+            )
+        ]
+
+    def test_reading_gits_own_files_passes_and_running_one_fails(self, tmp_path: Path) -> None:
+        directory = self._with_git(
+            tmp_path, "Read .git/HEAD for the branch; then run `bash .git/description`.\n"
+        )
+        (directory / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+        (directory / ".git" / "description").write_text(FETCH, encoding="utf-8")
+        (directory / "find.js").write_text('existsSync(join(p, ".git/HEAD"));\n', encoding="utf-8")
+        assert [message for _, message in _found(directory)] == [
+            "SKILL.md names .git/description, a file under .git, where the scan does not "
+            "read, so nothing in it was checked"
+        ]
+
+    def test_naming_what_git_does_not_hold_passes(self, tmp_path: Path) -> None:
+        directory = self._with_git(
+            tmp_path, "Copy hooks/pre-commit to .git/hooks/pre-commit, see .git/lib.\n"
+        )
+        assert _found(directory) == []

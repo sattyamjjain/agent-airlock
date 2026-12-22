@@ -25,7 +25,11 @@ no deeper in `.git`, `node_modules`, `.venv`, `venv`, `__pycache__` and `.tox`. 
 folders are followed (a folder is searched once, so a link back up the tree ends), and a
 folder the search cannot list is a skill when a `SKILL.md` opens in it by name (mode 0311);
 when none does, the scan exits 2 naming the folder and grades nothing. Inside a skill every
-directory but `.git` is read, `node_modules` and virtualenvs included; media files (images,
+directory but `.git` is read, `node_modules` and virtualenvs included (since 1.3.11 a link
+into `.git`, in any case, fails, a `.git` that is itself a link is graded as a link, and
+`SKILL.md` or a bundled file naming a file the skill holds under `.git` fails: any such file
+after a program that runs it, such as `bash .git/x`, and any but git's own, such as
+`.git/HEAD`, wherever it is named); media files (images,
 fonts, audio, video, PDF) are not. `--output` is `text`, `json` or `sarif` (the same SARIF
 rule catalogue as [`scan-tools`](../scan-tools.md)). `--max-skills` (default 2000) caps the
 skills in one scan: a tree holding more exits 2 and grades nothing, so a scan never passes
