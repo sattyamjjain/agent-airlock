@@ -103,7 +103,9 @@ Do not edit version surfaces while a full test run is in progress.
 - **The GitHub release** is titled `vX.Y.Z`, and its notes are the CHANGELOG section's body
   without the heading. Publishing it starts `publish.yml`.
 - **`publish.yml` refuses to publish** on a stale GitHub description (if
-  `[project].description` changed, Sattyam pastes it into Settings > About first), a
+  `[project].description` changed, Sattyam pastes it into Settings > About first; a new
+  wording goes into `pyproject.toml` first,
+  [why](../decisions/2026-12-22-description-takes-the-about-text.md)), a
   benchmark row older than 30 days ([benchmarks page](benchmarks-and-red-team.md#date-gates)),
   a skipped version, or a failed `twine check`.
 - **Never ship without attestation.** On a Sigstore or Rekor 500, re-run the job; do not
