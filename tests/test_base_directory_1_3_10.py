@@ -317,6 +317,84 @@ class TestAPolicyEngineReadsAPathWhereTheHostOpensIt:
         assert _exit(engine, _mcp({"path": "lnk/config"}, work)) == 0  # shadowed, as before
 
 
+class TestWithNoWorkingDirectoryAKeyStepThreeReadsNoPathIn:
+    """A door whose host named no directory refuses a relative ``paths`` fact, but under a
+    key the fact reads as a path's and step 3 does not (``direction``, ``profile``,
+    ``file_url``) only when step 3 would read the text as a path: a plain word is no fact."""
+
+    _PLAIN = (
+        {"direction": "north"},
+        {"profile": "dev"},
+        {"file_url": "report"},
+        {"o": {"image_file": " cover"}},
+        {"redirect_uri": ["callback"]},
+    )
+    _REFUSED = (
+        {"download_dir": "lnk/config"},
+        {"o": {"profile": "lnk/config"}},
+        {"image_file": ".env"},
+        {"direction": "notes.txt"},
+        {"profile": "a\\b"},
+        {"image_file": "../../etc/passwd"},
+        {"path": "notes.txt"},
+        {"o": {"file": "notes.txt"}},
+        {"profile": "~/notes.txt"},
+        {"profile": "file:notes.txt"},
+        {"profile": "file:notes"},  # a file: URI names a place whatever its shape
+        {"file": "xy://creds"},
+    )
+
+    def _check(self, engine: DecisionEngine, arguments: dict[str, Any], i: int) -> str:
+        from agent_airlock._base_dir import reading_under
+
+        properties = {key: {} for key in arguments}  # each argument declared, so it is read
+        schema = {"type": "object", "properties": properties}
+        request = {
+            "schema": "airlock.check/v1",
+            "tool": {"name": f"t{i}", "input_schema": schema},
+            "arguments": arguments,
+        }
+        with reading_under(""):  # a gateway, or serve with no X-Airlock-Cwd
+            return engine.check(request).decision
+
+    def test_plain_text_is_allowed(self, tmp_path: Path) -> None:
+        engine = _policy_engine(tmp_path, False)
+        for i, arguments in enumerate(self._PLAIN):
+            assert self._check(engine, arguments, i) == "allow", arguments
+            assert _exit(engine, _mcp(arguments, None, f"mcp__srv__p{i}")) == 0, arguments
+        assert self._check(engine, {"direction": "xy://creds"}, 9) == "allow"  # a URL here
+
+    def test_a_path_is_still_refused(self, tmp_path: Path) -> None:
+        engine = _policy_engine(tmp_path, False)
+        for i, arguments in enumerate(self._REFUSED):
+            assert self._check(engine, arguments, i) == "deny", arguments
+            assert _exit(engine, _mcp(arguments, None, f"mcp__srv__r{i}")) == 2, arguments
+
+    def test_a_role_path(self, tmp_path: Path) -> None:
+        from agent_airlock._base_dir import NoBaseDirectory, reading_under
+        from agent_airlock.policy_engines import checked_facts
+
+        call = GuardCall(
+            tool="t",
+            arguments={"profile": "dev"},
+            roles={"profile": "path"},
+            session_id=None,
+            metadata={},
+        )
+        with reading_under(""), pytest.raises(NoBaseDirectory):
+            checked_facts(call)
+
+    def test_with_a_working_directory_nothing_changes(self, work: Path) -> None:
+        from agent_airlock._base_dir import reading_under
+        from agent_airlock.policy_engines import checked_facts
+
+        for word in ("north", "dev"):
+            call = GuardCall(tool="t", arguments={"direction": word}, session_id=None, metadata={})
+            with reading_under(str(work)):
+                assert checked_facts(call)["paths"] == [str(work / word)]
+            assert checked_facts(call)["paths"] == [os.path.realpath(word)]
+
+
 class TestStepThreeReadsARelativePathUnderTheWorkingDirectory:
     def test_inside_the_roots(self, tmp_path: Path, work: Path) -> None:
         # the door runs outside the roots; until 1.3.10 step 3 read a nested relative path

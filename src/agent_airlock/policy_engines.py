@@ -12,12 +12,17 @@ differently from the tool), but **checked facts**, normalised by Airlock first:
   shape in any text a host reads it as) expanded and resolved (``~``, ``..`` and symlinks), so ``/srv/data/../../etc/passwd`` arrives as
   ``/etc/passwd``. A relative path resolves under the call's base directory, the directory
   a door's host opens it in (``_base_dir``, 1.3.10), and the call is refused when the host
-  named none (rule ``relative_path``); with no base directory set (``@Airlock`` in
-  process) it resolves against this process's working directory. Since 1.3.10 each value
-  is a fact in every form a tool may open it in: as written; trimmed of the whitespace and
-  U+FEFF a host that trims it drops; the path a ``file:`` URI names (a relative one is
-  refused: a tool may open it in more than one place), the URI's scheme being a fact too;
-  and a ``~`` path both expanded and, under a base directory, as written there;
+  named none (rule ``relative_path``): a value under a ``path`` role or a name step 3
+  reads as a path's (``core.PATH_PARAM_NAMES``), or of a shape that names a place under
+  any key. A plain word under another key named like a path (``direction``, ``profile``),
+  text step 3 reads as no path under any key (no separator, no file extension), is then
+  no fact, as under a key that names no path. With no base directory
+  set (``@Airlock`` in process) it resolves against this process's working directory.
+  Since 1.3.10 each value is a fact in every form a tool may open it in: as written;
+  trimmed of the whitespace and U+FEFF a host that trims it drops; the path a ``file:``
+  URI names (a relative one is refused: a tool may open it in more than one place), the
+  URI's scheme being a fact too; and a ``~`` path both expanded and, under a base
+  directory, as written there;
 - ``hosts``: the lower-cased host of every http(s) URL anywhere in the arguments (URL
   objects too), read as every common parser reads it (``_url_host``), so a policy compares
   hosts, not URL strings. Since 1.3.8 a host clients read as another name than it is
@@ -240,6 +245,26 @@ def _local_path(leaf: ArgumentValue, value: Any, url: str, role: str | None) -> 
     return role == "path" or leaf.key.lower() in PATH_PARAM_NAMES
 
 
+def _unread_without_a_base(leaf: ArgumentValue, role: str | None, text: str) -> bool:
+    """(1.3.10) Whether a door's host named no directory to read the call's relative paths
+    under, ``leaf`` sits under a key named like a path (``_PATH_NAME``) that step 3 does
+    not read as a path's (no ``path`` role, no ``core.PATH_PARAM_NAMES`` key), and
+    ``text`` is a plain word: step 3 reads it as no path under any key
+    (``core._looks_like_path``: no separator, no file extension, no absolute, home-relative
+    or traversing shape). ``{"direction": "north"}`` and ``{"profile": "dev"}`` are then no
+    fact, where they were refused as relative. Text shaped like a path (``lnk/config``,
+    ``.env``) and a value that names a place under any key (:func:`_names_a_place`) are
+    still read, and refused when relative."""
+    from .core import PATH_PARAM_NAMES, _looks_like_path
+
+    base = current_base()
+    if base is None or base.path:
+        return False
+    if role == "path" or leaf.key.lower() in PATH_PARAM_NAMES:
+        return False
+    return not _looks_like_path("", text)
+
+
 def _is_file_url_text(url: str) -> bool:
     """Whether ``url`` (a URL object's text) is a ``file:`` URI, readable or not."""
     try:
@@ -313,6 +338,8 @@ def _checked_facts(call: GuardCall) -> dict[str, Any]:
         if not path:
             continue
         if is_path:
+            if _unread_without_a_base(leaf, role, path) and not _names_a_place(value, role):
+                continue
             paths.extend(_path_facts(path))
         elif role == "url":
             raise UnreadableURL(f"{leaf.path} is declared a URL but is not one Airlock can read")
