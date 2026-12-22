@@ -210,8 +210,8 @@ class TestTheLookup:
             assert names_a_local_entry(sentence + "//x.io/a") is False
         real = os.lstat
 
-        def lstat(path: Any) -> Any:  # a name joined onto a base too deep: it may be there
-            if os.path.isabs(path) and not str(path).endswith(os.sep + "."):
+        def lstat(path: Any) -> Any:  # a base too deep to look up, a name joined onto it
+            if os.path.isabs(path):
                 raise OSError(errno.ENAMETOOLONG, "File name too long", path)
             return real(path)
 
@@ -272,15 +272,25 @@ class TestTheLookup:
             with reading_under(str(base)):
                 assert names_a_local_entry("xy://creds") is None, base
         real = os.lstat
+        refused: set[str] = {os.path.join(str(ws), ".")}
 
         def lstat(path: Any, *args: Any, **kwargs: Any) -> Any:
-            if str(path) == os.path.join(str(ws), "."):
-                raise PermissionError(1, "Operation not permitted", path)  # a sandbox: EPERM
+            if str(path) in refused:
+                raise PermissionError(errno.EPERM, "Operation not permitted", path)  # a sandbox
             return real(path, *args, **kwargs)
 
         monkeypatch.setattr(os, "lstat", lstat)
+        # each first part is looked up first: a sandbox that refuses only the base itself
+        # still answers for the names in it
         with reading_under(str(ws)):
-            assert names_a_local_entry("xy://creds") is None
+            assert names_a_local_entry("xy://creds") is True
+            assert names_a_local_entry("zz://creds") is False
+        refused.add(os.path.join(str(ws), "zz:"))  # refused in it too: nothing to look in
+        with reading_under(str(ws)):
+            assert names_a_local_entry("zz://creds") is None
+        refused.discard(os.path.join(str(ws), "."))  # the base answers, the name does not
+        with reading_under(str(ws)):
+            assert names_a_local_entry("zz://creds") is True
 
     @pytest.mark.skipif(os.geteuid() == 0, reason="root searches any directory")
     def test_a_base_directory_this_process_may_not_search(self, ws: Path, tmp_path: Path) -> None:
@@ -302,6 +312,26 @@ class TestTheLookup:
             assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 2
         finally:
             locked.chmod(0o700)
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root searches any directory")
+    def test_a_working_directory_this_process_may_not_search(
+        self, ws: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # in process: a tool cannot open a relative path there either, so a URL stays one
+        locked = tmp_path / "locked"
+        locked.mkdir()
+        os.symlink(tmp_path / "outside", locked / "xy:")
+        tools = _tools(_config(ws))
+        monkeypatch.chdir(locked)
+        locked.chmod(0)
+        try:
+            assert names_a_local_entry("https://example.com/a.json") is None
+            for url in ("https://example.com/a.json", "see https://example.com/docs"):
+                for shape in ("document", "nested"):
+                    assert tools[shape](url) == "ran", (shape, url)
+        finally:
+            locked.chmod(0o700)
+        assert names_a_local_entry("xy://creds") is True
 
     def test_each_first_part_is_looked_up_once_per_call(
         self, ws: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

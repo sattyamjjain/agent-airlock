@@ -298,12 +298,14 @@ def current_base() -> BaseDirectory | None:
 #: Where the first part of a path ends to a Windows reader; a POSIX one ends it at ``/``.
 _FIRST_SEPARATOR = re.compile(r"[/\\]")
 
-#: (1.3.10) What :func:`names_a_local_entry` found for each directory and first part, kept
-#: for the reading in progress (:func:`remembering_entries`), with the door call's base
-#: directory the memo belongs to (None: a reading outside any door call).
-_ENTRIES: ContextVar[tuple[BaseDirectory | None, dict[tuple[str | None, str], bool]] | None] = (
-    ContextVar("airlock_local_entries", default=None)
-)
+#: (1.3.10) What :func:`names_a_local_entry` found for each directory and first part, and
+#: the error a lookup of each directory itself met (:func:`_directory_error`), kept for the
+#: reading in progress (:func:`remembering_entries`), with the door call's base directory
+#: the memo belongs to (None: a reading outside any door call).
+_Memo = tuple[
+    BaseDirectory | None, dict[tuple[str | None, str], bool | None], dict[str | None, int]
+]
+_ENTRIES: ContextVar[_Memo | None] = ContextVar("airlock_local_entries", default=None)
 
 
 @contextmanager
@@ -319,17 +321,11 @@ def remembering_entries() -> Iterator[None]:
     if held is not None and base is not None and held[0] is base:
         yield
         return
-    token = _ENTRIES.set((base, {}))
+    token = _ENTRIES.set((base, {}, {}))
     try:
         yield
     finally:
         _ENTRIES.reset(token)
-
-
-def _remembered() -> dict[tuple[str | None, str], bool] | None:
-    """The memo of the reading in progress, or None outside any."""
-    held = _ENTRIES.get()
-    return None if held is None else held[1]
 
 
 def _first_parts(text: str) -> tuple[str, ...]:
@@ -344,72 +340,98 @@ def names_a_local_entry(text: str) -> bool | None:
     """(1.3.10) Whether a first part of ``text`` (up to its first ``/``, and up to its first
     ``/`` or ``\\``) names a directory or a link (a dangling one too) where the call's
     tool opens a relative path: under the call's base directory when a door set one, else
-    in this process's working directory. None when a door's host named no usable directory,
-    or one this process cannot look in (:func:`_searchable`), which leaves nothing to look in.
+    in this process's working directory. None when nothing can be looked in: a door's host
+    named no usable directory, the base directory is missing or is no directory, or this
+    process may not search it or its own working directory (:func:`_names_an_entry`), as a
+    tool cannot open a relative path there either.
 
     A string holding ``://`` is a path to such a tool when one does, ``xy://creds``
     opening ``xy:/creds`` beside a directory named ``xy:``, and a URL when none does.
     Nothing else decides: no list of schemes, so ``s3:`` and ``https:`` are read alike. A
-    regular file so named does not count, as nothing opens a path through one. A first
-    part that cannot be looked up for any reason but its absence (a name the file system
-    cannot encode, a directory that cannot be searched) counts, so step 3 reads the string
-    as the path it may be and refuses it as it refuses that path's other spellings. A first
-    part the system finds too long for a name, looked up alone, is absent: a sentence before
-    a URL is not a name.
+    regular file so named does not count, as nothing opens a path through one. Each first
+    part is looked up first, and the directory only when that lookup fails for want of the
+    directory: a base directory too deep to look up (ENAMETOOLONG) is there, so a first
+    part under it counts. A first part that cannot be looked up for any other reason but
+    its absence (a name the file system cannot encode, a path too long once joined onto a
+    deep base directory) counts too, so step 3 reads the string as the path it may be and
+    refuses it as it refuses that path's other spellings. A first part the system finds
+    too long for a name, looked up alone, is absent: a sentence before a URL is not a name.
     """
     parts = _first_parts(text)
     if not parts:
         return False
     base = _BASE.get()
-    if base is not None and not (base.path and _searchable(base.path)):
+    if base is not None and not base.path:
         return None
     directory = None if base is None else base.path
-    return any(_names_an_entry(directory, part) for part in parts)
+    unknown = False
+    for part in parts:
+        found = _names_an_entry(directory, part)
+        if found:
+            return True
+        unknown = unknown or found is None
+    return None if unknown else False
 
 
-def _searchable(directory: str) -> bool:
-    """(1.3.10) Whether this process can look in ``directory``, a door's base directory: one
-    that is missing, is no directory, or may not be searched (EACCES, EPERM) answers no
-    lookup, since every name under it would read as absent. Looked up once per reading."""
-    remembered = _remembered()
-    key = (directory, "")  # no first part is empty
-    if remembered is not None and key in remembered:
-        return remembered[key]
+#: (1.3.10) A directory these errors meet names nothing a tool can open under it.
+_MISSING = frozenset({errno.ENOENT, errno.ENOTDIR})
+_LOCKED = frozenset({errno.EACCES, errno.EPERM})
+
+
+def _directory_error(directory: str | None) -> int:
+    """(1.3.10) The errno a lookup of ``directory`` itself (``<directory>/.``; None: this
+    process's working directory) meets, 0 for none, remembered for the reading in
+    progress. Only :data:`_MISSING` and :data:`_LOCKED` are read: a directory too deep to
+    look up (ENAMETOOLONG) is there."""
+    held = _ENTRIES.get()
+    if held is not None and directory in held[2]:
+        return held[2][directory]
     try:
-        os.lstat(os.path.join(directory, "."))
-    except (OSError, ValueError):
-        found = False
+        os.lstat(os.path.join(directory or os.curdir, os.curdir))
+    except OSError as e:
+        error = e.errno or 0
+    except ValueError:  # a name the file system cannot encode: it may be there
+        error = 0
     else:
-        found = True
-    if remembered is not None:
-        remembered[key] = found
-    return found
+        error = 0
+    if held is not None:
+        held[2][directory] = error
+    return error
 
 
-def _names_an_entry(directory: str | None, part: str) -> bool:
+def _names_an_entry(directory: str | None, part: str) -> bool | None:
     """:func:`names_a_local_entry` for one first part, read under ``directory`` (None: this
-    process's working directory), remembered for the reading in progress. On Windows no
-    name holds ``:`` (a drive letter is read as a drive), and a lookup of one fails as no
-    absence does, so a first part holding one names no entry there."""
+    process's working directory), remembered for the reading in progress. None when the
+    lookup failed for want of the directory: a base directory that is missing or is no
+    directory, or one (the working directory too) this process may not search. On Windows
+    no name holds ``:`` (a drive letter is read as a drive), and a lookup of one fails as
+    no absence does, so a first part holding one names no entry there."""
     if os.name == "nt" and ":" in part:
         return False
-    remembered = _remembered()
+    held = _ENTRIES.get()
     key = (directory, part)
-    if remembered is not None and key in remembered:
-        return remembered[key]
+    if held is not None and key in held[1]:
+        return held[1][key]
+    found: bool | None
     try:
         mode = os.lstat(part if directory is None else os.path.join(directory, part)).st_mode
     except (FileNotFoundError, NotADirectoryError):
-        found = False
+        # absent, unless the base directory itself is (a missing one answers every name so)
+        missing = directory is not None and _directory_error(directory) in _MISSING
+        found = None if missing else False
     except OSError as e:
-        # it may be there, read as a path that step 3 refuses, unless no name is so long
-        found = e.errno != errno.ENAMETOOLONG or not _too_long_for_a_name(part)
+        if e.errno == errno.ENAMETOOLONG:
+            found = not _too_long_for_a_name(part)  # unless no name is so long
+        elif e.errno in _LOCKED:
+            found = None if _directory_error(directory) in _LOCKED else True
+        else:
+            found = True  # it may be there: read as a path that step 3 refuses
     except ValueError:
         found = True  # a name the file system cannot encode: read as a path step 3 refuses
     else:
         found = stat.S_ISDIR(mode) or stat.S_ISLNK(mode)
-    if remembered is not None:
-        remembered[key] = found
+    if held is not None:
+        held[1][key] = found
     return found
 
 
