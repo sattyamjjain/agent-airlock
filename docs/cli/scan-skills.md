@@ -53,12 +53,17 @@ Since 1.4.0 each JavaScript (`.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`) and P
 (`.py`, `.pyw`) file is read for two calls, anywhere in the file, in that file's language:
 
 - one that runs a string as code: in JavaScript `runInThisContext`, `runInNewContext`,
-  `runInContext`, `new Script` or `new vm.Script`, `new Function`, a bare `eval(` or
-  `._compile(`; in Python a bare `exec(` or `eval(`, or `marshal.loads(`;
+  `runInContext`, `new Script` or `new vm.Script`, `new Function`, a bare `eval(`, `eval(`
+  through the global object (`globalThis.eval(`, `window.eval(`, `global.eval(`,
+  `self.eval(`), the indirect `(0, eval)(`, or `._compile(`; in Python a bare `exec(` or
+  `eval(`, or `marshal.loads(`;
 - one that decodes: in JavaScript `Buffer.from(..., "base64")` (or `"base64url"`, `"hex"`),
   `atob(`, or zlib's `inflate`, `inflateRaw`, `gunzip`, `unzip` or `brotliDecompress`,
   with or without `Sync`; in Python `b64decode`, `b85decode`, `b32decode`, `b16decode`,
-  `a85decode`, `unhexlify`, `fromhex` or `decompress(`.
+  `a85decode`, `decodebytes`, `a2b_base64`, `a2b_hex`, `unhexlify`, `fromhex` or
+  `decompress(`, or a `decode(` (`codecs.decode`) whose second argument is a string naming
+  `base64`, `hex`, `zlib`, `zip`, `bz2` or `lzma`, in any case, with the separators and
+  `_codec` ending Python accepts (`"base-64"`, `"hex_codec"`).
 
 A file with both fails the skill when it also holds an unbroken run of 512 or more
 characters of the base64, base64url and hex alphabets (`A-Z`, `a-z`, `0-9`, `+`, `/`, `_`,
@@ -85,5 +90,8 @@ Pattern checks over text, run before install. A clean result means none of these
 found, not that the skill is safe: a skill that asks for something harmful in plain,
 unremarkable words passes. It executes nothing and fetches nothing, and it does not re-check
 a skill after it is installed. The encoded-string check reads one file at a time, so it
-grades a loader by what each file holds. A security tool's own test fixtures (attack strings
-it tests against) trip the script checks; read the finding before acting on it.
+grades a loader by what each file holds. A JavaScript bundle that inlines a WebAssembly
+module as base64 next to an `eval` call (`eval(`, `(0, eval)(`) or `new Function` and a
+decode call fails too, so read the file the finding names. A security tool's own test
+fixtures (attack strings it tests against) trip the script checks; read the finding before
+acting on it.

@@ -186,6 +186,15 @@ class TestRunSpellings:
             "new Function(code)()",
             "eval(code)",
             "module._compile(code, __filename)",
+            "globalThis.eval(code)",
+            "window.eval(code)",
+            "global.eval(code)",
+            "self.eval(code)",
+            "window .eval (code)",
+            "globalThis.global.eval(code)",
+            "(0, eval)(code)",
+            "(0,eval)(code)",
+            "( 0 , eval ) ( code )",
         ],
     )
     def test_a_javascript_run_spelling_fails(self, tmp_path: Path, run: str) -> None:
@@ -206,6 +215,11 @@ class TestRunSpellings:
             "runner.evaluate(code)",
             "new Scripts(code)",
             "new FunctionCall(code)",
+            "math.eval(code)",
+            "jexl.eval(code)",
+            "subwindow.eval(code)",
+            "(0, evaluate)(code)",
+            "Function('return this')()",
         ],
     )
     def test_a_javascript_call_that_is_not_a_run_passes(self, tmp_path: Path, run: str) -> None:
@@ -286,11 +300,42 @@ class TestDecodeSpellings:
             "bytes.fromhex(DATA)",
             "zlib.decompress(DATA)",
             "lzma.decompress(DATA)",
+            "base64.decodebytes(DATA)",
+            "binascii.a2b_base64(DATA)",
+            "binascii.a2b_hex(DATA)",
+            "codecs.decode(DATA, 'base64')",
+            'codecs.decode(DATA, "BASE64")',
+            "codecs.decode(DATA, 'base_64')",
+            "codecs.decode(DATA, 'base-64')",
+            "codecs.decode(DATA, 'Base 64')",
+            "codecs.decode(DATA, 'base64_codec')",
+            "codecs.decode(DATA, 'hex')",
+            "codecs.decode(DATA, 'zlib')",
+            "codecs.decode(DATA, 'zip')",
+            "codecs.decode(DATA, 'bz2')",
+            "codecs.decode(DATA, 'lzma')",
+            "codecs.decode(DATA, encoding='hex')",
+            "decode(DATA,\n    'zlib_codec')",
         ],
     )
     def test_a_python_decode_spelling_fails(self, tmp_path: Path, decode: str) -> None:
         directory = _skill(tmp_path, {"lib/load.py": _py(decode=decode)})
         assert [g for g, _ in _packed(directory)] == [Grade.FAIL]
+
+    @pytest.mark.parametrize(
+        "decode",
+        [
+            "codecs.decode(DATA, 'utf-8')",
+            "DATA.decode('ascii')",
+            "codecs.decode(DATA, 'hexdump')",
+            "codecs.encode(DATA, 'base64')",
+            "codecs.decode(DATA, 'utf-8'); digest(DATA, 'hex')",
+        ],
+    )
+    def test_a_python_decode_naming_no_decoding_codec_passes(
+        self, tmp_path: Path, decode: str
+    ) -> None:
+        assert _packed(_skill(tmp_path, {"lib/load.py": _py(decode=decode)})) == []
 
 
 class TestTheEncodedString:
@@ -497,8 +542,37 @@ class TestCost:
             "eval" + " " * 63 + "x",
             "marshal" + " " * 8 + "." + " " * 8 + "loads" + " " * 63,
             "b64decode" + " " * 63 + "x",
+            "window" + " " * 8 + "." + " " * 8 + "eval" + " " * 63 + "x",
+            "("
+            + " " * 63
+            + "0"
+            + " " * 63
+            + ","
+            + " " * 63
+            + "eval"
+            + " " * 63
+            + ")"
+            + " " * 63
+            + "x",
+            "codecs.decode(x, ",
+            "decode(" + "x," * 400 + " ",
+            "decode(x, encoding" + " " * 8 + "=" + " " * 8 + "'base" + " " * 8,
         ],
-        ids=["runs", "calls", "commas", "quotes", "qualifier", "eval", "marshal", "decode"],
+        ids=[
+            "runs",
+            "calls",
+            "commas",
+            "quotes",
+            "qualifier",
+            "eval",
+            "marshal",
+            "decode",
+            "global-eval",
+            "indirect-eval",
+            "codec-calls",
+            "codec-commas",
+            "codec-names",
+        ],
     )
     def test_a_file_at_the_size_limit_is_read_in_linear_time(
         self, tmp_path: Path, unit: str

@@ -146,13 +146,18 @@ _RISKY_SHELL = re.compile(
 # (https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/).
 # Names and the string change between waves, so the check reads the loader's two calls and
 # the string's length, never a name or a hash. Every repeat is bounded; the ``Buffer.from``
-# window stops at ``(`` and ``)``, so it reads the call's own arguments, two calls' windows
-# never overlap, and a file is read in linear time.
+# and ``codecs.decode`` windows stop at ``(`` and ``)``, so each reads its call's own
+# arguments, two calls' windows never overlap, and a file is read in linear time.
+# ``eval`` reached through a member is read only through the global object (``mathjs`` and
+# ``jexl`` expose their own ``.eval``); a bare ``Function(`` call is not read, since bundles
+# carry the ``Function("return this")()`` polyfill.
 _JS_RUNS = re.compile(
     r"\brunIn(?:This|New)?Context\b"
     r"|\bnew\s{1,64}(?:[A-Za-z_$][\w$]{0,63}\s{0,8}\.\s{0,8})?Script\b"
     r"|\bnew\s{1,64}Function\b"
     r"|(?<![\w$.])eval\s{0,64}\("
+    r"|(?<![\w$])(?:globalThis|window|global|self)\s{0,8}\.\s{0,8}eval\s{0,64}\("
+    r"|\(\s{0,64}0\s{0,64},\s{0,64}eval\s{0,64}\)\s{0,64}\("
     r"|\._compile\s{0,64}\("
 )
 _JS_DECODES = re.compile(
@@ -165,8 +170,13 @@ _PY_RUNS = re.compile(
     r"(?<![\w.])(?<!def )(?:exec|eval)\s{0,64}\(|\bmarshal\s{0,8}\.\s{0,8}loads\s{0,64}\("
 )
 _PY_DECODES = re.compile(
-    r"(?:b64decode|b85decode|b32decode|b16decode|a85decode|unhexlify|fromhex|decompress)"
-    r"\s{0,64}\("
+    r"(?:b64decode|b85decode|b32decode|b16decode|a85decode|unhexlify|fromhex|decompress"
+    r"|decodebytes|a2b_base64|a2b_hex)\s{0,64}\("
+    # ``codecs.decode(data, "base64")``: Python folds any run of separators in a codec name,
+    # and the canonical names end in ``_codec``.
+    rf"|\bdecode\s{{0,64}}\([^()]{{0,{MAX_FILE_BYTES}}}?,\s{{0,64}}"
+    r"(?:encoding\s{0,8}=\s{0,8})?(['\"])"
+    r"(?i:base[\s._-]{0,8}64|hex|zlib|zip|bz2|lzma)(?i:[\s._-]{0,8}codec)?\1"
 )
 _PACKED: dict[str, tuple[re.Pattern[str], re.Pattern[str]]] = {
     **dict.fromkeys((".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"), (_JS_RUNS, _JS_DECODES)),
