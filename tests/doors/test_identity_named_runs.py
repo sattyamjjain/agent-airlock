@@ -258,7 +258,8 @@ class TestLiteLLMsSession:
         data = {"user_api_key_hash": KEY, "metadata": {"headers": headers}}
         assert _key_session(data) == (f"litellm-key:{KEY[:32]}", "own")
         assert _key_session({"user_api_key_hash": KEY}) == (f"litellm-key:{KEY[:32]}", None)
-        assert _key_session({"metadata": {"headers": headers}}) == (None, "own")
+        # (1.3.11) a call with no key names no session: it is decided in a run of its own
+        assert _key_session({"metadata": {"headers": headers}}) == (None, None)
         blank = {"user_api_key_hash": KEY, "metadata": {"headers": {"mcp-session-id": " "}}}
         assert _key_session(blank) == (f"litellm-key:{KEY[:32]}", None)
 
