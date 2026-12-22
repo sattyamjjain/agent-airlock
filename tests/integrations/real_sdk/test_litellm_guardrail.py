@@ -1,10 +1,11 @@
 """AirlockGuardrail through LiteLLM's own MCP pre-call path (0.16.0).
 
-Each call is built and decided the way LiteLLM's MCP gateway does it: the tool call
-becomes LiteLLM's MCP request object, then its synthetic guardrail payload, then runs
-``ProxyLogging.pre_call_hook`` with ``call_type="call_mcp_tool"``, and the hook's answer
-is turned back into the call's arguments by ``convert_mcp_hook_response_to_kwargs``.
-CI's ``integrations`` job installs ``litellm[proxy]`` and fails on a skip.
+Each call is decided the way LiteLLM's MCP gateway decides a ``tools/call``: through
+``MCPServerManager.pre_call_tool_check`` (1.3.11; until then the test built LiteLLM's
+request object itself and put the key's hash in it, which LiteLLM's own path leaves empty),
+which runs ``ProxyLogging.pre_call_hook`` with ``call_type="call_mcp_tool"`` and the key's
+``UserAPIKeyAuth``, and turns the hook's answer back into the call's arguments. CI's
+``integrations`` job installs ``litellm[proxy]`` and fails on a skip.
 """
 
 from __future__ import annotations
@@ -32,16 +33,10 @@ SCHEMA = {
 }
 
 
-@pytest.fixture
-def guardrail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AirlockGuardrail:
+def _guardrail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rules: str) -> AirlockGuardrail:
     audit = tmp_path / "audit.jsonl"
     policy = tmp_path / "policy.toml"
-    policy.write_text(
-        "schema_version = 1\n"
-        'allowed_tools = ["lookup"]\n'
-        "default_deny = true\n"
-        f'[airlock]\naudit_log_path = "{audit}"\n'
-    )
+    policy.write_text(f'schema_version = 1\n{rules}[airlock]\naudit_log_path = "{audit}"\n')
     os.chmod(policy, 0o600)
     monkeypatch.setenv("AIRLOCK_STATE_DIR", str(tmp_path / "state"))
     built = AirlockGuardrail(
@@ -54,31 +49,56 @@ def guardrail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AirlockGuardra
     return built
 
 
+@pytest.fixture
+def guardrail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AirlockGuardrail:
+    return _guardrail(tmp_path, monkeypatch, 'allowed_tools = ["lookup"]\ndefault_deny = true\n')
+
+
+@pytest.fixture
+def run_guarded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AirlockGuardrail:
+    """(1.3.11) A policy whose runs carry: a refused irreversible tool halts the session,
+    and three like calls in a row are a loop."""
+    return _guardrail(
+        tmp_path,
+        monkeypatch,
+        'allowed_tools = ["*"]\ndenied_tools = ["delete_repo"]\n[run_guard]\n'
+        'irreversible_tools = ["delete_repo"]\nloop_repeats = 3\nmax_loop_period = 1\n',
+    )
+
+
+KEY = "sk-tenant-a"
+
+
 async def _call(
     name: str,
     arguments: dict[str, Any],
     schema: dict[str, Any] = SCHEMA,
     headers: dict[str, str] | None = None,
+    key: str = KEY,
 ) -> dict[str, Any]:
-    """One MCP tool call through LiteLLM's pre-call path; the arguments it would send.
-    ``headers`` are the client's request headers, passed on as LiteLLM's MCP server passes
-    them (``logging_safe_mcp_headers``)."""
-    from litellm.proxy.mcp_server.utils import logging_safe_mcp_headers
+    """One MCP ``tools/call`` through LiteLLM's own pre-call check, made with the virtual
+    key ``key``; the arguments it would send. ``headers`` are the client's request headers,
+    which LiteLLM passes on without its credentials."""
+    from litellm.proxy.mcp_server.mcp_server_manager import MCPServerManager
+    from litellm.types.mcp_server.mcp_server_manager import MCPServer
+    from mcp.types import Tool as MCPTool
 
     proxy = ProxyLogging(user_api_key_cache=DualCache())
-    auth = UserAPIKeyAuth(user_id="u-1", team_id="t-1", api_key="hashed-key")
-    kwargs = {
-        "name": name, "arguments": arguments, "server_name": "fixture",
-        "user_api_key_auth": auth, "user_api_key_user_id": "u-1",
-        "user_api_key_team_id": "t-1", "user_api_key_hash": "hashed-key",
-        "tool_description": "Look up a city.", "tool_input_schema": schema,
-        "headers": logging_safe_mcp_headers(headers or {}),
-    }  # fmt: skip
-    request = proxy.create_mcp_request_object_from_kwargs(kwargs)
-    data = proxy.convert_mcp_to_llm_format(request, kwargs)
-    answer = await proxy.pre_call_hook(user_api_key_dict=auth, data=data, call_type="call_mcp_tool")
-    sent = proxy.convert_mcp_hook_response_to_kwargs(answer, kwargs)
-    return dict(sent["arguments"])
+    auth = UserAPIKeyAuth(user_id="u-1", team_id="t-1", api_key=key)
+    server = MCPServer(
+        server_id="fixture", name="fixture", url="http://127.0.0.1:9/mcp", transport="http"
+    )
+    tool = MCPTool(name=name, description="Look up a city.", inputSchema=schema)
+    answer = await MCPServerManager().pre_call_tool_check(
+        name=name, arguments=arguments, server_name="fixture", user_api_key_auth=auth,
+        proxy_logging_obj=proxy, server=server, raw_headers=headers or {}, tool=tool,
+    )  # fmt: skip
+    return dict(answer.get("arguments", arguments))
+
+
+def _tenant(key: str) -> str:
+    """The tenant Airlock keeps ``key``'s calls under: the hash LiteLLM keeps it as."""
+    return "litellm-key:" + str(UserAPIKeyAuth(api_key=key).api_key)[:32]
 
 
 class TestAirlockGuardrail:
@@ -121,7 +141,8 @@ class TestAirlockGuardrail:
         assert len(runs) == 0  # the key alone names an identity, not a run
         headers = {"Mcp-Session-Id": "S1", "Authorization": "Bearer sk-not-a-real-key"}
         await _call("lookup", {"city": "Pune"}, headers=headers)
-        assert list(runs._order) == [("litellm-key:hashed-key", "S1")]
+        assert list(runs._order) == [(_tenant(KEY), "S1")]
+        assert KEY not in str(list(runs._order))  # kept as LiteLLM hashed it
 
     async def test_a_tool_name_over_256_characters_is_refused(
         self, guardrail: AirlockGuardrail
@@ -136,6 +157,34 @@ class TestAirlockGuardrail:
                 "modified_arguments": {"city": 5}, "mcp_input_schema": SCHEMA}  # fmt: skip
         with pytest.raises(Exception, match="AIRLOCK_BLOCK"):
             await guardrail.async_pre_call_hook(None, None, data, "call_mcp_tool")
+
+
+class TestARunThroughLiteLLMsOwnPath:
+    """(1.3.11) LiteLLM's MCP path hands the hook the key on ``user_api_key_dict`` and no
+    ``user_api_key_hash``: a session's run still carries under its key, and no other key's."""
+
+    async def _refused(self, name: str, session: str, key: str = KEY) -> str:
+        try:
+            await _call(name, {"city": "Pune"}, headers={"mcp-session-id": session}, key=key)
+        except Exception as exc:  # noqa: BLE001 - LiteLLM's refusal
+            return str(exc)
+        return "allow"
+
+    async def test_a_refused_irreversible_tool_halts_the_session(
+        self, run_guarded: AirlockGuardrail
+    ) -> None:
+        assert "AIRLOCK_BLOCK" in await self._refused("delete_repo", "conv-1")
+        assert "halted" in await self._refused("lookup", "conv-1")
+        assert await self._refused("lookup", "conv-2") == "allow"
+
+    async def test_a_loop_in_the_session_is_refused(self, run_guarded: AirlockGuardrail) -> None:
+        polls = [await self._refused("poll", "conv-3") for _ in range(3)]
+        assert polls[:2] == ["allow", "allow"] and "AIRLOCK_BLOCK" in polls[2]
+
+    async def test_another_keys_session_is_its_own(self, run_guarded: AirlockGuardrail) -> None:
+        assert "AIRLOCK_BLOCK" in await self._refused("delete_repo", "conv-9")
+        assert await self._refused("lookup", "conv-9", key="sk-tenant-b") == "allow"
+        assert "halted" in await self._refused("lookup", "conv-9")
 
 
 class TestTheConfigLoader:

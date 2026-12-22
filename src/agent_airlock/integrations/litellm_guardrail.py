@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -125,16 +126,41 @@ def _call_metadata(data: Mapping[str, Any]) -> dict[str, Any]:
     return {name: value for name, value in metadata.items() if value}
 
 
-def _key_session(data: Mapping[str, Any]) -> tuple[str | None, str | None]:
-    """The tenant a call is kept under (its virtual key's hash, ``litellm-key:<32>``) and the
-    session its request names, either None: each key's runs, bounds, guard keys and effect
-    records are its own, and a call naming no session is decided in a run of its own. A call
-    made with no key names no session whatever its headers say (1.3.11): with no tenant to
-    keep it under, its session would name a run every keyless caller naming it shares."""
+#: (1.3.11) A key as LiteLLM's ``UserAPIKeyAuth`` keeps it once hashed: the SHA-256 of an
+#: ``sk-`` key, or of a JWT after ``hashed-jwt-``. Any other value may be the key itself.
+_LITELLM_HASH = re.compile(r"(?:hashed-jwt-)?[0-9a-f]{64}")
+
+
+def _tenant(data: Mapping[str, Any], user_api_key_dict: Any = None) -> str | None:
+    """The tenant a call is kept under, ``litellm-key:<32 characters>``, or None for a call
+    made with no key: the key's hash LiteLLM put in the call's data (``user_api_key_hash``),
+    else (1.3.11) the key on the hook's ``user_api_key_dict``, which LiteLLM's MCP
+    ``tools/call`` path passes while it leaves ``user_api_key_hash`` empty. That key is
+    kept as LiteLLM hashed it, and hashed with SHA-256 here when it may be the key itself,
+    so no key is kept or logged as sent."""
     key_hash = data.get("user_api_key_hash")
-    if not isinstance(key_hash, str) or not key_hash:
+    if isinstance(key_hash, str) and key_hash:
+        return f"litellm-key:{key_hash[:32]}"
+    api_key = getattr(user_api_key_dict, "api_key", None)
+    if not isinstance(api_key, str) or not api_key:
+        return None
+    if _LITELLM_HASH.fullmatch(api_key) is None:
+        api_key = hashlib.sha256(api_key.encode("utf-8", "surrogatepass")).hexdigest()
+    return f"litellm-key:{api_key[:32]}"
+
+
+def _key_session(
+    data: Mapping[str, Any], user_api_key_dict: Any = None
+) -> tuple[str | None, str | None]:
+    """The tenant a call is kept under (:func:`_tenant`) and the session its request names,
+    either None: each key's runs, bounds, guard keys and effect records are its own, and a
+    call naming no session is decided in a run of its own. A call made with no key names no
+    session whatever its headers say (1.3.11): with no tenant to keep it under, its session
+    would name a run every keyless caller naming it shares."""
+    tenant = _tenant(data, user_api_key_dict)
+    if tenant is None:
         return None, None
-    return f"litellm-key:{key_hash[:32]}", _client_session(data)
+    return tenant, _client_session(data)
 
 
 def _hooks(event_hook: Any) -> set[str]:
@@ -224,13 +250,13 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
             return data
         name = data.get("mcp_tool_name")
         try:
-            verdict = await asyncio.to_thread(self._verdict, data)
+            verdict = await asyncio.to_thread(self._verdict, data, user_api_key_dict)
         except Exception as exc:  # noqa: BLE001 - a check that cannot finish refuses
             logger.error(
                 "litellm_guardrail_failed", tool=name, error_type=type(exc).__name__, error=str(exc)
             )
             text = f"AIRLOCK_BLOCK: Airlock could not check this call ({exc})"
-            self._audit(name, text, "litellm_check_failed", data)
+            self._audit(name, text, "litellm_check_failed", data, user_api_key_dict)
             raise _refuse(self.guardrail_name, text, judged=False) from exc
         if verdict.decision != "allow":
             from ..self_heal import refusal_text
@@ -249,11 +275,18 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
                 f"AIRLOCK_BLOCK: every argument of '{name}' would be stripped, so the call is "
                 "refused"
             )
-            self._audit(name, text, _ALL_STRIPPED, data)
+            self._audit(name, text, _ALL_STRIPPED, data, user_api_key_dict)
             raise _refuse(self.guardrail_name, text)
         return {**data, "modified_arguments": dict(updated)}
 
-    def _audit(self, tool: Any, text: str, rule_id: str, data: Mapping[str, Any]) -> None:
+    def _audit(
+        self,
+        tool: Any,
+        text: str,
+        rule_id: str,
+        data: Mapping[str, Any],
+        user_api_key_dict: Any = None,
+    ) -> None:
         """Audit a refusal the guardrail made itself, and halt the session's run under its
         key when the policy's ``RunGuard`` says so, as the engine does for its own."""
         from ..doors.schema import Verdict
@@ -270,7 +303,7 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
             input_digest="-",
         )
         self.airlock_engine.audit_refusal(name, refused)
-        tenant, session = _key_session(data)
+        tenant, session = _key_session(data, user_api_key_dict)
         if session is None:
             return  # a call naming no session is decided in a run of its own: nothing to halt
         # A call every argument of which the checks would strip is decided, not undecided:
@@ -280,7 +313,10 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
             name, halts_as, session_id=session, tenant=tenant, metadata=_call_metadata(data)
         )
 
-    def _verdict(self, data: Mapping[str, Any]) -> Any:
+    def _verdict(self, data: Mapping[str, Any], user_api_key_dict: Any = None) -> Any:
+        """The engine's verdict on one ``tools/call``, kept under the key of
+        ``user_api_key_dict`` (the hook's, 1.3.11) when the data names none (:func:`_tenant`).
+        """
         name = data.get("mcp_tool_name")
         modified = data.get("modified_arguments")
         arguments = modified if modified else data.get("mcp_arguments")
@@ -292,7 +328,7 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
         if not isinstance(schema, Mapping):
             raise ValueError("LiteLLM passed no input schema for the tool")
         context: dict[str, Any] = {"metadata": _call_metadata(data)}
-        tenant, session = _key_session(data)
+        tenant, session = _key_session(data, user_api_key_dict)
         if session is not None:
             context["session_id"] = session
         # (1.3.10) the proxy names no directory its MCP servers open relative paths in, so
