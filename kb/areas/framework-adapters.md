@@ -24,7 +24,12 @@ changing an adapter.
   Kernel and agno use the framework's hook, filter or middleware and wrap no tool, so they
   see MCP tools and built-ins too. DSPy and LlamaIndex hand back guarded tool copies. The
   LiteLLM guardrail calls the engine on each MCP `tools/call`. For all of them the tool's
-  own JSON Schema is the contract: a key it does not name is a ghost argument.
+  own JSON Schema is the contract: a key it does not name is a ghost argument. The
+  `ToolCallGate` adapters read a `pattern` there as pydantic does only, as in 1.3.9 (a
+  Python tool's schema is pydantic's own), an MCP server's schema they hand on (Strands'
+  hooks, Agno's MCP toolkit, Haystack's `MCPTool`, DSPy's `Tool.from_mcp_tool`) included,
+  until 1.4.0 reads those as ECMA-262; the LiteLLM guardrail, like the doors, also reads it
+  as ECMA-262 ([why](../decisions/2026-12-21-door-patterns-read-as-ecma-262.md)).
 - **The rest** fit neither shape. LangGraph's ToolNode hooks and `create_agent` middleware
   build an `@Airlock` from each tool's `tool_call_schema`. The OpenAI Agents adapter and
   `google_adk_plugin` wrap no tool (approvals, run budgets, run naming). smolagents runs

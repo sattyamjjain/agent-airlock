@@ -23,6 +23,10 @@ an injection path. The guard denies on:
 2. **Path traversal** (`../` resolving outside an operator-supplied
    `cwd_allowlist`). The traversal check is **opt-in** — empty
    allowlist disables it.
+   Since 1.3.10 a relative path in a door's call is read under the
+   directory the door's host opens it in, as the filesystem step reads it;
+   with none named (in process too) it is read under a fixed made-up
+   base, as before.
 3. **A stop-parsing token** (`--%`) as a whole element of `command` or
    `args` (CVE-2026-19591).
 4. **A cmd.exe expansion in a batch file's arguments** (since 0.10.40):

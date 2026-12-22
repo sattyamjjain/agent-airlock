@@ -72,11 +72,11 @@ like one, nested values and URL objects included, and of any string that starts 
 
 | Rule | Refuses |
 | --- | --- |
-| `egress_call_bytes` | a call carrying more than `max_bytes_per_call` (every argument, the URL included, as UTF-8 JSON: data in a query string is data sent) |
+| `egress_call_bytes` | a call carrying more than `max_bytes_per_call` (every argument, the URL included, as UTF-8 JSON: data in a query string is data sent; since 1.3.10 a buffer such as a `memoryview`, `mmap` or `array.array` also counts its bytes, when it is an argument or sits in a mapping, sequence, set, named tuple, dataclass or pydantic model an argument holds, sized from the bytes it holds) |
 | `egress_bytes` | a run passing `max_bytes_per_window` to one host within `window_seconds` |
 | `egress_calls` | a run passing `max_calls_per_window` to one host |
 | `egress_spread` | a run reaching more than `max_hosts_per_run` distinct hosts |
-| `egress_unreadable` | a URL whose host parsers could read differently (a backslash, `%5c` or user information in its authority, no `//` before the host), input nested too deep to read, or a value it cannot measure as UTF-8 (a lone surrogate, a value that holds itself, one whose `str()` raises) |
+| `egress_unreadable` | a URL whose host parsers could read differently (a backslash, `%5c` or user information in its authority, no `//` before the host), input nested too deep to read, a value it cannot measure as UTF-8 (a lone surrogate, a value that holds itself, one whose `str()` raises), or (since 1.3.10) a buffer it cannot read: a released `memoryview`, a closed `mmap`, an object whose own `__buffer__` raises, returns no view or exports a different size to a plain request than to `memoryview()`, input the buffer reading cannot walk again, a buffer over 64 KiB whose text starts with `http:` or `https:`, or a URL in a ctypes unicode buffer (which ends in NUL) |
 
 A run is the call's session id, else its agent id. `exempt_hosts` are not metered. The meter
 is per process, like rate limits, and a call another gate then refuses still counts (see

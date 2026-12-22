@@ -31,7 +31,10 @@ before it starts the server. The command is read as the publish-window guard rea
 installer table on the guard's page (`npx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bunx`,
 `bun x` for npm; `uvx`, `pipx run`, `uv tool run`, `uv run --with` for PyPI). A program name is
 read case-folded with a `.exe`, `.cmd`, `.bat`, `.com` or `.ps1` suffix and trailing dots
-dropped, so `NPX.CMD` is `npx`. Under `--container` it is the command given to the image. The
+dropped, so `NPX.CMD` is `npx`; since 1.3.10 a Python is read the same way, with a Windows
+path or drive letter, the windowed and debug builds and the `py` launcher too, so
+`py -3.12 -m pip install x` and `C:\Python312\python.exe -m pip install x` name `x` as
+`python3 -m pip install x` does. Under `--container` it is the command given to the image. The
 check is the
 [publish-window guard](../policies/npm-oidc-publish-window-guard.md): the malware lists, the
 OSV malware lookup for the version the spec resolves to, the seven-day release age, and (the
@@ -62,8 +65,12 @@ airlock run: the server command is refused (deny_known_malicious_version): gate-
   shell fed its commands from a pipe, an option a wrapper does not know) is refused after
   what it can read passes (`package_check_error`, "the check cannot follow what it runs"):
   until then it was read as one argv, so `sh -c 'npx pkg@1 $(x)'` fetched a package nobody
-  checked. A server started from inline code (`python -c`, `node -e`) and an `env` or
-  `sudo` in front of the command that sets `PATH`, `PYTHONPATH`, `PYTHONUSERBASE` or `HOME`
+  checked. A server started from inline code (`python -c`, `node -e`, since 1.3.10 also
+  through an interpreter named by a path or a free-threaded name, `.venv/bin/python -c`,
+  or a Python spelled another way, `py -3.12 -c`, `C:\Python312\python.exe -c`; only the
+  interpreter at the top of the command: inline code a command it starts runs, as in
+  `python3 -m runpy sh -c 'npx -y x; node -e 1'`, is a line the check cannot follow) and an
+  `env` or `sudo` in front of the command that sets `PATH`, `PYTHONPATH`, `PYTHONUSERBASE` or `HOME`
   (what the installed-command check follows) are read as before; any other loading variable
   there (`LD_PRELOAD`, `NODE_OPTIONS`), or such an assignment anywhere else (`time env
   PATH=...`, inside a shell line or `watch`), refuses the launch, and so does a program
@@ -83,7 +90,9 @@ see. It finds the program and follows its symlinks (a pipx or `uv tool` link in
 whose file list names it, in the `site-packages` or `dist-packages` of the interpreter its
 first line names (pip's Windows `.exe` launcher included) and of the prefix it sits in, so a
 shell script or compiled program a wheel installs is found too. It reads `python -m <module>`
-(the interpreter's site, `PYTHONPATH` and the user site), `uv run <command>` (the project's
+(the interpreter's site, `PYTHONPATH` and the user site; since 1.3.10 also for a Python
+spelled another way, `py -3.12 -m`, `python3-dbg -m`, and a first line naming one),
+`uv run <command>` (the project's
 `.venv`), and for npm a file under `node_modules` (a global bin link, or `node <file>`), by
 the `package.json` of every package from the outermost `node_modules` down to the file. Every
 owner it finds is judged, and the launch is refused if any is refused; when a distribution's

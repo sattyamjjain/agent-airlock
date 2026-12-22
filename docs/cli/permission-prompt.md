@@ -19,7 +19,9 @@ token; a refused one gives it back. The command loads the policy without refs, s
 policy names no approver and an escalated tool is denied; to have a person decide, build
 the server in Python, `permission_prompt_server(policy, screen_input=True)` with a policy
 whose `approver` asks them. A masked secret comes back as `updatedInput`. Filesystem roots
-come from the file's `[airlock.filesystem]` table. Needs the `[mcp]` extra.
+come from the file's `[airlock.filesystem]` table. A relative path is read in the server's
+working directory, the one `claude -p` started it in, where Claude Code's tools open it.
+Needs the `[mcp]` extra.
 
 ## Options
 

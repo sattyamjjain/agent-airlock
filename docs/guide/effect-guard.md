@@ -92,6 +92,30 @@ backend, which can then refuse a duplicate the guard never saw.
 | `target_args` | `()` | When set, a call to an irreversible tool must pass at least one of these arguments with a value, the way a destructive command should name its `--project` |
 | `ambiguous_errors` | see above | The errors that record a call `unknown` |
 
+## In a door
+
+A door decides a call its host runs, so it never holds a result to return. Since 1.3.10 a
+door keeps each call's record under its principal as well as its `tool_call_id` (the key is
+`door:` and the SHA-256 of the principal, a colon and the id as sent), so a replay under
+another session of the same principal is refused. A retry of a call the door admitted in
+that session is refused as `effect_replayed`, any other recorded id as
+`door_replay_not_admitted` (both `policy_violation`, with one audit record naming the
+session), and so is a record under the bare `tool_call_id` (a 1.3.9 door's in a durable
+store, an `@Airlock` call's in a shared one). `door_not_admitted` (`policy_indeterminate`)
+is a call the door saw neither admitted nor refused.
+
+A call refused after the gates gives its record back, so its retry is a first attempt, and
+so does a call AuthZEN answers `false` or ACS `deny` because the caller cannot apply its
+changed arguments. A call answered `ask` keeps its record, since the host runs the tool
+after asking. An engine adapter gives an asked call's record back instead, so a Strands
+call paused by an interrupt is checked again on resume under the same `toolUseId`, and
+recorded once the person approves it.
+
+A door run remembers its last 1,000 admitted calls. When one falls out, or the run is
+dropped, the effect guard keeps the record and a retry is `door_replay_not_admitted`: the
+default in-memory store grows for as long as the door runs, so give a long-lived door
+`[effect_guard] store_path`.
+
 ## What it does not do
 
 - `InMemoryEffectStore` (the default) holds one process's calls. `SQLiteEffectStore` (or

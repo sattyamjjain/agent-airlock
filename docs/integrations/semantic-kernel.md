@@ -117,6 +117,14 @@ Pass `agent_id=` (and `agent_roles=`), or set an `AirlockContext` around the run
 with `require_agent_id=True` refuses a call with neither. Set
 `AirlockContext(session_id=...)` around the run to scope the policy's per-run state to it.
 
+Since 1.3.10 the call is decided inside that context, as `@Airlock` decides one: its
+identity, metadata and run state (the halt latch, loops, data-flow taint, reauth counts,
+`authorize_once` grants, delegation chain) apply, and so do the declarations on the tool's
+own function (`@requires`, `@source` / `@sink`, `@lease_scoped`, `@reversibility`,
+`@argument_roles`). A context that names another agent lends only its metadata and
+delegation ceiling. A tool whose declarations cannot be read is refused, with an audit
+record.
+
 ## Audit
 
 The audit log goes where `AirlockConfig.audit_log_path` says, one record per decision. A

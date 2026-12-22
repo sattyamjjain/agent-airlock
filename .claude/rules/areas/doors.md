@@ -18,10 +18,9 @@ paths:
   - "src/agent_airlock/data/host_tool_schemas_*.json"
 ---
 # Doors: read before changing
-- Every failure (no policy, no server, crash, timeout, unreadable input or schema, a verdict for another request) must end in the host's refusal, never an allow.
+- Every failure (no policy, no server, crash, timeout, unreadable input or schema, a verdict for another request) must end in the host's refusal, never an allow; only Claude Code may get "ask" or changed arguments, and every other host maps both to deny. A check reads one policy-file load (`DecisionEngine._one_reading`) unless a `PolicyFile` subclass overrides `__call__` or `config`; a schema `pattern` is also read as ECMA-262 without the `u` flag, so it only ever refuses more than pydantic's reading, and a construct it cannot translate refuses the schema, strict or not (the in-process `ToolCallGate` adapters read it as pydantic does only).
 - The plugin launcher passes on only exit 0 or 2, never `exec`s the hook, and its copies stay byte-identical; Codex and Gemini commands end in `|| exit 2`, Claude's hook keeps `"onFailure": "block"`.
-- Identity comes from the serve token's principal or `--agent-id`, never from the request body or the hook URL.
-- Only Claude Code may get "ask" or changed arguments; every other host maps both to deny.
+- Identity comes from the serve token's principal or `--agent-id`, never from the request body or the hook URL. A door never rewrites an argument for the check; path readers read relative paths under the call's base directory (`_base_dir`), which a door apart from the agent takes from its host (cwd, `X-Airlock-Cwd`) or leaves empty, never from its own directory.
 - `airlock check` and in-process `airlock hook` refuse stateful policies unless `--stateless-ok`.
 - `airlock_hook_client` stays stdlib-only and never imports `agent_airlock`; door CLIs never log to stdout or the host's streams.
 - serve stays loopback or a Unix socket with a token by default; `plugins/agent-airlock-skill` carries no hook or script (the Claude directory refuses them from unverified orgs).

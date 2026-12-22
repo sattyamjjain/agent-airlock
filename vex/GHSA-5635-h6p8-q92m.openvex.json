@@ -1,0 +1,28 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://raw.githubusercontent.com/sattyamjjain/agent-airlock/main/vex/GHSA-5635-h6p8-q92m.openvex.json",
+  "author": "agent-airlock maintainers (https://github.com/sattyamjjain/agent-airlock/blob/main/MAINTAINERS.md)",
+  "role": "Project maintainer",
+  "timestamp": "2026-12-22T07:17:39Z",
+  "version": 1,
+  "tooling": "scripts/gen_vex.py, from the fixed-advisory table in SECURITY.md",
+  "statements": [
+    {
+      "vulnerability": {
+        "@id": "https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-5635-h6p8-q92m",
+        "name": "GHSA-5635-h6p8-q92m",
+        "description": "the coding-agent hooks with a FilesystemPolicy (v0.14.0 to v1.3.9) gave every other gate a top-level value made absolute as a path, so rm -rf /tmp/x under a rm deny rule, http://169.254.169.254/latest under EndpointPolicy and SSRFEgressGuard, --upload-pack=/x and a pickle were admitted; a policy engine's paths fact (v0.17.0 to v1.3.9) and /v1/check without X-Airlock-Cwd read a relative path from the door's directory (lnk/config with lnk -> .ssh passed **/.ssh/**)."
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/agent-airlock@1.3.10",
+          "identifiers": {
+            "purl": "pkg:pypi/agent-airlock@1.3.10"
+          }
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "SECURITY.md lists GHSA-5635-h6p8-q92m (severity medium) as fixed in v1.3.10. Upgrade to the newest release on a supported minor line (SECURITY.md, Supported Versions)."
+    }
+  ]
+}

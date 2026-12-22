@@ -83,6 +83,25 @@ run can see.
 The decision record of a refused sink names `rule_id` `sink_after_untrusted_source` and
 `layer` `2.4:data_flow`.
 
+## In a door and in an adapter
+
+A door checks a call through a proxy built from the tool's JSON Schema, which carries no
+`@source` or `@sink`, so the gate would never fire there. Since 1.3.10 every door refuses a
+policy that sets `data_flow_policy` rather than run without it: at start most door commands
+exit 2, and a policy that gains one on a reload has every call refused with the reason
+(`door_policy_unapplied`, audited). `airlock contextforge-plugin` and
+`airlock permission-prompt` start anyway and refuse every call with the reason on stderr,
+since their hosts run on without a plug-in that fails to start, and `airlock serve`'s
+`GET /v1/contract` answers 503 with it. A `DecisionEngine` you build yourself refuses it
+too, unless built with `tags_unseen=False` for calls that carry the tool's declarations.
+`capability_policy` (`@requires`) is not applied in a door either; a door starts under it
+and says so once in a warning, and `GET /v1/contract` names it in `not_applied`.
+
+The hook and middleware adapters (Strands Agents, Microsoft Agent Framework, Haystack,
+Semantic Kernel, agno, DSPy, LlamaIndex) carry the declarations of the tool's own function
+since 1.3.10, and decide each call inside the `AirlockContext` the host set around the run,
+so `data_flow_policy` and `capability_policy` apply there as under `@Airlock`.
+
 ## Calls in one response
 
 When a model asks for a source and a sink in one response, a framework may run them at once.

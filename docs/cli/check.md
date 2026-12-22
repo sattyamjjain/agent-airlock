@@ -15,7 +15,9 @@ $ echo $?
 Each run is one process, so a setting that counts across calls (rate limits, sequence and
 run guards, budgets, the effect guard) would start fresh every time and never apply. Such
 a policy is refused unless `--stateless-ok` says you know; use
-[`airlock serve`](serve.md) for it. Logs go to stderr; stdout carries only the verdict.
+[`airlock serve`](serve.md) for it. A relative path in the request is read in the
+directory `airlock check` runs in: run it where the tool will open the path. Logs go to
+stderr; stdout carries only the verdict.
 
 ## Options
 

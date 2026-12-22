@@ -63,6 +63,9 @@ batch `-32600`. Per ACS, a client treats a method the guardian did not list in
 ACS-Core request signatures are not verified: run the guardian on a Unix socket or over
 loopback behind serve's bearer token.
 
+Both routes read a relative path under the request's `X-Airlock-Cwd` header and refuse
+one with none, as `/v1/check` does ([relative paths](serve.md#routes)).
+
 ## Where the schema comes from
 
 ACS carries no tool schema, and an AuthZEN resource need not. When the request has none

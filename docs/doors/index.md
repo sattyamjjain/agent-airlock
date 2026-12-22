@@ -16,6 +16,10 @@ limits, escalations) and answers allow, ask or deny.
 All of them share one engine (`agent_airlock.doors.DecisionEngine`) and one wire format
 ([decision API](decision-api.md)), and load the policy from a
 [policy file](../guide/policy-file.md).
+Since 1.3.10 the hooks, `airlock serve` and the gateway plug-ins set the directory a call's
+relative paths are read under (the hook's working directory, serve's `X-Airlock-Cwd`
+header, else none, which refuses them) around `DecisionEngine.check`, so a subclass that
+overrides `check` and calls the base class's `check` reads under it unchanged.
 
 ## Quick start: Claude Code
 
@@ -49,3 +53,8 @@ hook at all (Cline, Zed, Goose, Junie, Warp) are covered only where their MCP se
 behind [`airlock run`](mcp-run.md). [Hooks](hooks.md#what-each-host-can-and-cannot-do)
 lists each host's gaps; the [limits page](../security/limits.md) lists the problems no
 door solves.
+
+A door checks a call through a proxy built from the tool's JSON Schema, so it applies no
+gate keyed to the tool's own Python function: every door refuses a policy that sets
+`data_flow_policy` (`@source` / `@sink`), and runs one that sets `capability_policy`
+(`@requires`) without it, saying so once ([Sources and sinks](../guide/data-flow.md#in-a-door-and-in-an-adapter)).

@@ -3,7 +3,8 @@
 `airlock serve` decides tool calls for other processes: coding-agent hooks (through the
 `airlock-hook` client), gateways, and clients in other languages. One long-lived process
 means a policy's rate limits, sequence and run guards and budgets count across calls,
-which a hook run once per call cannot do. Command-line reference: [`airlock serve`](../cli/serve.md).
+which a hook run once per call cannot do: since 1.3.10 per principal and session, in runs
+the `/v1/check`, hook and standards routes share ([in a door](../guide/run-guard.md#in-a-door)). Command-line reference: [`airlock serve`](../cli/serve.md).
 
 ## Routes
 
@@ -14,7 +15,26 @@ which a hook run once per call cannot do. Command-line reference: [`airlock serv
 | `GET /v1/contract` | the wire schemas, the package version, the current policy digest and the hosts |
 | `GET /v1/healthz` | `{"status": "ok"}`, no token needed |
 
-A client must treat any status but 200 as deny. `airlock-hook` does.
+A client must treat any status but 200 as deny. `airlock-hook` does, and its refusal says
+`airlock serve answered HTTP <status>`; its `--self-test` adds the body's `error` when it
+can read one, and since 1.3.10 reads a body nested too deep to read as none, so the status
+still shows.
+
+A relative path in a request is read in the directory the client's tool opens it in:
+the hook payload's own `cwd`, else the `X-Airlock-Cwd` header. The header is sent once,
+as UTF-8 bytes naming an absolute path with no surrounding whitespace, control character
+(C0, DEL or C1) or `..` segment; any other is 400, so the client sees why. This holds on
+every route since 1.3.10. With neither, a relative path that a path check needs (a
+filesystem policy, a policy engine's `paths`) is refused as `relative_path`: the service
+runs in a directory of its own, which says nothing about the client's. `airlock-hook
+--cwd` sends the header, as UTF-8.
+
+Serve reads that directory in its own file system. When it cannot see it (a container that
+does not mount the project), a relative path is read as written under it and the links on
+its way are not read: Airlock checks links only in a file system it can see, so mount the
+project at the same path for that check. A string holding `://` is then a URL under a key
+that names no path, and so it is under a directory serve may not search; see
+[a string holding `://`](../guide/concepts.md#a-string-holding) for how each case reads.
 
 ## What it defends against
 

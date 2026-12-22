@@ -297,6 +297,21 @@ of 8.3 short-name spellings is refused as `SHORT_NAME_LIMIT`. On Windows, where 
 resolves through `os.path.realpath`, the patterns read the written and the resolved path
 only.
 
+Since 1.3.10 step 3 reads a path in each form a tool may open it: as sent, as a host that
+trims it reads it (surrounding whitespace or a byte-order mark gone), as a WHATWG URL parser
+prepares it (tabs and newlines removed, leading control characters stripped), and, for a
+`file:` URI, each path the URI names to Python and to a WHATWG client such as Node
+(`file:etc/passwd` is `/etc/passwd` to Node). A value one of those forms makes a path is
+read as one. Each must pass, a relative one read where the tool opens it (under a door's
+base directory, else the working directory), and a refusal names the path as sent. A
+`file:` URI that names no single absolute path (a relative or empty one, one with a host
+other than `localhost`, one the two readers read differently) is refused, and so is a value
+step 3 cannot read at all, under a soft-blocking honeypot too: the call gets a refusal
+(`uninspectable_argument`, naming the argument), never an error. Outside an argument with
+the `path` role or a path-named key, text with whitespace right after `file:` (`File:
+report.pdf attached`) is prose, not a URI: a WHATWG client would open it only under a
+directory named by that whitespace, never the path written after it.
+
 That check is not atomic. `validate_path` checks a path as it resolves when the check runs
 and holds nothing open, so a component swapped between the check and the tool's own
 `open()` (a directory replaced by a symlink to somewhere outside the root,
@@ -313,9 +328,10 @@ GHSA-52hc-jp32-qrr3) is followed by that `open()`. Two settings close or narrow 
 - **`FilesystemPolicy(bind_resolved_paths=True)`.** The tool receives the absolute path each
   top-level `str` or `pathlib` argument resolved to when it was checked, not the value as
   passed, so a relative path, or a `~` the tool would expand, opens what was checked. Nested
-  values (in a list, a dict or a model) are passed as given, and so are a `file:` URI and
-  an `os.PathLike` that is not a `pathlib` path. This binds the path; it does not make the
-  open atomic.
+  values (in a list, a dict or a model) are passed as given, and so are a `file:` URI, an
+  `os.PathLike` that is not a `pathlib` path and (1.3.10) an `http://` or `https://` value.
+  Since 1.3.10, in a door's call, a relative path that resolves to the very place its host
+  opens as sent is passed as sent. This binds the path; it does not make the open atomic.
 
 `open_contained` needs `os.open` and `os.stat` with `dir_fd`, and `O_NOFOLLOW`: Linux, macOS
 and the BSDs have them. Where they are missing (Windows), it raises `PathValidationError`
@@ -335,6 +351,53 @@ with open_contained_file("/srv/app/data/reports/out.md", policy, "w") as handle:
 fd = open_contained("/srv/app/data/reports/out.md", policy, os.O_RDONLY)
 os.close(fd)
 ```
+
+### A string holding `://`
+
+On Linux and macOS a directory may be named `xy:`, and `open("xy://creds")` opens
+`xy:/creds` inside it. Since 1.3.10 step 3 reads a string holding `://` as a path when the
+text before its first `/` (or its first `/` or `\`) names a directory or a link, a dangling
+one too, where the tool opens a relative path: under the door's base directory, else the
+working directory. The coding-agent hooks read it the same way. Nothing else decides: there
+is no list of schemes, so `https://`, `s3://` or `postgres://` text is read as a URL, as in
+1.3.9, unless such a directory or link sits beside the tool, and a regular file so named
+does not count. Step 5 still reads the value as a URL too, unless the argument has the
+`path` role. A string read this way meets the usual shape rules: nested under a key that
+names no path, it is a path only with a separator and a file extension
+(`{"note": "xy://creds.txt"}`), as any nested string is.
+
+Where Airlock has nowhere to look, such a string is read as follows:
+
+- **A door whose host named no working directory:** under a `path` role or a path-named key
+  (the key nearest the value) it is a relative path, refused as `relative_path`; under any
+  other key it is a URL, so `{"source": {"url": "https://..."}}` is a URL.
+- **A base directory that is missing, or that this process may not search:** a URL under a
+  key that names no path. So when the host's directory is closed to Airlock (EACCES),
+  `{"document": "xy://creds"}` is admitted even where `xy:` there is a link; under a `path`
+  role or a path-named key the string stays a path.
+- **In process, a working directory this process may not search:** a URL under every key,
+  since no tool there opens a relative path either. A top-level argument named like a path
+  (`path`, `file`, `target`) is still read as a path by its name, as before.
+- **A base directory that is a symlink loop:** every first part counts as an entry, so a
+  string holding `://` that step 3 reads by its shape (an `https://` URL as a top-level
+  argument, say) is read as a path and refused.
+- **A base directory too deep to look up:** each first part is looked up before its
+  directory, so one under it still counts; a relative path under such a directory is refused
+  as `resolution_failed`.
+
+Three habits follow from this reading:
+
+- A tool that creates the directories a path needs, as `mkdir -p` does, can write under a
+  first part that does not exist yet, which step 3 reads as a URL. Give such an argument
+  the `path` role or a path-named key: a string there is a path whatever its first part.
+- A top-level argument of prose whose text up to its first `/` names a directory, and that
+  holds a URL further on (`src/core.py: ... see https://x.io`), is read as a path, and is
+  refused once it is longer than a file name can be. Give such an argument the
+  [`free_text` role](argument-roles.md).
+- Under `bind_resolved_paths=True` an `http://` or `https://` value is passed to the tool
+  as sent, even where step 3 read it as a path beside a directory so named: that reading is
+  not pinned to what the tool opens. A string of any other scheme read as a path is rebound
+  like any other path.
 
 ## Unknown Arguments Mode (V0.4.0)
 

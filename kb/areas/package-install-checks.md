@@ -220,7 +220,11 @@ code a call gets.
 - Since 1.2.1 a server command the shell walk cannot follow (a substitution in a line, a fed
   su, an unknown wrapper option) is refused after the checks it can run admit it: until
   then it was read as one argv, so `sh -c 'npx pkg@1 $(x)'` fetched a package nobody
-  checked. Inline code at the top (`python -c`, `node -e`, which a test pins as launching),
+  checked. Inline code at the top (`python -c`, `node -e`, which a test pins as launching;
+  an interpreter named by a path or a free-threaded name, or a Python spelled another way,
+  too, but only when that interpreter's own words run it: `_runs_inline_code`; inline code
+  a command it starts runs is a line the check cannot follow, its refusal carrying the
+  packages read before it, `cli/run.py` `_read_so_far`),
   an empty command and an `env` / `sudo` prefix whose loader variables are only `PATH`,
   `PYTHONPATH`, `PYTHONUSERBASE` or `HOME` (read again without them; the installed check
   follows those) keep their reading; `LD_PRELOAD` or `NODE_OPTIONS` there, and a program
@@ -228,6 +232,22 @@ code a call gets.
   `_innermost_argvs(strict=True)`; its default stays best effort, which 1.2.0 tests pin
   ([GHSA-27rw-4v7q-3q4w](../decisions/2026-12-16-airlock-run-package-check-private-advisory.md):
   a way past this check goes through a private advisory).
+- One fold says what names a Python: `install_command._python_name` (case folded, a Windows
+  suffix, path or drive letter dropped, zsh's `=`; CPython or PyPy with a version, `w`,
+  ABI letters after a digit and `-dbg`; the `py` / `pyw` launcher), with `_launcher_words`
+  dropping the launcher's first word when it picks a Python (`-3.12`, `-V:...`), in the
+  line as written and in each reading a `$` value gives (`X=-3.12-arm64; py $X -m pip
+  install x`), and starting none for its listing alone (`py -0`). The shell walk (`_named_interpreter`), the
+  install readers, `airlock run` and the installed check read it; never add a name list of
+  your own. It only widens what is read as Python: a name it reads stays no wrapper, so an
+  allow rule still reads the command as written. The installed check keeps its own older
+  `_PYTHON` pattern beside it (a name only the fold reads is judged as a program and as a
+  Python), and skips a Python leaf of a shell line only by that older pattern, so the fold
+  never drops a leaf it judged before.
+- The publish-window guard reads an MCP launch whose `command` is not a bare program (a
+  Windows path, a path with a space) both as a line and as `[command, *args]`: a launch
+  starts its program with no shell, so its `args` belong to the command whatever the
+  program's path looks like.
 - The owner search reads files only: no import, no subprocess, no network, at most 4,096
   file lists, nothing over 8 MiB.
 - The #671 review found two launches that started unchecked: a `PATH` set through `env`, and

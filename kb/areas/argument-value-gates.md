@@ -1,6 +1,6 @@
 ---
 owners: [Sattyam Jain]
-last_verified: 2026-12-12
+last_verified: 2026-12-22
 ---
 # Argument value gates
 
@@ -297,6 +297,11 @@ out: they reach internal addresses as routine work.
 
 ## URLs: SSRF guard and endpoint policy
 
+- `SSRFEgressGuard.check` reads a `SimpleNamespace`'s attributes since 1.3.10, through its
+  instance `__dict__`, and refuses one that holds itself as unreadable. It reads that class
+  only: a subclass of it, and an instance of any other class, is the host's (a logger, a
+  connection, a client), and reading one refused calls for what the host set
+  ([why](../decisions/2026-12-21-ssrf-reads-simplenamespace-only.md)).
 - `SSRFEgressGuard` judges the resolved address, not the host string, and refuses a host
   that does not resolve. It refuses loopback, link-local, metadata, RFC 1918, CGNAT,
   multicast and IPv6 site-local
@@ -399,6 +404,56 @@ out: they reach internal addresses as routine work.
   one compiled expression; keep a new pattern form expressible there or the fast path and the
   per-pattern match disagree. Windows reads the written and the resolved path only
   ([why](../decisions/2026-12-20-door-readings-139-advisory-scope.md)).
+- Since 1.3.10 a relative path is read where its host opens it: under the call's base
+  directory when a door set one (`_base_dir`: step 3 and `bind_resolved_paths` through
+  `core._path_base` and `validate_path(base=)`, `policy_engines.checked_facts` and a
+  `WRITE_FILE` lease through `under_base`), refused as `relative_path` when the door's host
+  named no usable directory (`usable_directory`), and from the process's working directory
+  when none is set (`@Airlock` in process). A new reader of a path argument reads it the
+  same way, never by rewriting the argument. A reader checks every form a tool may open,
+  not one, and every reader takes them from the one reader in `_base_dir`: `path_texts`
+  (as sent, trimmed, as a WHATWG URL parser prepares it) and `file_uri_paths` (each
+  `file:` URI among them as Python's `urllib` and a WHATWG client read it). Never add a
+  reader of its own: four of them read `file:` URIs four ways until 1.3.10, and a Node
+  tool opened files none of them read. A `file:` URI that names no single absolute path
+  (relative or empty, a host, two readings that differ) is refused by every reader, in
+  process too. Outside an argument with the path role or a path-named key, text with
+  whitespace right after `file:` is prose (`file_uri_prose`) to step 3 and `paths`, so
+  `File: report.pdf attached` keeps 1.3.9's verdict; the hook door's own reading still
+  refuses it there, as 1.3.9's did. Step 3 selects a value by those texts too, reads it in
+  each, and names the path as sent when one fails; a value whose path it cannot read is a
+  refusal (`uninspectable_argument`), never an exception. A policy engine's `paths` holds
+  those forms resolved, a `~` path expanded and (under a base) as a directory named `~`,
+  for each value under a path role (its value and list items whatever their shape, keys and
+  object properties by the nested rule; bytes are no fact) or path-named key, each value
+  nested in a path-named argument that step 3 reads as a path, and, under any key, each
+  value step 3 reads as a path by what it is (a `file:` URI, an `os.PathLike`, an absolute,
+  home-relative or traversing shape, read with any web URL in the text left out); a
+  relative value shaped only by a separator or extension is a fact only under a path role
+  or path-named key. With no base directory named, a plain word under a key none of whose
+  words names a path is no fact (`policy_engines._unread_without_a_base`,
+  `_key_names_a_path`: the path words, their exceptions such as `profile`, and the
+  `url` / `uri` last word unless an `or` offers a path). A relative fact under a base this
+  process cannot search or resolve is refused (`resolved_under_base`, `UnsearchableBase`).
+  A rule that judges where a path lands reads `paths`, while `arguments` holds what the
+  host sent. A `WRITE_FILE` lease must cover every form and refuses a `~` target under a base.
+  A guard that compares a path argument with roots reads a relative one under the base
+  too (the GitPilot preset, `StdioCommandInjectionGuard`'s `cwd_allowlist`), and refuses
+  it with none, as it did before doors handed it over unchanged
+  ([why](../decisions/2026-12-21-door-arguments-as-sent-under-a-base-directory.md)).
+- Since 1.3.10 a string holding `://` is a path to step 3, the hook doors' own readings and
+  the `paths` fact when its first part (to the first `/`, and to the first `/` or `\`)
+  names a directory or a link where the tool opens it (`_base_dir.names_a_local_entry`,
+  looked up once per door call through `remembering_entries`). There is no scheme list:
+  never add one, and never let a regular file count. `names_a_local_entry` answers None
+  where nothing can be looked in, and each reader decides that case by the key: under a
+  door with no directory a path-named nearest key or `path` role makes it a path, a missing
+  or unsearchable base leaves it a URL under any other key (an accepted trade-off), in
+  process an unsearchable working directory leaves it a URL, and a symlink-loop base counts
+  every first part. A first part is looked up before its directory, so a base too deep to
+  look up still counts. `bind_resolved_paths` passes an `http(s)` value as sent
+  (`core._WEB_URL`). Check a change here with a differential of door calls against the
+  last release, as 1.3.10's was ([why](../decisions/2026-12-22-scheme-shaped-strings-read-as-paths.md)).
 - Each agent-config name was checked against its vendor's own docs; `~/.claude.json` and
   `~/.config/git/config` were added that way. The 1.3.5 names are the ones `hook-lint` and
   the `docs/doors/` pages give, plus the vendors' own docs for Amp, Kiro, Droid, Copilot
@@ -452,7 +507,20 @@ out: they reach internal addresses as routine work.
   every later run reads a stored quote back as an instruction (a review fix). Tool names
   match whatever their case.
 - Egress volume: destinations are found in nested arguments, and data in the URL counts as
-  data sent. The meter is in memory per process; a one-shot door starts every call empty,
+  data sent. A buffer (`memoryview`, `mmap`, `array.array`, `PickleBuffer`, ctypes arrays)
+  counts its bytes on top of its text and is read for a URL where the argument walk reads
+  (mappings, sequences, sets, named tuples, dataclasses, pydantic models; no other object,
+  a `SimpleNamespace` included, which is 1.4.0's plain-object work). It is sized and read
+  through its built-in type's own export, never a subclass's `__buffer__`; an object whose
+  own `__buffer__` fails to export (a `TypeError` included, or no view returned), or exports
+  a different size to a plain request than to `memoryview()`, is refused as unreadable,
+  never read as "no buffer" or counted at the smaller size; a container that also exports a buffer is
+  walked as well; `u` / `w` arrays and ctypes wide buffers
+  are read by item size. Nothing is copied whole: a buffer up to 64 KiB is read for a URL
+  as a string is, a longer one only as far as the start of its text (a view that is not
+  contiguous a few rows at a time), and refused when that
+  starts `http:` or `https:` after the blanks a client skips. One that cannot be read is
+  refused. The meter is in memory per process; a one-shot door starts every call empty,
   so meter behind a long-running `airlock serve`
   ([why](../decisions/2026-12-06-one-shot-doors-refuse-stateful-policies.md)). A call
   another gate then refuses still counts, so the budget errs low. A value the meter cannot
@@ -480,7 +548,8 @@ out: they reach internal addresses as routine work.
   walked in a `_Walk` of its own, never inside the outer one: walked inside, its
   assignments lifted holds on the outer line and su's own words stopped being read
   (1.2.0's review). Keep the reading keyed per occurrence, not by spelling (`$"rm"` and the
-  variable `$rm` are written alike).
+  variable `$rm` are written alike). The modules a reading of an interpreter's words runs
+  are not such a reading: they are walked inside the outer walk (below).
 - A URL deny check reads `host_spellings`; an allowlist reads the host as written. A new
   fold may only add spellings.
 - A shell change only adds refusals, and a passing test suite does not show it: 1.2.1's
@@ -490,6 +559,94 @@ out: they reach internal addresses as routine work.
   change under several policies (an open default, deny rules, an allow list, the preset),
   plus every `(policy, command)` the shell and install test modules decide, replayed on both
   trees. Any verdict that drops is a bug.
+- Since 1.3.10 a reading with unset variables empty (`_read_unset`) refuses the line for
+  every refusal it meets, as the line written that way is refused. It passes over only a
+  stdin program on a line that feeds none and Python's own `-m` naming no module
+  (`_NamesNoModule`), where Python runs nothing; even then what runs first is still read
+  (a profiler's `-o` file, the module before `-i`'s console), as a `_ModuleReading`. Never
+  catch `_Unanalyzable` wholesale there: a nesting limit must stand. The words that name
+  what Python runs (the module, `runpy`'s, `trace`'s and the profilers' arguments,
+  `_module_places`) are read with unset texts as options are.
+- Since 1.3.10 the modules a reading of an interpreter's words runs (with unset variables
+  empty, or given the line's values) are walked inside the outer walk, at the interpreter's
+  place (`_InterpreterPlace`, `_Walk._walk_readings`), as the modules of the words as
+  written are: the directory, the values and the stdin the line feeds exist only there.
+  They are commands the interpreter runs, not a further reading of the line, and as plain
+  argvs they make no value sure. A reading the walk cannot follow (past `_MAX_VARIANTS`, or
+  past the walk's reading budget) refuses where it may run a module. A `$` program's value
+  (`known_argvs`) is decided with the stdin the line feeds.
+- The module commands leave the line's variable state as they found it (`_VARIABLE_STATE`,
+  put back after `_walk_commands`), and so do the commands a path-named interpreter or a
+  `$` program's wrapper runs (`named_inner`, `valued`): a child process sets no shell
+  variable, and a value recorded there turned a later read of the line undecided. The mark
+  is taken before such a text is scanned, so the scanner's arrays and functions are put
+  back too. What a `$` program's eval or precommand value runs (`prefixed`) runs in the
+  line's own shell: it is walked beside the command (`beside=True`, so a scanned array
+  unsures a name rather than hiding its values) at the command's place with `plain`
+  False, and never put back. Placed as plain, its assignment would become the latest sure
+  one and lower 1.3.9's verdict (`D=rm; X=eval; $X 'D=x'; $D -rf /tmp/x`); put back, its
+  scanned array hid a value the line gave (the third review's drop). The
+  state is put back by an undo journal (`_Walk._mark` / `_put_back`): every change to a
+  `_VARIABLE_STATE` field goes through `_add_to`, `_append_to`, `_extend`, `_entry`,
+  `_put` or `_flag`, or it is not undone; a copy of the state per reading made long lines
+  quadratic. Add a new variable-state field to `_VARIABLE_STATE` and change it only
+  through those helpers. A wrapper's own inner command (`python3 -m mapfile D`, `env read
+  D`) still leaves its changes, as 1.3.9 did: putting it back lowers 1.3.9's ask to allow
+  on a benign value.
+- The module walk is bounded by work, not only by readings: a command already walked with
+  the same context at no greater depth is skipped (`_module_key`; any command that records
+  a variable or tokenizes text makes the walk unclean and turns the memo off), and the
+  walk refuses past `4 * len(line) + 1024` characters of walked commands. A refusal met
+  there keeps the walk (`_Unanalyzable.walk`), so an unreadable URL host stays the reason
+  in shadow mode (`_walked_unreadable_url`); never let a waivable refusal replace it. A
+  refusal met in the line's own segments leaves the rest walked (`_Walk.of`), and so does
+  one met in any text or argv a command runs (`_Walk._walk_item`, and the groups loop over
+  what a command runs): the first refusal is raised after, with the walk, so the hosts
+  every command names are read. A reader's unexpected shape (`_READER_ERRORS`) is such a
+  refusal ("it cannot be read"), never an exception that leaves the walk behind. A memo hit
+  counts the skipped walk's reach toward the nesting limit.
+- An interpreter named by a path, or a Python in any spelling `install_command._python_name`
+  folds (a free-threaded name, another case, a Windows suffix, path or drive letter, the
+  windowed and debug builds, zsh's `=`, the `py` launcher with its picking word dropped by
+  `_launcher_words`), is read by `_named_interpreter` as one in the line as written and in
+  its readings: it refuses where its name does, and what it runs is walked beside it
+  (`named_inner` in `_command`), whose leaves are leaves of the line: allow rules read them
+  as they read python3's module commands. It is never made a wrapper, so allow rules read
+  the command itself as written too: making `PYTHON3` or `py` one would let
+  `allow=("pip *",)` admit `PYTHON3 -m pip install x`, which 1.3.9 refused. The same fold decides where a Python's module writes
+  (`_python_module_writes`) and which interpreters a glob among the options holds
+  (`_interpreter_named` in `_planted_globs`, `_valued_globs`, `_shifting_words`). A refusal
+  such an interpreter meets (its words, its readings, what it runs) is kept by
+  `_Walk._defer` and raised by `_Walk.of` once the line is walked, with the walk on it, so
+  an unreadable URL host anywhere in the line stays the reason, as it was while 1.3.9 read
+  no interpreter there; a wrapper's own refusal (`python3 -c 1`) still stops the walk where
+  it stands, as in 1.3.9 (the line's other segments are still walked for their hosts). A
+  `$` program whose value names a wrapper, a precommand word or `eval` walks the command it
+  runs beside the line's own (`valued` and `prefixed` in `_command`, `_prefixed_command`; a
+  value assigned after a keyword read through `_ValuesWith`, built once while
+  `keyword_values` stays the same), never in place of it. A launcher's pick a reading gives
+  (`X=-3.12-arm64; py $X -c 1`) is dropped by `_launcher_words` in `_interpreter_values`
+  and `_read_unset` before the reader sees the words. find's `{}` among an interpreter's
+  options is refused where it may start with `-` (`_Walk._marker_may_be_option`): a start
+  that is an expression word or that the shell decides (`$`, a glob), and under
+  `-execdir` / `-okdir` (BSD passes the bare name) unless `_names_no_option` holds for the
+  action's name tests.
+- Deny and ask rules read `_Walk.operand_forms`: each command with the values the line gives
+  its `$` words, values assigned after a keyword and a literal array's elements
+  (`_array_elements`, `_array_forms`). A command whose `$` words take more values or
+  combinations than `_operand_values` reads goes to `_Walk.operands_cut`; it is refused as
+  unanalyzable where a deny rule names its program and asked about where only ask rules
+  do (`_cut_for_a_rule`, after the held list, so a later deny still stands): a rule is
+  never read against part of the values. The count that decides it (`_past_the_values`,
+  `_forms_count`) mirrors `_with_values`: each expansion as written or as one of its
+  values, so a cut and a full read meet at 32 forms. `_array_forms` reads a negative index
+  from the end and cuts past 32 assignments or `_MAX_ARRAY_ELEMENTS` elements, at an
+  element holding `$` and at an index of more than nine digits (never `int()` of a longer
+  one). Forms are kept once (`_add_operand_forms`) and charged to the decision's character
+  budget; past it the command is a cut. A program value assigned after a keyword is read
+  for writers (`commands`) and in `known_argvs`. Not read: `set --`, `read`,
+  `${X:=WORD}` in another command, computed forms, `$X$NOPE` and an element set after the
+  literal.
 - A new wrapper-like program is a `_LAUNCHING_OPTIONS` reader (judged itself, its text
   walked beside it, left out of `_Walk.lines`), not a `_WRAPPERS` entry: a wrapper needs no
   allow rule of its own, so making one lowers verdicts under an allow list.

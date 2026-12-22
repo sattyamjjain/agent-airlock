@@ -1,6 +1,6 @@
 ---
 owners: [Sattyam Jain]
-last_verified: 2026-12-12
+last_verified: 2026-12-22
 ---
 # Doors
 
@@ -59,6 +59,23 @@ Junie and Warp get guidance pages only. Roo Code was skipped (shut down 15 May 2
   start fresh each call, so a policy with rate limits, sequence or run guards, budgets or
   the effect guard is refused unless `--stateless-ok`. Use serve for those
   ([why](../decisions/2026-12-06-one-shot-doors-refuse-stateful-policies.md)).
+- **Long-lived doors keep runs per principal and session** (`doors/runs.py`, 1.3.10). A
+  `RunStore` keeps one `AirlockContext` per `(principal, context.session_id)`; a call
+  naming no session joins no run. A run is always droppable: its refusing state (halt,
+  loop trips, reauth refusal and counts, taint) goes to the holds table and comes back on
+  the session's next call. Never drop a halt to make room, and never refuse one principal
+  for another's traffic: only a principal whose own halts fill its bound is refused
+  (`door_runs_full`). A gateway whose `session_id` names an identity, not a run
+  (ContextForge's user, a LiteLLM call naming no session), passes
+  `session_names_identity=True` and gets a run of its own per call; a LiteLLM virtual key
+  is a `tenant` of its own. A door's own refusals reach the run guard
+  (`halt_on_refusal`), and under an effect guard a door keys records by principal
+  (`runs.effect_scope`, `door:` and a SHA-256) and gives one back for a call refused after
+  the gates. `data_flow_policy` is refused in every door (`NOT_APPLIED_IN_A_DOOR`) and
+  `capability_policy` only warned about (`WARNED_IN_A_DOOR`: Airlock's own postures set it),
+  since a door's proxy carries no declarations of the tool's function; the in-process
+  adapters hand those over (`tags=`, `tags_unseen=False`) and decide inside the host's
+  `AirlockContext` (`ambient=`).
 - **Logs never go where the answer goes.** `airlock check` and the other CLI doors keep
   stdout for the answer and log to stderr. `airlock hook` logs only to
   `<state dir>/hook.log` (owner-readable), because a host reads both of its streams. The
@@ -101,6 +118,16 @@ like every other ([why](../decisions/2026-12-20-logs-created-owner-only.md)).
 - SIGHUP and a changed file reload the policy, including its `[airlock]` table. Before the
   0.14.0 review a reload kept the old filesystem and network settings while logging that it
   had reloaded. Rate limits stay shared per policy.
+- A check reads a policy file once (`DecisionEngine._one_reading` over
+  `PolicyFile._current_load`): its policy, the config its proxies are built under and, for
+  a hook, whether paths are anchored and the door's own path readings all come from one
+  load, never from two versions. `engine.config` inside a reading is that reading's; the
+  engine follows only the newest load. A `PolicyFile` subclass that overrides `__call__` or
+  `config` (`_reads_one_load` compares both with `inspect.getattr_static`) is read through
+  them, as in 1.3.9: it may narrow the policy per call or give its own config, and the one
+  load would skip both. Assigning `engine.config` works as in 1.3.9: it holds
+  until the file loads another `[airlock]` table, never replaces a config passed to the
+  engine, and drops the cached proxies.
 - Every verdict carries `policy_digest` and `input_digest`.
 - `DecisionEngine.warm()` runs the startup-hook walk before serve prints "listening", so the
   first call does not pay it (24 ms of a 36 ms first call, measured 2026-12-08).
@@ -127,20 +154,42 @@ like every other ([why](../decisions/2026-12-20-logs-created-owner-only.md)).
   also skips Cursor's own prompt, and an answer with no decision probably blocks, so the
   docs say so plainly ([why](../decisions/2026-12-06-cursor-hook-answers-allow.md)). No live
   Cursor session has checked it; that is a documented known limit.
-- **Relative paths.** A relative path with no working directory in the payload is refused.
-  Relative paths in arguments are anchored to the hook's cwd only when the policy checks
-  filesystem paths ([why](../decisions/2026-12-06-relative-paths-anchored-only-under-a-path-policy.md)).
-- **The engine decides first.** Since 1.3.9 the engine runs on the arguments 1.3.8 gave it
-  (a top-level relative path made absolute against `cwd`), and the door's own readings
+- **Relative paths.** Every argument reaches the engine as the host sent it. The directory
+  the host opens paths in is the call's base directory (`_base_dir`), set by the door
+  around `DecisionEngine.check`, and each reader of a path (step 3, `bind_resolved_paths`,
+  a policy engine's `paths`, a `WRITE_FILE` lease, the door's own readings) reads a
+  relative path under it, each in the forms the one reader in `_base_dir` gives
+  (`path_texts`, `file_uri_paths`). A door that runs apart from the agent reads under what the host
+  names, else refuses: the hook routes (the payload's cwd, then `--cwd` or
+  `X-Airlock-Cwd`), `/v1/check` and the AuthZEN and ACS routes (`X-Airlock-Cwd`), and the
+  ContextForge, agentgateway and LiteLLM plug-ins (none: their gateways send no directory).
+  A cwd that is relative or holds a control character (any of category Cc: C0, DEL, C1)
+  or a `..` segment names none; serve answers 400 for such an `X-Airlock-Cwd`, for one with
+  surrounding whitespace, for one sent more than once, and for one whose bytes are not
+  UTF-8, so the client sees why. Serve reads the header's bytes as UTF-8 (`http.server`
+  decodes them as Latin-1, which names another directory), and `airlock-hook --cwd` sends
+  UTF-8. Under a
+  filesystem policy a top-level relative path with none is refused before the engine. Four
+  read the process's working directory instead, because it is where the tool opens the
+  path: `airlock check` (one run, started by its caller where it chooses),
+  `airlock run` (the MCP server it starts inherits its directory), `airlock
+  permission-prompt` (started by `claude -p` in the session's directory) and the in-process
+  adapters (the tool runs in that process). A path that resolves where the host opens it as
+  sent is not rebound, so the host gets its arguments back; under `bind_resolved_paths` one
+  that resolves elsewhere (a link, `./`, `//`, `..`, `~`) comes back rewritten
+  ([why](../decisions/2026-12-21-door-arguments-as-sent-under-a-base-directory.md)).
+- **The engine decides first.** The door's own readings
   (`hosts/_base._door_reading_refusal`) refuse only a call the engine admitted, so an engine
   refusal keeps its reason and reaches alerts, quarantine, the run budget, sequence history
   and the decision log. Those readings take every path among the arguments where the host
   opens it: nested, as a key or an argument's name, under every role the path check reads,
   `~` also under `cwd`, a string also trimmed of whitespace and U+FEFF, and a `file:` URI
-  also as written; what they cannot read is refused (`door_path_unreadable`). A derived
-  argument (a Codex patch's `files`) that differs from the call's own is refused. Do not move
-  a door refusal ahead of the engine: a call the engine also refuses would skip its records.
-  Only a top-level relative path with no working directory is refused first, as in 1.3.8
+  also as written; what they cannot read is refused (`door_path_unreadable`). A path string
+  step 3 reads as written under the same `cwd` is left to step 3. A call that carries an
+  argument of the name the door derives (a Codex patch's `files`) is refused
+  (`door_derived_argument`). Do not move a door refusal ahead of the engine: a call the
+  engine also refuses would skip its records. Only a top-level relative path with no
+  usable working directory is refused first, as in 1.3.8
   ([why](../decisions/2026-12-20-door-readings-139-advisory-scope.md)).
 - **Built-in tool schemas** come from a dated snapshot,
   `data/host_tool_schemas_2026_12_06.json`, with a role on each argument. Amp, OpenCode and
@@ -303,6 +352,24 @@ namespace package.
   pins, door-vector replay, and a docs row naming its gaps.
 - A new CVE fixture joins the door vectors only through a `Spec` in the exporter and
   `--write` (`tests/CLAUDE.md`).
+- A schema's `pattern` is read as ECMA-262 reads it without the `u` flag
+  (`doors/_ecma_pattern.py`) on top of pydantic's own check, so a change there can only
+  refuse more. The translation targets pydantic-core's linear-time engine; a construct it
+  cannot translate exactly refuses the schema when the contract is built, strict or not,
+  never dropped ([why](../decisions/2026-12-21-door-patterns-read-as-ecma-262.md)). A
+  pattern of one counted repetition among single units is checked by length
+  (`_uncounted`), so a long length cap builds where pydantic's own reading builds; the
+  decision lists the counts that still refuse a schema. Check a
+  change against Node's `RegExp` without the `u` flag (the `TestAgainstNode` differential).
+  This holds for every door whose schema comes from a client. The in-process adapters on
+  `ToolCallGate` set `DecisionEngine._ecma_patterns = False` and read a pattern as pydantic
+  does only, as in 1.3.9: a Python tool's schema is pydantic's own, from its annotations,
+  and the tool validates with pydantic's reading; an MCP server's schema such an adapter
+  hands on is read the same way until 1.4.0. A pattern inside a keyword a non-strict
+  contract drops is not read at all.
+- A new door path that reads the policy or `engine.config` around a check runs inside the
+  check's `_one_reading()`. It and `PolicyFile._current_load()` stay private in 1.3.x;
+  making them public belongs in a minor release (`RELEASES.md`).
 - Never add a capability claim for a host unless a test, or a dated live run, backs it
   ([claims](claims-docs-and-standards.md)).
 - Ask Sattyam before adding a kill-switch listener to serve or hooks, an Airlock gateway, a

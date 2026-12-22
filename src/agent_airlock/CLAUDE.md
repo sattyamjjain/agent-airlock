@@ -52,8 +52,8 @@ The installed package: `@Airlock` (`core.py`, sync and async) and every layer it
   stdio MCP server with every `tools/call` checked. The same decision also runs in front of
   four MCP gateways (0.16.0): Docker MCP Gateway's `before` interceptor
   (`airlock hook --host docker-mcp`, `doors/hosts/docker_mcp.py`; `decide_hook(cwd=)` /
-  `--cwd` / `AIRLOCK_HOOK_CWD` / `X-Airlock-Cwd` anchor relative paths, since the gateway
-  sends no working directory), LiteLLM's `pre_mcp_call` guardrail
+  `--cwd` / `AIRLOCK_HOOK_CWD` / `X-Airlock-Cwd` name the directory relative paths are read
+  under, since the gateway sends no working directory), LiteLLM's `pre_mcp_call` guardrail
   (`integrations/litellm_guardrail.py`), IBM ContextForge's `tool_pre_invoke` as a cpex
   external plugin over stdio (`airlock contextforge-plugin`, `doors/contextforge.py`) and
   agentgateway's remote MCP guardrail over gRPC (`airlock ext-mcp`, `doors/ext_mcp.py`; the
@@ -113,6 +113,35 @@ src/agent_airlock/
 ├── _arg_walk.py       names positional arguments by parameter and walks what they hold
 │                      (containers, the tool's own models) for the value gates
 │                      (2.7, 2.75, 2.76, 3, 5)
+├── _base_dir.py       the call's base directory (1.3.10): a context variable a door sets
+│                      around `DecisionEngine.check` (`reading_under`; `check(base_dir=)` too)
+│                      to the directory its host opens paths in, `""` when it names none
+│                      (`airlock check`, `airlock run` and the in-process adapters set none).
+│                      `usable_directory` names none for a relative path, a control character
+│                      (Cc: C0, DEL, C1) or a `..` segment. `under_base` reads a relative
+│                      path there for `policy_engines.checked_facts`, a `WRITE_FILE` lease and
+│                      the GitPilot preset (`current_base` for `StdioCommandInjectionGuard`'s
+│                      `cwd_allowlist`); step 3 and `bind_resolved_paths` read it through
+│                      `core._path_base` (`validate_path(base=)`). Set but `""`, a relative
+│                      path is refused (`NoBaseDirectory`, rule `relative_path`); unset, the
+│                      process's cwd is read. Also the one reader of the other forms a tool
+│                      opens a path in, which step 3 (selection and forms), the hook door's
+│                      own readings, a policy engine's `paths` and a lease all call:
+│                      `path_texts` (as sent, `trimmed` by `TRIM`, prepared as a WHATWG URL
+│                      parser prepares one, each after the other, and both stripped to the
+│                      end) and `file_uri_paths` (each of those that is a `file:` URI read as
+│                      `urlsplit` and as a WHATWG client reads it; one naming no single
+│                      absolute path, relative or empty, a host, a drive letter, a bad escape
+│                      or two readings that differ, raises `UnreadableFileURI`, held to Node
+│                      22's answers in `tests/fixtures/base_dir/`); `file_uri_prose` (text
+│                      with whitespace right after `file:`, which step 3 and a policy engine's
+│                      `paths` read as prose outside a path argument); `names_a_local_entry`
+│                      (whether a string's first part names a directory or link where the
+│                      tool opens it, None where nothing can be looked in; one lookup per
+│                      door call, `remembering_entries`); `resolved_under_base` (refuses a
+│                      relative path under a base it cannot search or resolve,
+│                      `UnsearchableBase`); and `RELATIVE_PATH_HINT`.
+│                      Stdlib only (it imports `_url_host`, which imports nothing)
 ├── _url_paths.py      `normalize_url_path`: resolves `.` / `..` segments (and `%2e`
 │                      spellings, `;` path parameters when asked); imports nothing, shared
 │                      by `network.py` (step 5), `mcp_spec/oidc_publish_window_guard.py` and
@@ -165,7 +194,12 @@ src/agent_airlock/
 ├── policy_file.py a SecurityPolicy / AirlockConfig from a TOML or JSON file (0.13.0):
 │                  values converted by exact type hint, refs only through refs=, PolicyFile
 │                  resolver reloads (state carried by SecurityPolicy._with_guards_of and
-│                  _adopt_state)
+│                  _adopt_state; since 1.3.10 a change loads once its bytes settle or after
+│                  10 s pending, a reload loads only the bytes its check saw, the stamp
+│                  holds the file's ctime and SHA-256 (a hash is reused only while the stat
+│                  is unchanged and it was taken 3 s after the ctime), a FIFO in its place
+│                  does not load, a check finding no file loads nothing unsettled,
+│                  and a failed reload is tried at every check)
 ├── schemas/       preset_v1.json and policy_v1.json (0.13.0), shipped in the wheel; the
 │                  hand validators are held to them (policy_v1 is generated:
 │                  `airlock policy check --schema`); door/v1/ (0.14.0) the wire schemas,
@@ -181,7 +215,12 @@ src/agent_airlock/
 │                  for a value that carries none
 ├── doors/         the decision as a service (0.14.0): contract.py (JSON Schema to the
 │                  signature @Airlock checks; a non-identifier property travels through
-│                  **extra under its own name and is checked in the proxy body), engine.py
+│                  **extra under its own name and is checked in the proxy body; since
+│                  1.3.10 a string `pattern` is also read as ECMA-262 reads it,
+│                  `_ecma_pattern.py`: translated for pydantic-core's linear-time engine
+│                  and matched over UTF-16 code units, an untranslatable construct refused
+│                  at build; `DecisionEngine._ecma_patterns`, which `ToolCallGate` sets
+│                  False, keeps the in-process adapters on pydantic's reading), engine.py
 │                  (DecisionEngine: one @Airlock proxy per contract whose body records the
 │                  arguments and never runs a tool; refusals reach it through
 │                  core._REFUSAL_OBSERVER, set only around one check, in _log_blocked; an
@@ -189,11 +228,23 @@ src/agent_airlock/
 │                  becomes "ask" only when every later gate passed; a door's policy copy
 │                  shares the source's lock, rate buckets, revoked grants and amplification
 │                  guard by reference, `SecurityPolicy._share_state`; it follows a
-│                  `PolicyFile`'s `[airlock]` table across reloads, `_refresh_config`, and
-│                  `checks_paths()` tells the hook adapters whether to anchor relative
-│                  paths; `keep_audit_path=True` (0.15.0) keeps the config's audit path for
-│                  the in-process adapters, `defer_to_host=False` (0.15.0) refuses an
-│                  escalation with no approver instead of answering ask, and `state_dir`
+│                  `PolicyFile`'s `[airlock]` table across reloads (since 1.3.10 one load per
+│                  check, `_one_reading()` over `PolicyFile._current_load()`, both private
+│                  in 1.3.x, for a `PolicyFile` or a subclass overriding neither `__call__`
+│                  nor `config`, `_reads_one_load`; `config` is a property giving that
+│                  reading's, and assigning it sets the one the engine follows, as in
+│                  1.3.9), `_refresh_config`, and
+│                  `checks_paths()` tells the hook adapters whether to read paths
+│                  themselves; the hook routes, serve and the gateway plug-ins set the call's
+│                  base directory (`_base_dir`, 1.3.10) around `check` (the hook's cwd,
+│                  `X-Airlock-Cwd`, else `""`), so a subclass overriding `check` reads under
+│                  it, while `airlock check`, `airlock run`, `permission-prompt` (its own
+│                  cwd) and the in-process adapters read the process's; a hook adapter
+│                  leaves to step 3 a path string step 3 reads as written, and the arguments
+│                  go to the engine as sent; `keep_audit_path=True` (0.15.0) keeps the
+│                  config's audit path for the in-process adapters, `defer_to_host=False`
+│                  (0.15.0) refuses an escalation with no approver instead of answering
+│                  ask, and `state_dir`
 │                  is created only when read; `warm()` (0.18.1) runs the startup-hook walk now, and
 │                  `airlock serve` calls it before it prints "listening", so no call pays it),
 │                  schema.py (wire models),
@@ -204,7 +255,10 @@ src/agent_airlock/
 │                  contextforge.py (0.16.0: IBM ContextForge cpex external plugin, stdio),
 │                  ext_mcp.py (0.16.0: agentgateway ExtMcp gRPC service, hand-written
 │                  protobuf codec, `[grpc]`; loopback or Unix socket only),
-│                  pins.py (first-use argument shapes), stdio_proxy.py (0.16.0, `airlock
+│                  pins.py (first-use argument shapes), runs.py (1.3.10: `RunStore`, one
+│                  run per principal and `session_id` for long-lived doors, a holds table
+│                  that keeps a dropped run's halt, trips and counts, the bounds and
+│                  `RunsFull`, and the door's effect keys), stdio_proxy.py (0.16.0, `airlock
 │                  run`; 0.17.0 adds MCP Apps rules: a line handler between an MCP client and a stdio server it starts;
 │                  strict parse and re-serialise, `tools/call` decided against the listed
 │                  `inputSchema`, a tool no listing showed refused, TOFU tool-definition
@@ -647,7 +701,10 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      (`_Walk.scripts`, `sh FILE`): asked about with an ask rule else denied, like an
      undecided target, unless an allow rule names that exact path with no glob.
      `_innermost_argvs` hands the walk's leaves (with `_Walk.fed`: words `xargs` /
-     `find -exec` add) to `OIDCPublishWindowGuard`'s install reading. A command carrying a
+     `find -exec` add; among them what a path-named interpreter, or a Python spelled any way
+     `mcp_spec.install_command._python_name` folds, runs: `PYTHON3`,
+     `C:\Python312\python.exe`, `python3-dbg`, `py -3.12` through `_launcher_words`) to
+     `OIDCPublishWindowGuard`'s install reading. A command carrying a
      `_ACTION_OPTIONS` option
      (`find -delete`, `-fprint*`, `-fls`) is admitted only by an allow rule naming it, a wrapper
      `find` too. Ask escalates (rule `shell_command`). `quantum_vulnerable` (0.11.0, `"ask"` / `"deny"`,
@@ -830,7 +887,18 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      `_may_be_option`, where `_PATTERN_SYNTAX` counts as the shell deciding the word),
      `_refuse_re_evaluated` (arithmetic, `_math_texts` with `_MODULE_MATH` for zsh/system,
      subscripts, `${X@P}`, `compgen -W`, quoted compound values) and
-     `_hold_shifting_words` (`_shifting_words`: words `nullglob` or `{,}` removes, held). An
+     `_hold_shifting_words` (`_shifting_words`: words `nullglob` or `{,}` removes, held).
+     Since 1.3.10 the two interpreter passes run in `_read_interpreters`, which also walks
+     the commands each reading's modules run (`_ModuleReading`) inside the outer walk at the
+     interpreter's place (`_InterpreterPlace`, `_walk_readings`: once per place, refused past
+     a budget of readings and of `4 * len(line) + 1024` walked characters, commands already
+     walked skipped by `_module_key`, variable state restored after), repeats for
+     interpreters those commands hold, and runs `_refuse_descriptor_links` again when they
+     add links; `_read_unset` passes over only a stdin program with no fed stdin and
+     Python's `-m` naming no module (`_NamesNoModule`), recording what runs first. What a
+     command runs is walked item by item (`_Walk._walk_item`): a refusal, or a reader's
+     exception (`_READER_ERRORS`, refused as "it cannot be read"), leaves the rest walked
+     and the first is raised after, as `_Walk.of` does for the line's segments. An
      interpreter's script or preload matching `_STDIN_FILE` is refused; `_python_module`
      follows `runpy`, `trace --module` and the profilers, and `_python_stdin_scripts` refuses
      `-` or a descriptor as their script. `_dangerous_assignment` refuses `_CODE_TABLES`
@@ -912,7 +980,16 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
    (the wrapper then answers with honeypot data); only `SOFT_BLOCK` logs and proceeds.
    With `FilesystemPolicy(bind_resolved_paths=True)` a top-level str / pathlib argument is
    rebound (`_BoundCall.replace`) to the absolute path it resolved to, so later steps, the
-   decision record and an approval read what the tool will open; nested values pass as given
+   decision record and an approval read what the tool will open; nested values pass as given.
+   Since 1.3.10 a relative path is read under the call's base directory when a door set one
+   (`_base_dir`, `_path_base`), refused as `relative_path` when it is set but names none,
+   and not rebound when it resolves to the place its host opens as sent (`_opened_as_sent`).
+   It also reads each other form a tool may open the path in (`_other_forms`, built from
+   the text as sent: `_base_dir.path_texts` and each path `file_uri_paths` names), a
+   relative one under the same base; a refusal names the path as sent. A `file:` URI that
+   names no single absolute path is refused, in process too, and so is any value whose
+   path step 3 cannot read (a `ValueError` or `UnicodeError` from reading it): a refusal
+   (`uninspectable_argument`, naming the argument), never an exception out of the call
 4. Capability requirements, read from the wrapper `@Airlock` returned and the
    `__wrapped__` chain beneath it and combined, so `@requires` counts above or below
    `@Airlock`, through any decorator that keeps `__wrapped__` or copies attributes (one
@@ -924,9 +1001,13 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      argument (found like `@requires`, above or below `@Airlock`; its default when the call
      leaves it out) must match, with `fnmatchcase`, the target of a lease the caller holds
      in the scope's `CapabilityCapEngine` for the capability's value; a `..` segment, a NUL
-     or a call with no agent id is refused. Only then is each use metered
-     (`check_and_use`). A refusal is `capability_denied` with `violation_type`
-     `lease_scope`, and names no lease target
+     or a call with no agent id is refused. With a base directory set (a door's call,
+     1.3.10) a `WRITE_FILE` target is read under it in each text `_base_dir.path_texts`
+     gives, and as each path `file_uri_paths` names, and each form must match; a `~` target
+     and a `file:` URI that names no single absolute path are refused there (a tool may
+     write either in more than one place). Only then is
+     each use metered (`check_and_use`). A refusal is `capability_denied` with
+     `violation_type` `lease_scope`, and names no lease target
 5. Endpoint policy validation: since 0.10.41 a scheme `EndpointPolicy.allowed_schemes` does
    not name (default `network._WEB_SCHEMES`: http, https, ws, wss, which `SSRFEgressGuard`
    shares) is refused first (`scheme_not_allowed`); then every IP a host stands for (`metadata_ip_candidates`:
@@ -984,8 +1065,19 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
    or a file extension; a nested one (`_looks_like_nested_path`) only by that shape or by a
    separator and a file extension, either one being enough under a path-named key, so a
    MIME type is not; bytes only under a path-named key and shaped like a path; a `file:`
-   URI always, as a string or a URL object. A URL is any `scheme://` in any case, or a value
-   under a URL-named key.
+   URI always, as a string or a URL object. Since 1.3.10 each of these tests reads every
+   text `_base_dir.path_texts` gives (trimmed, WHATWG-prepared), so a value a host trims
+   into a path is one. To step 5 a URL is any `scheme://` in any case, or a value under a
+   URL-named key. Since 1.3.10 step 3 reads a string holding `://` as a path too when its
+   first part (to the first `/`, and to the first `/` or `\`) names a directory or a link
+   where the tool opens it (`_base_dir.names_a_local_entry`; no scheme list, a regular file
+   does not count), else as a URL; where nothing can be looked in (None) the nearest key
+   decides in a door with no directory, a missing or unsearchable base leaves it a URL under
+   a key naming no path, and in process an unsearchable cwd leaves it a URL
+   (`_nested_path_text`, `_shaped_like_a_path`). `bind_resolved_paths` passes an `http(s)`
+   value as sent (`_WEB_URL`). Under a `path` role step 3 reads the argument's string, its
+   bytes and its list items as paths whatever their shape, and a mapping key or an object's
+   property by the nested rule under a path-named key (`ArgumentValue.in_object`).
    Input nested deeper than 32 levels, or a container that contains itself, is refused by
    whichever of those value gates reads it, in words that say so
 6. Per-model-tier budget check — the tier, token count and model id come from context
