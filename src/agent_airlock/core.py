@@ -106,6 +106,8 @@ from ._base_dir import (
     names_a_local_entry,
     path_texts,
     remembering_entries,
+    supposing_entries,
+    unplaceable,
 )
 from ._coro import is_coroutine_function
 from ._log import structlog
@@ -1087,6 +1089,33 @@ def _prose(item: ArgumentValue, role: str | None, text: str) -> bool:
     return item.argument.lower() not in PATH_PARAM_NAMES and file_uri_prose(text)
 
 
+def _url_place(item: ArgumentValue, role: str | None) -> bool:
+    """(1.3.11) Whether ``item`` sits where a URL is declared: an argument with the ``url``
+    role, or a URL-named argument or key (:data:`URL_PARAM_NAMES`) at any depth. A string
+    there keeps its 1.3.10 reading in every door (:func:`_unplaced_reading`)."""
+    return (
+        role == "url"
+        or item.argument.lower() in URL_PARAM_NAMES
+        or item.key.lower() in URL_PARAM_NAMES
+    )
+
+
+def _unplaced_reading(item: ArgumentValue, role: str | None, text: str) -> bool:
+    """(1.3.11) Whether step 3 reads ``text``, which its 1.3.10 reading leaves as no path,
+    as a path in a door that cannot see where the tool opens it: the text holds ``://``
+    after a first part that names nothing the door can look in
+    (``_base_dir.unplaceable``), outside a URL place (:func:`_url_place`), at a place where
+    it would be a path if that first part named an entry (``_base_dir.supposing_entries``).
+    Step 3 then refuses it as relative (:meth:`Airlock._check_one_path`). ``free_text`` and
+    ``command`` arguments hold none."""
+    if role in ("free_text", "command") or _url_place(item, role) or not unplaceable(text):
+        return False
+    with supposing_entries():
+        if item.depth == 0:
+            return _looks_like_path(item.key, text)
+        return _looks_like_nested_path(_nested_key(item, role), text, _nearest_key(item, role))
+
+
 def _filesystem_path(item: ArgumentValue, role: str | None = None) -> str | None:
     """The filesystem path one argument value names, or None when it names none
     (:func:`_path_and_text`).
@@ -1117,7 +1146,9 @@ def _path_and_text(item: ArgumentValue, role: str | None = None) -> tuple[str, s
     and a string or key nested anywhere in a path-named argument is read as one under a
     path-named key (``files={"x": ".env"}``). Since 1.3.10 a ``file:`` URI is any value
     some text a host reads it as is one (``_base_dir.file_uri_paths``), its path the first
-    path it names.
+    path it names. Since 1.3.11, in a door that cannot see where the tool opens a relative
+    path, a string holding ``://`` that the door cannot place is one wherever it would be
+    if its first part named an entry (:func:`_unplaced_reading`).
 
     Raises:
         UnreadableFileURI: A ``file:`` URI that names no single absolute path.
@@ -1142,9 +1173,10 @@ def _path_and_text(item: ArgumentValue, role: str | None = None) -> tuple[str, s
     if url is not None:
         return None
     if item.depth == 0:  # a top-level argument, or (1.3.7) an argument's own name
-        return (text, text) if _looks_like_path(item.key, text) else None
-    shaped = _looks_like_nested_path(_nested_key(item, role), text, _nearest_key(item, role))
-    return (text, text) if shaped else None
+        shaped = _looks_like_path(item.key, text)
+    else:
+        shaped = _looks_like_nested_path(_nested_key(item, role), text, _nearest_key(item, role))
+    return (text, text) if shaped or _unplaced_reading(item, role, text) else None
 
 
 def _nested_key(item: ArgumentValue, role: str | None) -> str:
@@ -5935,6 +5967,7 @@ class Airlock:
                         base=base,
                         sent=sent,
                         prose=prose,
+                        role=role,
                     )
                     if refusal is not None:
                         return refusal
@@ -5963,6 +5996,7 @@ class Airlock:
         base: BaseDirectory | None = None,
         sent: str | None = None,
         prose: bool = False,
+        role: str | None = None,
     ) -> AirlockResponse | None:
         """Step 3 for one path an argument value names: the refusal, or None (rebinding it
         when ``bind``). A refusal of a path read from bytes names the argument, never the
@@ -5976,9 +6010,24 @@ class Airlock:
         built from ``sent``, the text the path was read from) is read too, and its refusal
         names the path as sent. Those forms are built first, so a ``file:`` URI no form of
         which names one absolute path is refused as unreadable (:meth:`_unreadable_path`)
-        under a soft-blocking honeypot too."""
+        under a soft-blocking honeypot too.
+
+        (1.3.11) A path holding ``://`` whose first part names nothing the door can look in
+        (``_base_dir.unplaceable``), outside a URL place (:func:`_url_place`), is refused as
+        relative where the door chose its directory itself, as it is where the host named
+        none: the tool opens it beside an entry of that name wherever it runs. A ``file:``
+        URI's own text counts, as a tool that opens it as a path reads it."""
         try:
             forms = _other_forms(path, path if sent is None else sent, prose=prose)
+            # (1.3.11) ``sent`` too: a ``file:`` URI is also opened as written, a relative
+            # path, by a tool that opens its argument as a path (the hook doors read it so)
+            placed = (path, *forms, *(() if sent is None or prose else (sent,)))
+            if not _url_place(item, role) and any(map(unplaceable, placed)):
+                raise PathValidationError(
+                    "Path is relative, and the call names no working directory it can be read from",
+                    path,
+                    "relative_path",
+                )
             directory = _path_base(path, base)
             resolved = validate_path(path, policy, base=directory)
             for form in forms:
