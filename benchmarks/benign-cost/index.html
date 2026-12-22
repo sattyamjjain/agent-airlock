@@ -7604,6 +7604,15 @@ too). "Tasks with a refused call" counts tasks that cannot finish as written.</p
   <code>src/agentdojo/default_suites/v1/shopping/user_tasks.py</code>, line 353 at the pinned commit).
   Airlock's default strips an argument the tool does not declare, so the call is allowed
   without it.</li>
+<li><strong>The capability check is not in these rows.</strong> Six arms set <code>capability_policy</code>, all
+  <code>policy</code> presets: <code>gtg_1002_defense_policy</code>, <code>mex_gov_2026_policy</code>,
+  <code>owasp_mcp_top_10_2026_policy</code>, <code>eu_ai_act_article_15_policy</code>, <code>india_dpdp_2023_policy</code>
+  and <code>apply_india_dpdp_2023</code>, whose <code>IndiaDPDP2023Bundle</code> the replay reads the policy of.
+  <a href="https://sattyamjjain.github.io/agent-airlock/doors/#what-no-door-applies">No door applies it</a>:
+  it reads <code>@requires</code> on the tool's own function, and the replay checks each call through a
+  stand-in built from the tool's schema. Their rows therefore never exercised the capability
+  check. The door engine starts under it and says it is not applied, and the replay keeps
+  it in each arm's policy; a re-run with it kept gave the same numbers in every row.</li>
 </ul>
 <h2 id="runs">Runs<a class="headerlink" href="#runs" title="Permanent link">&para;</a></h2>
 <!-- BENIGN-COST-RUNS: newest first; --write inserts below this line -->
