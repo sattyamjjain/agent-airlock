@@ -783,9 +783,27 @@ class TestThePathsFact:
         assert out("../xy://creds")
         assert os.path.join(outside, "creds") in _facts({"d": "de://../../outside/creds"}, str(ws))
         # read as step 3 reads them, the traversing shape first, whatever the first part
-        assert _facts({"d": "https://x.io/../a"}, str(ws)) == [str(ws / "https:" / "a")]
         assert os.path.join(outside, "creds") in _facts({"d": "zz://../../outside/creds"}, str(ws))
         assert out("x:\t//..\t/..\t/outside/creds")  # a tab a URL parser drops
+
+    def test_a_url_under_a_key_naming_no_path(self, ws: Path, tmp_path: Path) -> None:
+        # a web URL is no place by its ``..``, and no URL by its query or fragment, unless
+        # its first part names an entry where the tool opens it
+        for base in (str(ws), ""):
+            for arguments in (
+                {"url": "https://example.com/a/../b"},
+                {"d": "https://x.io/../../../outside/creds"},
+                {"o": {"next": "https://app.example.com/login?next=../dashboard"}},
+                {"d": "wss://x.io/a/..\\..\\b"},
+                {"d": "zz://host/a?next=../../b"},
+                {"d": "zz://host/a#../../b"},
+                {"source": {"url": "https://x.io/../../../outside/creds"}},
+            ):
+                assert _facts(arguments, base) == [], (arguments, base)
+        outside = os.path.realpath(tmp_path / "outside")
+        os.symlink(tmp_path / "outside", ws / "https:")  # now the tool opens a path
+        facts = _facts({"url": "https://example.com/a/../b"}, str(ws))
+        assert os.path.join(outside, "example.com", "b") in facts, facts
 
     @pytest.mark.parametrize(
         "arguments",
@@ -813,9 +831,11 @@ class TestThePathsFact:
         with pytest.raises(NoBaseDirectory):
             _facts({"doc": "xy://creds"}, "", roles={"doc": "path"})
         assert _facts({"document": "xy://creds"}, "") == []  # a key naming no path: a URL
-        for traversing in ("https://x.io/../a", "de://../../outside/creds"):
+        for traversing in ("zz://x.io/../a", "de://../../outside/creds"):
             with pytest.raises(NoBaseDirectory):  # traversing, step 3 refuses it as relative
                 _facts({"d": traversing}, "")
+        with pytest.raises(NoBaseDirectory):  # under a path name, as step 3 reads it
+            _facts({"path": "https://x.io/../a"}, "")
         # a key the paths fact reads as a path's but step 3 does not: a URL, as step 3 reads it
         for key in ("redirect_uri", "profile", "image_file", "download_dir"):
             assert _facts({key: "https://x.io/a"}, "") == [], key

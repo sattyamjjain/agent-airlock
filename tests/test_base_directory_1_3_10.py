@@ -1761,25 +1761,30 @@ class TestThePathsFactReadsAFileUriUnderAnyKey:
     def test_a_url_that_traverses_is_read_as_step_3_reads_it(
         self, tmp_path: Path, work: Path
     ) -> None:
-        # step 3 tests the traversing shape first, ``://`` in it or not: a path under the
-        # call's base directory, relative where the host named none
+        # under a path name step 3 tests the traversing shape first, ``://`` in it or not: a
+        # path under the call's base directory, relative where the host named none. Under
+        # any other key a web URL is no place by its ``..``
         from agent_airlock._base_dir import reading_under
 
         engine = self._engine(tmp_path, work)
-        request = {
-            "schema": "airlock.check/v1",
-            "tool": {
-                "name": "t",
-                "input_schema": {"type": "object", "properties": {"uri": {"type": "string"}}},
-            },
-            "arguments": {"uri": "http://169.254.169.254/x/../y"},
-        }
+
+        def request(key: str) -> dict[str, Any]:
+            schema = {"type": "object", "properties": {key: {"type": "string"}}}
+            return {
+                "schema": "airlock.check/v1",
+                "tool": {"name": f"t_{key}", "input_schema": schema},
+                "arguments": {key: "http://169.254.169.254/x/../y"},
+            }
+
         with reading_under(str(work)):
-            assert engine.check(request).decision == "allow"  # work/http:/169.254.169.254/y
+            assert engine.check(request("path")).decision == "allow"  # work/http:/169...
         with reading_under(""):
-            verdict = engine.check(request)
+            verdict = engine.check(request("path"))
         assert (verdict.decision, verdict.rule_id) == ("deny", "ExternalPolicyGuard:relative_path")
-        assert engine.check(request).decision == "deny"  # this process's directory: elsewhere
+        assert engine.check(request("path")).decision == "deny"  # this process's: elsewhere
+        for scope in (reading_under(str(work)), reading_under(""), contextlib.nullcontext()):
+            with scope:
+                assert engine.check(request("uri")).decision == "allow"
 
 
 _PROSE = (
