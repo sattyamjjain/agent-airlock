@@ -42,7 +42,9 @@ take their argument roles from the host snapshot and any other tool is pinned on
 use. One decision charges one rate token, and a refused request gives it back. An
 escalation goes to the policy's approver; with none it is denied, since a permission
 prompt cannot ask again. Changed arguments (a masked secret) come back as
-``updatedInput``. Guard your own tools with ``@Airlock`` as well.
+``updatedInput``. A request names no working directory: a relative path in it is read
+under this server's own, the session's directory, where Claude Code starts it (1.3.10).
+Guard your own tools with ``@Airlock`` as well.
 """
 
 from __future__ import annotations
@@ -50,6 +52,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import os
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
@@ -125,6 +128,8 @@ async def decide(
         tool_use_id: Its ``tool_use_id``, passed on to the approver.
         agent: The identity the policy checks: the server's own.
         engine: Decide with this door engine instead, screening the input too (0.14.0).
+            Without one, a ``policy`` that sets what every door refuses
+            (``data_flow_policy``) denies every request.
 
     Returns:
         The result object, ``{"behavior": "allow", "updatedInput": ...}`` or
@@ -148,6 +153,17 @@ async def decide(
             _screened, engine, label, tool_input, tool_use_id, agent
         )
         return _decided(answer, label, tool_use_id, why)
+    from ..doors.engine import _unapplied
+
+    unapplied = _unapplied(policy)
+    if unapplied:
+        # Decided by name, a request meets no gate that reads the tags: refused, not allowed.
+        names = ", ".join(unapplied)
+        message = (
+            f"AIRLOCK_BLOCK: Airlock's policy sets {names}, which no door applies, so every "
+            "request is refused until the operator removes it"
+        )
+        return _decided(_deny(message), label, tool_use_id, "door_policy_unapplied")
     needs = policy._call_metadata_requirement()
     if needs is not None:  # 1.4.0: nothing here carries it, so the check would be skipped
         message = (
@@ -171,6 +187,14 @@ async def decide(
     return _decided(_allow(tool_input), label, tool_use_id, "policy")
 
 
+def _session_dir() -> str | None:
+    """This process's working directory, the session's (None when it cannot be read)."""
+    try:
+        return os.getcwd()
+    except OSError:
+        return None
+
+
 def _screened(
     engine: DecisionEngine,
     tool: str,
@@ -181,7 +205,9 @@ def _screened(
     """The engine's decision on the request, as a permission-prompt answer."""
     from ..doors.hosts import HOSTS, HookCall, hook_verdict, model_text
 
-    call = HookCall(tool=tool, arguments=tool_input, tool_call_id=tool_use_id)
+    # (1.3.10) a request names no working directory: Claude Code starts this server in the
+    # session's directory, where its tools open relative paths
+    call = HookCall(tool=tool, arguments=tool_input, tool_call_id=tool_use_id, cwd=_session_dir())
     principal = agent.agent_id if agent is not None else None
     try:
         verdict = hook_verdict(engine, HOSTS["claude-code"], call, principal)
@@ -306,6 +332,13 @@ def permission_prompt_server(
             request's input too (0.14.0).
         engine: The door engine to decide with (implies ``screen_input``).
 
+    A ``policy`` that sets what every door refuses (``data_flow_policy``: the server decides
+    through the door engine or by tool name, and neither reads the tags it needs) still gets
+    a server, which denies every request with the reason: whether Claude Code runs on
+    without a permission-prompt server that exits is not verified. One that sets
+    ``capability_policy``, which no door applies either, is logged once, at warning level,
+    and decides as usual.
+
     Raises:
         ImportError: FastMCP is not installed (``pip install "agent-airlock[mcp]"``).
     """
@@ -322,7 +355,14 @@ def permission_prompt_server(
             policy,
             agent_id=agent.agent_id if agent is not None else None,
             agent_roles=tuple(agent.roles) if agent is not None else (),
+            refuse_at_start=False,  # it denies each request with the reason instead
         )
+    elif engine is None:  # by name: an engine would have said it when built
+        from ..doors.engine import _say_not_applied, _warned
+
+        warned = _warned(policy)
+        if warned:
+            _say_not_applied(warned)
 
     async def permission_prompt(
         tool_name: Any = None, input: Any = None, tool_use_id: Any = None

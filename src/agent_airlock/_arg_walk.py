@@ -160,6 +160,10 @@ class ArgumentValue:
         argument: The top-level argument it sits in, by name (0.14.0): what a role is
             declared for. Read it rather than splitting ``path``, since a ``**kwargs`` key
             may itself hold ``.`` or ``[``.
+        in_object: (1.3.10) True when a mapping key, or a field of a model, dataclass or
+            named tuple, sits between the value and its argument: the value is (or sits
+            in) an object's property, not the argument itself or an item reached through
+            sequences and sets alone.
     """
 
     key: str
@@ -168,6 +172,7 @@ class ArgumentValue:
     depth: int = 0
     is_key: bool = False
     argument: str = ""
+    in_object: bool = False
 
 
 @dataclass(frozen=True)
@@ -755,6 +760,16 @@ def _as_read(value: Any) -> Any:
     return value
 
 
+def _names_its_items(value: Any) -> bool:
+    """(1.3.10) Whether a walkable value's items are named properties (a mapping's values,
+    a model's, dataclass's or named tuple's fields), not the items of a sequence or set."""
+    if isinstance(value, Mapping):
+        return True
+    if isinstance(value, tuple) and getattr(value, "_fields", None) is not None:
+        return True
+    return not isinstance(value, (Sequence, Set, ValuesView))
+
+
 def _walk(
     key: str,
     path: str,
@@ -764,6 +779,7 @@ def _walk(
     is_key: bool = False,
     models: tuple[type, ...] | None = None,
     argument: str = "",
+    in_object: bool = False,
 ) -> Iterator[ArgumentValue]:
     children = _children(value, key, path, models)
     if children is None:
@@ -774,6 +790,7 @@ def _walk(
             depth=depth,
             is_key=is_key,
             argument=argument,
+            in_object=in_object,
         )
         return
     if depth >= MAX_DEPTH:
@@ -781,6 +798,7 @@ def _walk(
     if id(value) in ancestors:
         raise ArgumentNestingError(path, "the container contains itself")
     inner = (*ancestors, id(value))
+    named = in_object or _names_its_items(value)
     for child_key, child_path, child, child_is_key in children:
         yield from _walk(
             child_key,
@@ -791,4 +809,5 @@ def _walk(
             is_key or child_is_key,
             models,
             argument,
+            named,
         )

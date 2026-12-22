@@ -74,7 +74,7 @@ from .._log import structlog
 from ..config import AirlockConfig
 from ..doors.engine import PolicySource
 from ..exceptions import AirlockError
-from ._engine_hooks import ToolCallGate, message
+from ._engine_hooks import ToolCallGate, message, tool_objects
 
 logger = structlog.get_logger("agent-airlock.integrations.semantic_kernel")
 
@@ -319,6 +319,7 @@ class AirlockKernelFilter:
             schema,
             sent,
             tool_call_id=call_id if isinstance(call_id, str) else None,
+            tags_from=tool_objects(function, "method"),
         )
         if verdict.decision != "allow":
             # No deferral is configured, so "ask" cannot come back; refused all the same.

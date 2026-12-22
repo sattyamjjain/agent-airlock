@@ -22,4 +22,5 @@ paths:
 - PyPI publishes only through Trusted Publishing; never add a PyPI token. Registry accounts, trusted publishers and tokens are Sattyam's.
 - Homebrew formula and conda recipe move only after the version has been on PyPI for a day; take the sha256 from PyPI.
 - Keep every action SHA-pinned and every tool lock installable on Python 3.11; drop a required check before removing its CI job.
+- A patch while `main` holds features is cut from `release/X.Y.x` at the minor's last tag; `ci.yml` and `codeql.yml` run on `release/**`, `docs.yml` stays `main`-only.
 Full context: kb/areas/releases-and-distribution.md

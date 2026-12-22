@@ -21,6 +21,7 @@ from pydantic_ai import Agent
 from pydantic_ai.models.test import TestModel
 
 from agent_airlock import SecurityPolicy
+from agent_airlock.capabilities import Capability, CapabilityPolicy, requires
 from agent_airlock.core import OutputWithheldError
 from agent_airlock.integrations.pydantic_ai import PydanticAIAdapter
 
@@ -100,6 +101,26 @@ class TestTools:
         _wrap(agent, SecurityPolicy(allowed_tools=["lookup"], default_deny=True))
         agent.run_sync("hi")
         assert len(ran) == 1
+
+
+class TestDeclarations:
+    def test_a_capability_the_policy_denies_is_refused(self) -> None:
+        """A declaration on the tool's function reaches ``@Airlock`` through the proxy."""
+        ran: list[str] = []
+        agent = Agent(TestModel(call_tools="all"))
+
+        @agent.tool_plain
+        @requires(Capability.PROCESS_SHELL)
+        def shell(command: str) -> str:
+            ran.append(command)
+            return "ran"
+
+        policy = SecurityPolicy(
+            allowed_tools=["*"], capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL)
+        )
+        _wrap(agent, policy)
+        agent.run_sync("hi")
+        assert ran == []
 
 
 class _Recording:

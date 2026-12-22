@@ -107,6 +107,7 @@ _DETAIL_KEYS = (
     "delegation_chain",
     "approvals",
     "amplification_verdict",
+    "policy_digest",
 )
 
 

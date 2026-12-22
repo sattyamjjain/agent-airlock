@@ -12,7 +12,13 @@ on the ``@Airlock`` path, so a substituted argument reached the effect
 A lease counts for ``capability=Capability.WRITE_FILE`` when its ``capability`` label is
 ``"write_file"``. The value is matched as written, with :func:`fnmatch.fnmatchcase`, so
 ``*`` crosses ``/``; a value with a ``..`` segment or a NUL is refused, and symlinks are
-the filesystem guard's to resolve (step 3).
+the filesystem guard's to resolve (step 3). Since 1.3.10 a relative ``WRITE_FILE`` target is
+matched where its host opens it, under the call's base directory when the host set one
+(``_base_dir``), and refused when the host named none; with none set it is matched as
+written. Under a base directory the target as a host that trims it reads it, and the path
+a ``file:`` URI names, must fall within a lease too; a ``~`` target and a relative
+``file:`` URI are refused: a tool may write either in two places (its home or its own
+directory, or under the base directory), and one lease covers one place.
 """
 
 from __future__ import annotations
@@ -23,6 +29,14 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeVar
 
+from ._base_dir import (
+    NoBaseDirectory,
+    UnreadableFileURI,
+    current_base,
+    file_uri_paths,
+    path_texts,
+    under_base,
+)
 from .capabilities import _airlock_wrappers_beneath
 from .capability_caps import Capability
 
@@ -117,8 +131,10 @@ def _refuse(scope: LeaseScope, reason: str) -> LeaseRefusal:
 
 def _target(
     scope: LeaseScope, arguments: Mapping[str, Any], defaults: Mapping[str, Any]
-) -> str | LeaseRefusal:
-    """The value ``scope``'s argument takes in this call, its default when not passed."""
+) -> tuple[str, ...] | LeaseRefusal:
+    """The value ``scope``'s argument takes in this call, its default when not passed, in
+    every form a lease must cover (one, but for a ``WRITE_FILE`` target under a base
+    directory: :func:`_written`)."""
     if scope.arg in arguments:
         value = arguments[scope.arg]
     elif scope.arg in defaults:
@@ -130,7 +146,36 @@ def _target(
     text = str.__str__(value)
     if "\x00" in text or ".." in _SEPARATORS.split(text):
         return _refuse(scope, "it has a '..' segment or a NUL character")
-    return text
+    if scope.capability is Capability.WRITE_FILE and current_base() is not None:
+        return _written(scope, text)
+    return (text,)
+
+
+def _written(scope: LeaseScope, text: str) -> tuple[str, ...] | LeaseRefusal:
+    """(1.3.10) A file a tool writes, where its host opens it: under the call's base
+    directory (``_base_dir``), as written and as each text a host reads it as
+    (``_base_dir.path_texts``), and, for a ``file:`` URI, each path it names to Python's and
+    a WHATWG reader (``_base_dir.file_uri_paths``). A ``~`` path is refused: the tool may
+    write it in its home or, as written, under the base directory. So is a ``file:`` URI
+    that names no single absolute path (a relative one, which a tool may resolve against
+    either its own directory or the base, among them)."""
+    forms = [form for form in path_texts(text) if form]
+    try:
+        places = list(file_uri_paths(text) or ())
+    except UnreadableFileURI:
+        return _refuse(scope, "it is a file: URI that names no single absolute path")
+    for form in forms:
+        if ".." in _SEPARATORS.split(form):
+            return _refuse(scope, "it has a '..' segment or a NUL character")
+        if form.startswith("~"):
+            return _refuse(scope, "it starts with ~, which a tool may write in more than one place")
+    for place in places:
+        if ".." in _SEPARATORS.split(place):
+            return _refuse(scope, "it is a file: URI that names no single absolute path")
+    try:
+        return tuple(dict.fromkeys([*(under_base(form) for form in forms), *places]))
+    except NoBaseDirectory:
+        return _refuse(scope, "it is a relative path and the call names no working directory")
 
 
 def _outside(scope: LeaseScope, agent_id: str, target: str) -> LeaseRefusal | None:
@@ -164,13 +209,14 @@ def check_lease_scopes(
         return _refuse(scopes[0], "the call names no agent, so it holds no lease")
     targets: list[tuple[LeaseScope, str]] = []
     for scope in scopes:
-        target = _target(scope, arguments, defaults)
-        if isinstance(target, LeaseRefusal):
-            return target
-        refusal = _outside(scope, agent_id, target)
-        if refusal is not None:
-            return refusal
-        targets.append((scope, target))
+        forms = _target(scope, arguments, defaults)
+        if isinstance(forms, LeaseRefusal):
+            return forms
+        for form in forms:
+            refusal = _outside(scope, agent_id, form)
+            if refusal is not None:
+                return refusal
+        targets.append((scope, forms[0]))
     for scope, target in targets:
         decision = scope.engine.check_and_use(agent_id, scope.capability, target)
         if not decision.allowed:

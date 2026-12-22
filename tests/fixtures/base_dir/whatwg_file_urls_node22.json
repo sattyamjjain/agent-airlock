@@ -1,0 +1,477 @@
+{
+ "recorded": "2026-12-21",
+ "reader": "Node v22.23.1: new URL(spelling), then url.fileURLToPath on POSIX",
+ "note": "node_path is the file Node opens; node_error why it opens none. Recorded once; the test never runs node.",
+ "spellings": [
+  {
+   "spelling": "\u0001file:///etc/passwd",
+   "node_path": "/etc/passwd",
+   "node_error": null
+  },
+  {
+   "spelling": "fi\tle:///etc/passwd",
+   "node_path": "/etc/passwd",
+   "node_error": null
+  },
+  {
+   "spelling": "file:etc/passwd",
+   "node_path": "/etc/passwd",
+   "node_error": null
+  },
+  {
+   "spelling": "FILE:etc/passwd",
+   "node_path": "/etc/passwd",
+   "node_error": null
+  },
+  {
+   "spelling": "file:\\etc\\passwd",
+   "node_path": "/etc/passwd",
+   "node_error": null
+  },
+  {
+   "spelling": "file:../x",
+   "node_path": "/x",
+   "node_error": null
+  },
+  {
+   "spelling": "file:./etc/passwd",
+   "node_path": "/etc/passwd",
+   "node_error": null
+  },
+  {
+   "spelling": "file:\ufeff",
+   "node_path": "/\ufeff",
+   "node_error": null
+  },
+  {
+   "spelling": "file:",
+   "node_path": "/",
+   "node_error": null
+  },
+  {
+   "spelling": "file://localhost/etc/passwd",
+   "node_path": "/etc/passwd",
+   "node_error": null
+  },
+  {
+   "spelling": "file://h/x",
+   "node_path": null,
+   "node_error": "fileURLToPath:ERR_INVALID_FILE_URL_HOST"
+  },
+  {
+   "spelling": "file:///a;b",
+   "node_path": "/a;b",
+   "node_error": null
+  },
+  {
+   "spelling": "file:///tmp/a.txt ",
+   "node_path": "/tmp/a.txt",
+   "node_error": null
+  },
+  {
+   "spelling": " file:///x",
+   "node_path": "/x",
+   "node_error": null
+  },
+  {
+   "spelling": "file:////x",
+   "node_path": "//x",
+   "node_error": null
+  },
+  {
+   "spelling": "file:/\\x/y",
+   "node_path": null,
+   "node_error": "fileURLToPath:ERR_INVALID_FILE_URL_HOST"
+  },
+  {
+   "spelling": "file:///tmp/100%",
+   "node_path": null,
+   "node_error": "fileURLToPath:undefined"
+  },
+  {
+   "spelling": "file:///a/%2e%2e/b",
+   "node_path": "/b",
+   "node_error": null
+  },
+  {
+   "spelling": "file:///a%2fb",
+   "node_path": null,
+   "node_error": "fileURLToPath:ERR_INVALID_FILE_URL_PATH"
+  },
+  {
+   "spelling": "file:///a%2Fb",
+   "node_path": null,
+   "node_error": "fileURLToPath:ERR_INVALID_FILE_URL_PATH"
+  },
+  {
+   "spelling": "file://LOCALHOST/x",
+   "node_path": "/x",
+   "node_error": null
+  },
+  {
+   "spelling": "file://localhost:80/x",
+   "node_path": null,
+   "node_error": "URL:ERR_INVALID_URL"
+  },
+  {
+   "spelling": "file://%6cocalhost/x",
+   "node_path": "/x",
+   "node_error": null
+  },
+  {
+   "spelling": "file://[x/etc",
+   "node_path": null,
+   "node_error": "URL:ERR_INVALID_URL"
+  },
+  {
+   "spelling": "file://[::1]/x",
+   "node_path": null,
+   "node_error": "fileURLToPath:ERR_INVALID_FILE_URL_HOST"
+  },
+  {
+   "spelling": "file:///C:/x",
+   "node_path": "/C:/x",
+   "node_error": null
+  },
+  {
+   "spelling": "file:C:/x",
+   "node_path": "/C:/x",
+   "node_error": null
+  },
+  {
+   "spelling": "file:///a/./b/../c",
+   "node_path": "/a/c",
+   "node_error": null
+  },
+  {
+   "spelling": "file:///a/.%2e/c",
+   "node_path": "/c",
+   "node_error": null
+  },
+  {
+   "spelling": "file:///a/%2E./c",
+   "node_path": "/c",
+   "node_error": null
+  },
+  {
+   "spelling": "file:///tmp/%FF",
+   "node_path": null,
+   "node_error": "fileURLToPath:undefined"
+  },
+  {
+   "spelling": "file:///tmp/%C3%BC",
+   "node_path": "/tmp/\u00fc",
+   "node_error": null
+  },
+  {
+   "spelling": "file:///tmp/\u00fc",
+   "node_path": "/tmp/\u00fc",
+   "node_error": null
+  },
+  {
+   "spelling": "file:///tmp/a b",
+   "node_path": "/tmp/a b",
+   "node_error": null
+  },
+  {
+   "spelling": "file:///tmp/a#frag",
+   "node_path": "/tmp/a",
+   "node_error": null
+  },
+  {
+   "spelling": "file:///tmp/a?q=1",
+   "node_path": "/tmp/a",
+   "node_error": null
+  },
+  {
+   "spelling": "file:/etc/passwd",
+   "node_path": "/etc/passwd",
+   "node_error": null
+  },
+  {
+   "spelling": "file:///etc/passwd\n",
+   "node_path": "/etc/passwd",
+   "node_error": null
+  },
+  {
+   "spelling": "file:///et\nc/passwd",
+   "node_path": "/etc/passwd",
+   "node_error": null
+  },
+  {
+   "spelling": "file:\\\\host\\share",
+   "node_path": null,
+   "node_error": "fileURLToPath:ERR_INVALID_FILE_URL_HOST"
+  },
+  {
+   "spelling": "file:/\\/x",
+   "node_path": "/x",
+   "node_error": null
+  },
+  {
+   "spelling": "file:///%00",
+   "node_path": "/\u0000",
+   "node_error": null
+  },
+  {
+   "spelling": "file:///a\u0000b",
+   "node_path": "/a\u0000b",
+   "node_error": null
+  },
+  {
+   "spelling": "\u007ffile:///x",
+   "node_path": null,
+   "node_error": "URL:ERR_INVALID_URL"
+  },
+  {
+   "spelling": "file:///a\\b",
+   "node_path": "/a/b",
+   "node_error": null
+  },
+  {
+   "spelling": "file://user@host/x",
+   "node_path": null,
+   "node_error": "URL:ERR_INVALID_URL"
+  },
+  {
+   "spelling": "file://@/x",
+   "node_path": null,
+   "node_error": "URL:ERR_INVALID_URL"
+  },
+  {
+   "spelling": "file://:80/x",
+   "node_path": null,
+   "node_error": "URL:ERR_INVALID_URL"
+  },
+  {
+   "spelling": "file:?q",
+   "node_path": "/",
+   "node_error": null
+  },
+  {
+   "spelling": "file:#f",
+   "node_path": "/",
+   "node_error": null
+  },
+  {
+   "spelling": "file:///",
+   "node_path": "/",
+   "node_error": null
+  },
+  {
+   "spelling": "file:/",
+   "node_path": "/",
+   "node_error": null
+  },
+  {
+   "spelling": "file://",
+   "node_path": "/",
+   "node_error": null
+  },
+  {
+   "spelling": "file:..",
+   "node_path": "/",
+   "node_error": null
+  },
+  {
+   "spelling": "file:%2e%2e/x",
+   "node_path": "/x",
+   "node_error": null
+  },
+  {
+   "spelling": "file:///x/..",
+   "node_path": "/",
+   "node_error": null
+  },
+  {
+   "spelling": "file:///x/../..",
+   "node_path": "/",
+   "node_error": null
+  },
+  {
+   "spelling": "fILe:///x",
+   "node_path": "/x",
+   "node_error": null
+  },
+  {
+   "spelling": "file:/x/%2e",
+   "node_path": "/x/",
+   "node_error": null
+  },
+  {
+   "spelling": "file:///a%5cb",
+   "node_path": "/a\\b",
+   "node_error": null
+  },
+  {
+   "spelling": "file:///tmp/%",
+   "node_path": null,
+   "node_error": "fileURLToPath:undefined"
+  },
+  {
+   "spelling": "file:///tmp/%zz",
+   "node_path": null,
+   "node_error": "fileURLToPath:undefined"
+  },
+  {
+   "spelling": "\ufefffile:///etc/passwd",
+   "node_path": null,
+   "node_error": "URL:ERR_INVALID_URL"
+  },
+  {
+   "spelling": " \ufefffile:///x",
+   "node_path": null,
+   "node_error": "URL:ERR_INVALID_URL"
+  },
+  {
+   "spelling": "\u0001\ufeff\u0001file:///x",
+   "node_path": null,
+   "node_error": "URL:ERR_INVALID_URL"
+  },
+  {
+   "spelling": "file:///C|/x",
+   "node_path": "/C:/x",
+   "node_error": null
+  },
+  {
+   "spelling": "file:///c:/..",
+   "node_path": "/c:/",
+   "node_error": null
+  },
+  {
+   "spelling": "/etc/passwd",
+   "node_path": null,
+   "node_error": "URL:ERR_INVALID_URL"
+  },
+  {
+   "spelling": "docs/a.txt",
+   "node_path": null,
+   "node_error": "URL:ERR_INVALID_URL"
+  },
+  {
+   "spelling": "files.txt",
+   "node_path": null,
+   "node_error": "URL:ERR_INVALID_URL"
+  },
+  {
+   "spelling": "file.txt",
+   "node_path": null,
+   "node_error": "URL:ERR_INVALID_URL"
+  },
+  {
+   "spelling": "file",
+   "node_path": null,
+   "node_error": "URL:ERR_INVALID_URL"
+  },
+  {
+   "spelling": "FILE",
+   "node_path": null,
+   "node_error": "URL:ERR_INVALID_URL"
+  },
+  {
+   "spelling": "fi\u0001le:///x",
+   "node_path": null,
+   "node_error": "URL:ERR_INVALID_URL"
+  },
+  {
+   "spelling": "\u3000file:///x",
+   "node_path": null,
+   "node_error": "URL:ERR_INVALID_URL"
+  },
+  {
+   "spelling": "file:///tmp/a.txt\u3000",
+   "node_path": "/tmp/a.txt\u3000",
+   "node_error": null
+  },
+  {
+   "spelling": "file:///tmp/a.txt\u0001",
+   "node_path": "/tmp/a.txt",
+   "node_error": null
+  },
+  {
+   "spelling": " file:\ufeff",
+   "node_path": "/\ufeff",
+   "node_error": null
+  },
+  {
+   "spelling": "FILE:\ufeff",
+   "node_path": "/\ufeff",
+   "node_error": null
+  },
+  {
+   "spelling": "file://[x/etc/passwd",
+   "node_path": null,
+   "node_error": "URL:ERR_INVALID_URL"
+  },
+  {
+   "spelling": " file://[x/etc/passwd",
+   "node_path": null,
+   "node_error": "URL:ERR_INVALID_URL"
+  },
+  {
+   "spelling": "file:///tmp/%2E%2E/x",
+   "node_path": "/x",
+   "node_error": null
+  },
+  {
+   "spelling": "file:/tmp/./a/../b",
+   "node_path": "/tmp/b",
+   "node_error": null
+  },
+  {
+   "spelling": "file:%2Fetc/passwd",
+   "node_path": null,
+   "node_error": "fileURLToPath:ERR_INVALID_FILE_URL_PATH"
+  },
+  {
+   "spelling": "File: report.pdf attached",
+   "node_path": "/ report.pdf attached",
+   "node_error": null
+  },
+  {
+   "spelling": "file: see notes",
+   "node_path": "/ see notes",
+   "node_error": null
+  },
+  {
+   "spelling": "FILE: Q3 numbers",
+   "node_path": "/ Q3 numbers",
+   "node_error": null
+  },
+  {
+   "spelling": "file: /etc/passwd",
+   "node_path": "/ /etc/passwd",
+   "node_error": null
+  },
+  {
+   "spelling": "file:\u3000/etc/passwd",
+   "node_path": "/\u3000/etc/passwd",
+   "node_error": null
+  },
+  {
+   "spelling": " file: x",
+   "node_path": "/ x",
+   "node_error": null
+  },
+  {
+   "spelling": "file:\t/etc/passwd",
+   "node_path": "/etc/passwd",
+   "node_error": null
+  },
+  {
+   "spelling": "file:%20/etc/passwd",
+   "node_path": "/ /etc/passwd",
+   "node_error": null
+  },
+  {
+   "spelling": "file: see docs/a.txt",
+   "node_path": "/ see docs/a.txt",
+   "node_error": null
+  },
+  {
+   "spelling": "file:\u00a0/etc/passwd",
+   "node_path": "/\u00a0/etc/passwd",
+   "node_error": null
+  }
+ ]
+}

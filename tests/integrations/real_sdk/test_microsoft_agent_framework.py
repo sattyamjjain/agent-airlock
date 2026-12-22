@@ -37,6 +37,7 @@ from agent_airlock import (
     UnknownArgsMode,
 )
 from agent_airlock.audit_summary import iter_audit_records
+from agent_airlock.capabilities import Capability, CapabilityPolicy, requires
 from agent_airlock.integrations.microsoft_agent_framework import (
     AirlockFunctionMiddleware,
 )
@@ -203,6 +204,28 @@ class TestResults:
         assert masked_uri.type == "uri" and "bob@example.com" not in masked_uri.uri
         assert same_data is data  # the base64 payload is left as it is
 
+    def test_a_withheld_result_halts_nothing(self, tmp_path: Path) -> None:
+        from agent_airlock.run_guard import RunGuard
+
+        class Unreadable:
+            type = "data"
+
+            def to_dict(self) -> Any:
+                raise RuntimeError("no")
+
+            @classmethod
+            def from_dict(cls, _: Any) -> Any:
+                return cls()
+
+        policy = SecurityPolicy(allowed_tools=["*"], run_guard=RunGuard(irreversible_tools=["t"]))
+        middleware = AirlockFunctionMiddleware(
+            policy, config=_config(tmp_path, withhold_unmaskable_output=True)
+        )
+        with AirlockContext(agent_id="planner") as run:
+            withheld = middleware._masked([Unreadable()], "t", None)
+        assert "withheld" in withheld  # the result is withheld after the tool ran
+        assert not run.halted
+
     def test_a_schema_that_raises_refuses_the_call(self, tmp_path: Path) -> None:
         class Broken:
             name = "broken"
@@ -234,3 +257,37 @@ class TestIdentity:
         )
         records = list(iter_audit_records(tmp_path / "audit.json"))
         assert [r["tool_name"] for r in records] == ["lookup"]
+
+
+@tool
+@requires(Capability.PROCESS_SHELL)
+def run_shell(command: str) -> str:
+    """Run a command."""
+    RAN.append({"tool": "run_shell", "command": command})
+    return "ran"
+
+
+class TestTheRun:
+    """The run set around the agent, and the tool's own declarations, reach the decision."""
+
+    def test_a_halted_run_refuses_the_call(self, tmp_path: Path) -> None:
+        client = ScriptedClient([("lookup", {"city": "Pune"})])
+        middleware = AirlockFunctionMiddleware(
+            SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path)
+        )
+        with AirlockContext(agent_id="planner") as run:
+            run.halt("operator stop")
+            _run(client, middleware)
+        assert RAN == []
+        assert "was halted" in _text(client.results[0])
+
+    def test_the_tools_declarations_apply(self, tmp_path: Path) -> None:
+        client = ScriptedClient([("run_shell", {"command": "ls"})])
+        policy = SecurityPolicy(
+            allowed_tools=["*"], capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL)
+        )
+        middleware = AirlockFunctionMiddleware(policy, config=_config(tmp_path))
+        agent = Agent(client=client, tools=[run_shell], middleware=[middleware])
+        asyncio.run(agent.run("go"))
+        assert RAN == []
+        assert "capabilit" in _text(client.results[0])

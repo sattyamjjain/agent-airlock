@@ -217,6 +217,47 @@ def _program_name(word: str) -> str:
     return name
 
 
+#: (1.3.10) A Python's file name: CPython or PyPy; ``w``, the windowed build (``pythonw``,
+#: ``pythonw3.12``); any version (``python3.12``, as ``_versioned`` in the shell policy
+#: reads one); after a digit, ABI letters (``python3.13t`` free-threaded, ``python3.12d``
+#: debug, ``python3.7m``); and Debian's ``-dbg`` build (``python3-dbg``).
+_PYTHON_NAME_RE = re.compile(r"(?:python|pypy)w?(?:[0-9.]*[0-9][tdmu]+|[0-9.]*)(?:-dbg)?")
+#: (1.3.10) The Windows launcher (``py``, ``pyw``), which starts a Python.
+_PYTHON_LAUNCHERS = frozenset({"py", "pyw"})
+#: (1.3.10) The launcher's first word that picks the Python it starts (``-3``, ``-3.12``,
+#: ``-3.12-64``, ``-V:3.12``, ``-V:Company/Tag``): no option of that Python's. A word the
+#: shell may still change (``$``, a glob, a brace) is not taken for one.
+_LAUNCHER_PICK = re.compile(r"-(?:V:|[1-9])[^$`*?\[{]*", re.DOTALL)
+#: (1.3.10) The launcher's listings, which start no Python when they are its only word.
+_LAUNCHER_LISTS = frozenset({"-0", "-0p", "--list", "--list-paths"})
+
+
+def _python_name(word: str) -> str | None:
+    """(1.3.10) The Python a program word runs, its name read as :func:`_program_name` reads
+    an installer's (case folded, ``\\`` a separator, trailing dots and a ``PATHEXT`` suffix
+    dropped), without a drive letter (``C:python.exe``) or zsh's ``=`` (``=python3``):
+    ``PYTHON3``, ``python.exe``, ``C:\\Python312\\python.exe``, ``python3-dbg`` and ``py``
+    all name one. The folded name, or None for any other word. The shell policy, ``airlock
+    run`` and the installed-command check read a Python by this one fold."""
+    name = re.sub(r"^[a-z]:", "", _program_name(word)).removeprefix("=")
+    if name in _PYTHON_LAUNCHERS or _PYTHON_NAME_RE.fullmatch(name):
+        return name
+    return None
+
+
+def _launcher_words(argv: list[str]) -> list[str] | None:
+    """(1.3.10) ``argv`` as the Python it starts reads it: for the Windows launcher, without
+    the first word when that picks the Python (``py -3.12 -m pip`` is ``py -m pip``), and
+    None for a listing (``py -0``), which starts none; any other ``argv`` as it is."""
+    if not argv or _python_name(argv[0]) not in _PYTHON_LAUNCHERS:
+        return argv
+    if len(argv) == 2 and argv[1] in _LAUNCHER_LISTS:
+        return None
+    if len(argv) > 1 and _LAUNCHER_PICK.fullmatch(argv[1]):
+        return [argv[0], *argv[2:]]
+    return argv
+
+
 def install_specs(argv: list[str], *, fed: bool = False) -> list[InstallSpec]:
     """The packages one command installs, or an uninspectable marker; ``[]`` for none.
 

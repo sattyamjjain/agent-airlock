@@ -118,6 +118,10 @@ PURPOSE: dict[str, str] = {
         "`AIRLOCK_MEMORY_HMAC_KEY`, and records SHA-256 of the content before and after "
         "redaction."
     ),
+    "agent_airlock.integrations.litellm_guardrail": (
+        "SHA-256 of a session id over 160 characters, the name of its run under the LiteLLM "
+        "key (1.3.10)."
+    ),
     "agent_airlock.integrations.langgraph": (
         "Approval tokens for LangGraph interrupts: HMAC-SHA-256 over the resumed call's "
         "binding (a SHA-256 digest), single-use random nonces, compared in constant time."
@@ -169,6 +173,10 @@ PURPOSE: dict[str, str] = {
     "agent_airlock.doors.pins": (
         "SHA-256 of a pinned tool's argument shape, logged when it is pinned, changed or "
         "approved (0.14.0)."
+    ),
+    "agent_airlock.doors.runs": (
+        "SHA-256 of a door call's principal, the fixed-length scope its effect record is "
+        "kept under (1.3.10)."
     ),
     "agent_airlock.doors.stdio_proxy": (
         "SHA-256 of an MCP server's command line, naming its tool-definition pin file (0.16.0)."

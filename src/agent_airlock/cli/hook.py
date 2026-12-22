@@ -8,8 +8,13 @@ Augment, Devin, and through Airlock's plugins Amp, OpenCode and Kilo Code (0.18.
 ``airlock-hook`` script does); otherwise it decides in this process under ``--policy`` or
 ``$AIRLOCK_POLICY_FILE``. One process per call cannot keep counts across calls, so a
 policy with rate limits, sequence or run guards, budgets or the effect guard is refused
-in-process unless ``--stateless-ok``. Any failure is the host's refusal, never an allow,
-and logs go to ``<state dir>/hook.log``, never to the streams the host reads. Either way
+in-process unless ``--stateless-ok``, and one that sets what every door refuses
+(``data_flow_policy``) is refused whatever the flags say, here and under ``airlock serve``.
+One that sets ``capability_policy``, which no door applies either, is decided as usual, and
+``hook.log`` says once per process that it is not applied.
+Any failure is the host's refusal, never an allow,
+and logs go to ``<state dir>/hook.log``, never to the streams the host reads; a refusal
+before the call is decided is logged there with its reason. Either way
 ``--timeout`` bounds the whole decision, the exchange with ``airlock serve`` included
 (0.18.0), so a slow or trickling answer is refused before the host's own hook timeout.
 
@@ -36,7 +41,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TypeVar
 
+from .._log import structlog
+
 __all__ = ["main"]
+
+logger = structlog.get_logger("agent-airlock.cli.hook")
 
 _T = TypeVar("_T")
 
@@ -151,7 +160,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _in_process(args: argparse.Namespace, raw: bytes) -> tuple[int, str, str]:
-    from ..doors.engine import DecisionEngine, default_state_dir
+    from ..doors.engine import DecisionEngine, DoorPolicyError, _unapplied, default_state_dir
     from ..doors.hosts import HOSTS, decide_hook
     from ..doors.wire import DoorInputError, logs_to_file, read_json, stateful_features
     from ..policy_file import PolicyFileError, load_policy_file
@@ -160,7 +169,9 @@ def _in_process(args: argparse.Namespace, raw: bytes) -> tuple[int, str, str]:
     state = default_state_dir()
     logs_to_file(state / "hook.log")
 
-    def refuse(why: str) -> tuple[int, str, str]:
+    def refuse(why: str, **detail: str) -> tuple[int, str, str]:
+        # The host shows the model only the refusal: the operator reads why in hook.log.
+        logger.warning("hook_refused", host=args.host, why=why, policy=args.policy, **detail)
         answer = adapter.deny(f"AIRLOCK_BLOCK: {why}, so the call is refused.")
         return answer.exit_code, answer.stdout, answer.stderr
 
@@ -168,8 +179,11 @@ def _in_process(args: argparse.Namespace, raw: bytes) -> tuple[int, str, str]:
         return refuse("Airlock has no policy (set AIRLOCK_POLICY_FILE or AIRLOCK_SERVE_URL)")
     try:
         loaded = load_policy_file(args.policy)
-    except PolicyFileError:
-        return refuse("Airlock's policy file did not load")
+    except PolicyFileError as exc:
+        return refuse("Airlock's policy file did not load", error=str(exc))
+    unapplied = _unapplied(loaded.policy, loaded.config)
+    if unapplied:  # first: no advice to run airlock serve, which refuses it too
+        return refuse(f"Airlock's policy sets {', '.join(unapplied)}, which no door applies")
     counted = stateful_features(loaded.policy)
     if counted and not args.stateless_ok:
         return refuse(
@@ -180,9 +194,15 @@ def _in_process(args: argparse.Namespace, raw: bytes) -> tuple[int, str, str]:
         document = read_json(raw)
     except DoorInputError:
         return refuse("Airlock could not read this hook payload")
-    engine = DecisionEngine(
-        loaded.policy, config=loaded.config, agent_id=args.agent_id or args.host, state_dir=state
-    )
+    try:
+        engine = DecisionEngine(
+            loaded.policy,
+            config=loaded.config,
+            agent_id=args.agent_id or args.host,
+            state_dir=state,
+        )
+    except DoorPolicyError as exc:
+        return refuse(f"Airlock's policy sets {', '.join(exc.settings)}, which no door applies")
     answer = decide_hook(engine, adapter, document, cwd=args.cwd)
     return answer.exit_code, answer.stdout, answer.stderr
 
@@ -240,7 +260,7 @@ def _ready_in_process(args: argparse.Namespace) -> str:
     Raises:
         _NotReady: A call would be refused before it was decided.
     """
-    from ..doors.engine import DecisionEngine, default_state_dir
+    from ..doors.engine import DecisionEngine, _unapplied, default_state_dir
     from ..doors.hosts import HOSTS
     from ..doors.wire import logs_to_file, stateful_features
     from ..policy_file import PolicyFileError, load_policy_file
@@ -253,6 +273,9 @@ def _ready_in_process(args: argparse.Namespace) -> str:
         loaded = load_policy_file(args.policy)
     except PolicyFileError as exc:
         raise _NotReady(f"the policy file {args.policy} did not load ({exc})") from exc
+    unapplied = _unapplied(loaded.policy, loaded.config)
+    if unapplied:  # first: no advice to run airlock serve, which refuses it too
+        raise _NotReady(f"the policy sets {', '.join(unapplied)}, which no door applies")
     counted = stateful_features(loaded.policy)
     if counted and not args.stateless_ok:
         raise _NotReady(

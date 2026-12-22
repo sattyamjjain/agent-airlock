@@ -23,8 +23,9 @@ calls, so both are visible.
 from __future__ import annotations
 
 import threading
+import time
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from .self_heal import BlockReason
@@ -117,8 +118,17 @@ class RunState:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._halted: str | None = None
+        self._halted_at: float | None = None
         self._history: deque[tuple[str, str]] = deque(maxlen=1000)
         self._trips = 0
+        # Whether reauth_on_untrusted_reinvocation refused a call of this run: a door's run
+        # store keeps such a run as it keeps a halted one (doors.runs.holds_refusals).
+        self._reauth_refused = False
+        # The clock a halt is timed by: a door's run store sets its own, which it reads.
+        self.clock: Callable[[], float] = time.monotonic
+        # Called once, outside the lock, when the run is first halted: a door's run store
+        # records the halt in its holds table, so the halt outlives the run's memory.
+        self.on_halt: Callable[[], None] | None = None
 
     @property
     def halted(self) -> bool:
@@ -131,11 +141,48 @@ class RunState:
         with self._lock:
             return self._halted
 
-    def halt(self, reason: str) -> None:
-        """Halt the run. A run already halted keeps its first reason."""
+    @property
+    def halted_at(self) -> float | None:
+        """When the run was halted, by :attr:`clock`, or None."""
         with self._lock:
-            if self._halted is None:
-                self._halted = reason
+            return self._halted_at
+
+    def halt(self, reason: str) -> None:
+        """Halt the run. A run already halted keeps its first reason and time."""
+        with self._lock:
+            if self._halted is not None:
+                return
+            self._halted = reason
+            self._halted_at = self.clock()
+        if self.on_halt is not None:
+            self.on_halt()
+
+    def restore(
+        self,
+        *,
+        halted: str | None = None,
+        halted_at: float | None = None,
+        trips: int = 0,
+        reauth_refused: bool = False,
+    ) -> None:
+        """Give a new run the refusing state a door's run store held for its session: a
+        halt with the time it was set, loop trips, a reauth refusal. Calls no ``on_halt``."""
+        with self._lock:
+            if halted is not None and self._halted is None:
+                self._halted, self._halted_at = halted, halted_at
+            self._trips = max(self._trips, trips)
+            self._reauth_refused = self._reauth_refused or reauth_refused
+
+    @property
+    def reauth_refused(self) -> bool:
+        """Whether ``reauth_on_untrusted_reinvocation`` refused a call of this run."""
+        with self._lock:
+            return self._reauth_refused
+
+    def mark_reauth_refused(self) -> None:
+        """Record that ``reauth_on_untrusted_reinvocation`` refused a call of this run."""
+        with self._lock:
+            self._reauth_refused = True
 
     def record(self, key: tuple[str, str], guard: RunGuard) -> tuple[int, int] | None:
         """Add a call to the history; on a loop, return ``(its period, this run's trips)``."""

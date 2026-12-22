@@ -28,11 +28,13 @@ from agent_airlock import (
     UnknownArgsMode,
 )
 from agent_airlock.audit_summary import iter_audit_records
+from agent_airlock.capabilities import Capability, CapabilityPolicy, requires
 from agent_airlock.integrations.strands_agents import (
     INTERRUPT_NAME,
     RUN_KEY_PREFIX,
     AirlockStrandsHooks,
 )
+from agent_airlock.run_guard import RunGuard
 
 
 class ScriptedModel(Model):
@@ -178,6 +180,31 @@ class TestIdentityAndRuns:
             _agent(model, hooks)("go")
         assert RAN == [{"tool": "lookup", "city": "Pune", "limit": 3}]
 
+    def test_an_invocation_is_the_run_the_engine_keeps(self, tmp_path: Path) -> None:
+        policy = SecurityPolicy(
+            allowed_tools=["*"], run_guard=RunGuard(loop_repeats=3, max_loop_period=1)
+        )
+        hooks = AirlockStrandsHooks(policy, config=_config(tmp_path))
+        model = ScriptedModel([("lookup", {"city": "Pune"})] * 3)
+        _agent(model, hooks)("go")
+        assert len(RAN) == 2 and model.results[2]["status"] == "error"
+        assert len(hooks._gate.engine._runs) == 0  # dropped when the invocation ended
+        _agent(ScriptedModel([("lookup", {"city": "Pune"})]), hooks)("go")
+        assert len(RAN) == 3
+
+    def test_a_host_context_of_another_agent_leaves_the_invocation_its_run(
+        self, tmp_path: Path
+    ) -> None:
+        policy = SecurityPolicy(
+            allowed_tools=["*"], run_guard=RunGuard(loop_repeats=3, max_loop_period=1)
+        )
+        hooks = AirlockStrandsHooks(policy, config=_config(tmp_path), agent_id="mine")
+        model = ScriptedModel([("lookup", {"city": "Pune"})] * 3)
+        with AirlockContext(agent_id="theirs", session_id="host-run"):
+            _agent(model, hooks)("go")
+        assert len(RAN) == 2 and model.results[2]["status"] == "error"
+        assert len(hooks._gate.engine._runs) == 0  # dropped when the invocation ended
+
     def test_each_invocation_is_one_run(self, tmp_path: Path) -> None:
         seen: list[str | None] = []
         policy = SecurityPolicy(allowed_tools=["*"])
@@ -243,6 +270,20 @@ class TestApprovals:
         assert answers[-1]["approvals"][-1]["approver"] == "strands-interrupt"
         assert answers[-1]["blocked"] is (not runs)
 
+    def test_a_person_refusing_an_irreversible_call_halts_the_run(self, tmp_path: Path) -> None:
+        policy = SecurityPolicy(
+            allowed_tools=["*"],
+            escalate_tools={"lookup": "looks up customer data"},
+            run_guard=RunGuard(irreversible_tools=["lookup"]),
+        )
+        model = ScriptedModel([("lookup", {"city": "Pune"})])
+        hooks = AirlockStrandsHooks(policy, config=_config(tmp_path), on_ask="interrupt")
+        with AirlockContext(agent_id="planner", session_id="run-9") as run:
+            agent = _agent(model, hooks)
+            interrupt = agent("go").interrupts[0]
+            agent([{"interruptResponse": {"interruptId": interrupt.id, "response": "no"}}])
+        assert RAN == [] and run.halted
+
     def test_an_interrupt_does_not_end_the_run(self, tmp_path: Path) -> None:
         resets: list[str] = []
         policy = self._escalating()
@@ -285,3 +326,38 @@ class TestApprovals:
         agent([{"interruptResponse": {"interruptId": interrupt.id, "response": "y"}}])
         assert RAN == []
         assert "changed while it waited" in _text(model.results[-1])
+
+
+@tool
+@requires(Capability.PROCESS_SHELL)
+def run_shell(command: str) -> str:
+    """Run a command.
+
+    Args:
+        command: The command.
+    """
+    RAN.append({"tool": "run_shell", "command": command})
+    return "ran"
+
+
+class TestTheRun:
+    """The run set around the agent, and the tool's own declarations, reach the decision."""
+
+    def test_a_halted_run_refuses_the_call(self, tmp_path: Path) -> None:
+        model = ScriptedModel([("lookup", {"city": "Pune"})])
+        hooks = AirlockStrandsHooks(SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path))
+        with AirlockContext(agent_id="planner") as run:
+            run.halt("operator stop")
+            _agent(model, hooks)("go")
+        assert RAN == []
+        assert "was halted" in _text(model.results[0])
+
+    def test_the_tools_declarations_apply(self, tmp_path: Path) -> None:
+        model = ScriptedModel([("run_shell", {"command": "ls"})])
+        policy = SecurityPolicy(
+            allowed_tools=["*"], capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL)
+        )
+        hooks = AirlockStrandsHooks(policy, config=_config(tmp_path))
+        Agent(model=model, tools=[run_shell], hooks=[hooks], callback_handler=None)("go")
+        assert RAN == []
+        assert "capabilit" in _text(model.results[0])

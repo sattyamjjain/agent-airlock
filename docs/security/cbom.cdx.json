@@ -342,6 +342,9 @@
             "location": "src/agent_airlock/doors/pins.py"
           },
           {
+            "location": "src/agent_airlock/doors/runs.py"
+          },
+          {
             "location": "src/agent_airlock/doors/stdio_proxy.py"
           },
           {
@@ -361,6 +364,9 @@
           },
           {
             "location": "src/agent_airlock/integrations/langgraph.py"
+          },
+          {
+            "location": "src/agent_airlock/integrations/litellm_guardrail.py"
           },
           {
             "location": "src/agent_airlock/mcp/cimd.py"

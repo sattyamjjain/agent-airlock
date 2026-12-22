@@ -406,7 +406,7 @@ class CrewAIAdapter:
         # The proxy carries the tool's name, so SecurityPolicy lists match the tool
         # rather than `_run` / `func`, and the tool's signature, so Airlock validates it.
         airlock = Airlock(policy=policy) if policy is not None else Airlock()
-        wrapped = airlock(named_tool_proxy(forward, name=name))
+        wrapped = airlock(named_tool_proxy(forward, name=name, tool=tool))
         mark_guarded(wrapped, policy, beneath=forward)
 
         if target_attr is not None:

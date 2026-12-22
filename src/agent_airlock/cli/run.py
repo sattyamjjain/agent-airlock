@@ -146,12 +146,10 @@ def _installs(command: list[str]) -> list[Any]:
     from ..shell_command_policy import (
         _InlineCode,
         _innermost_argvs,
-        _Interpreter,
-        _program,
+        _runs_inline_code,
         _SetsVariable,
         _Unanalyzable,
     )
-    from ..shell_command_policy import _wrapper as _shell_wrapper
 
     if not command:
         return []
@@ -162,9 +160,9 @@ def _installs(command: list[str]) -> list[Any]:
     try:
         return specs(_innermost_argvs(command, strict=True))
     except _InlineCode as why:
-        if isinstance(_shell_wrapper(_program(command[0])), _Interpreter):
+        if _runs_inline_code(command):
             return specs([(command, False)])  # the server is inline code: it names nothing
-        why.specs = specs([(command, False)])  # type: ignore[attr-defined]
+        why.specs = specs(_read_so_far(why, command))  # type: ignore[attr-defined]
         raise
     except _SetsVariable as why:
         # (1.2.1) only an `env` / `sudo` prefix in front of the command is read past: the
@@ -176,7 +174,7 @@ def _installs(command: list[str]) -> list[Any]:
             try:
                 return specs(_innermost_argvs(remainder, strict=True))
             except _InlineCode:
-                if remainder and isinstance(_shell_wrapper(_program(remainder[0])), _Interpreter):
+                if remainder and _runs_inline_code(remainder):
                     return specs([(command, False)])
             except _Unanalyzable:
                 pass
@@ -188,8 +186,18 @@ def _installs(command: list[str]) -> list[Any]:
             why.specs = specs([(command, False)])  # type: ignore[attr-defined]
         raise why from None
     except _Unanalyzable as why:
-        why.specs = specs([(command, False)])  # type: ignore[attr-defined]
+        why.specs = specs(_read_so_far(why, command))  # type: ignore[attr-defined]
         raise
+
+
+def _read_so_far(why: Exception, command: list[str]) -> list[tuple[list[str], bool]]:
+    """(1.3.10) The command as one argv, and the leaves the walk read before it refused
+    (``sh -c 'uvx evil@1; ./venv/bin/python -c 1'`` still names ``evil``)."""
+    walk = getattr(why, "walk", None)
+    read: list[tuple[list[str], bool]] = [(command, False)]
+    if walk is not None:
+        read += zip(walk.leaves, walk.fed, strict=True)
+    return read
 
 
 def _after_launch_prefix(command: list[str]) -> list[str] | None:
@@ -393,7 +401,7 @@ def main(argv: list[str] | None = None) -> int:
     """Run the server under the proxy. Returns the server's exit status, or 2."""
     args = _parser().parse_args(argv)
 
-    from ..doors.engine import DecisionEngine, default_state_dir
+    from ..doors.engine import DecisionEngine, DoorPolicyError, default_state_dir
     from ..doors.stdio_proxy import PinFile, StdioProxy, pump, server_key
     from ..doors.wire import logs_to_stderr
     from ..mcp_spec.stdio_guard import StdioInjectionError
@@ -430,7 +438,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     except StdioInjectionError as exc:
         return fail(f"the server command is refused ({exc.rule}): {exc}")
-    except (PolicyFileError, ValueError, OSError) as exc:
+    except (PolicyFileError, DoorPolicyError, ValueError, OSError) as exc:
         return fail(str(exc))
 
     try:

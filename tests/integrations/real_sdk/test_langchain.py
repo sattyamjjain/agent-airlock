@@ -24,6 +24,7 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 
 from agent_airlock import AirlockConfig, UnknownArgsMode
+from agent_airlock.capabilities import Capability, CapabilityPolicy, requires
 from agent_airlock.integrations.langchain import wrap_langchain_tool
 from agent_airlock.integrations.langgraph import (
     airlock_awrap_tool_call,
@@ -177,4 +178,39 @@ class TestToolNodeInAStateGraph:
             _ask(("read_file", {"path": "a", "sudo": True}, "call_g"))
         )
         assert _results(state)["call_g"].status == "error"
+        assert RAN == []
+
+
+SHELL_DENIED = SecurityPolicy(
+    allowed_tools=["*"], capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL)
+)
+
+
+@requires(Capability.PROCESS_SHELL)
+def shell(command: str) -> str:
+    """Run a command."""
+    RAN.append(f"shell:{command}")
+    return "ran"
+
+
+class TestDeclarations:
+    """A declaration on the tool's function reaches ``@Airlock`` through each proxy."""
+
+    def test_wrap_langchain_tool_reads_it(self) -> None:
+        tool = wrap_langchain_tool(StructuredTool.from_function(shell), policy=SHELL_DENIED)
+        assert _refused(tool.invoke({"command": "ls"}))
+        assert RAN == []
+
+    def test_a_tool_node_reads_it(self) -> None:
+        node = ToolNode(
+            [StructuredTool.from_function(shell)],
+            wrap_tool_call=airlock_wrap_tool_call(SHELL_DENIED),
+        )
+        graph = StateGraph(MessagesState)
+        graph.add_node("tools", node)
+        graph.add_edge(START, "tools")
+        graph.add_edge("tools", END)
+        state = graph.compile().invoke(_ask(("shell", {"command": "ls"}, "c1")))
+        (message,) = [m for m in state["messages"] if isinstance(m, ToolMessage)]
+        assert str(message.content).startswith("AIRLOCK_BLOCK")
         assert RAN == []

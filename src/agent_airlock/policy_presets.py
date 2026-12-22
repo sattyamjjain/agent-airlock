@@ -65,6 +65,7 @@ from dataclasses import dataclass
 from pathlib import Path as _Path_for_gitpilot
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast, overload
 
+from ._base_dir import NoBaseDirectory, under_base
 from ._log import structlog
 from .cost_tracking import ModelTierBudget, TierBudget
 from .exceptions import AirlockError
@@ -393,11 +394,13 @@ def _policy_with(policy: SecurityPolicy, changes: Mapping[str, Any]) -> Security
     """A new policy: ``policy``'s public fields with ``changes``, frozen if it was, and its
     runtime state carried over (``_adopt_state``): revoked standing grants stay revoked,
     rate-limit buckets and amplification ledgers stay spent. Until the 0.13.0 review a
-    revoked grant came back to life in the copy."""
+    revoked grant came back to life in the copy. The copy stands beside ``policy`` rather
+    than replacing it, so it links to nothing (1.3.10): what either takes afterwards stays its
+    own, and ``policy`` is not changed."""
     copy = SecurityPolicy(**{**policy._public_kwargs(), **changes})
     if policy.is_frozen():
         copy = copy.freeze()
-    copy._adopt_state(policy)
+    copy._adopt_state(policy, replaces=False)
     return copy
 
 
@@ -2248,6 +2251,11 @@ def gitpilot_mcp_cve_2026_6980_defaults(
     2. Pass the ``shlex.quote(arg) == arg`` round-trip — i.e. contain
        no shell metacharacters.
 
+    In a door's call (1.3.10) a relative ``repo_path`` is read where the
+    host opens it, under the call's base directory (``_base_dir``), as
+    1.3.9's hook doors handed it over made absolute; with no directory
+    named, or outside a door, it is refused as before.
+
     Args:
         safe_repo_roots: Allowed prefixes for ``repo_path``. Empty
             tuple means "any absolute path is acceptable" — but the
@@ -2281,7 +2289,10 @@ def gitpilot_mcp_cve_2026_6980_defaults(
                 reason="shell-metacharacter present (shlex round-trip failed)",
             )
 
-        path = _Path_for_gitpilot(repo_path_str)
+        try:
+            path = _Path_for_gitpilot(under_base(repo_path_str))
+        except NoBaseDirectory:  # (1.3.10) a door that named no directory: refused below
+            path = _Path_for_gitpilot(repo_path_str)
         if not path.is_absolute():
             raise GitPilotRepoPathInjection(
                 handler_name=handler_name,

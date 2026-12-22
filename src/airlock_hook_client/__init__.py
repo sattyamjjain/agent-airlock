@@ -229,13 +229,20 @@ def forward(
     Raises:
         HookClientError: Anything but a well-formed 200 answer within ``timeout`` seconds.
     """
-    headers = {"Content-Type": "application/json", "Content-Length": str(len(body))}
+    headers: dict[str, str | bytes] = {
+        "Content-Type": "application/json",
+        "Content-Length": str(len(body)),
+    }
     if token:
         headers["Authorization"] = f"Bearer {token}"
     if cwd:
-        if not os.path.isabs(cwd) or any(ord(c) < 32 for c in cwd):
+        if not os.path.isabs(cwd) or any(ord(c) < 32 or 0x7F <= ord(c) <= 0x9F for c in cwd):
             raise HookClientError("--cwd must be an absolute path")
-        headers["X-Airlock-Cwd"] = cwd
+        try:
+            # (1.3.10) as UTF-8 bytes, which serve reads; http.client sends a str as Latin-1
+            headers["X-Airlock-Cwd"] = cwd.encode("utf-8")
+        except UnicodeEncodeError:
+            raise HookClientError("--cwd must be text UTF-8 can carry") from None
 
     def send(connection: http.client.HTTPConnection) -> None:
         connection.request("POST", f"/v1/hooks/{host}", body=body, headers=headers)
@@ -245,7 +252,7 @@ def forward(
         raise HookClientError(f"airlock serve answered HTTP {status}")
     try:
         answer = json.loads(data)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:  # nested past the reader's depth
         raise HookClientError("airlock serve's answer is not JSON") from exc
     if not isinstance(answer, dict):
         raise HookClientError("airlock serve's answer is not an object")
@@ -279,10 +286,10 @@ def self_test(host: str, url: str, token: str | None, timeout: float) -> str:
 
     status, data = _exchange(url, timeout, send)
     if status != 200:
-        raise HookClientError(f"airlock serve answered HTTP {status}")
+        raise HookClientError(f"airlock serve answered HTTP {status}{_why(data)}")
     try:
         contract = json.loads(data)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:  # nested past the reader's depth
         raise HookClientError("airlock serve's contract is not JSON") from exc
     hosts = contract.get("hosts") if isinstance(contract, dict) else None
     if not isinstance(hosts, list):
@@ -292,6 +299,19 @@ def self_test(host: str, url: str, token: str | None, timeout: float) -> str:
     version = contract.get("version")
     shown = version if isinstance(version, str) else "unknown"
     return f"airlock serve {shown} at {url} answers {host}'s hook"
+
+
+def _why(data: bytes) -> str:
+    """``": <error>"`` from a refusal's JSON body (printable, at most 300 characters), or ""."""
+    try:
+        body = json.loads(data)
+    except (ValueError, RecursionError):  # a body nested past the reader's depth: status only
+        return ""
+    error = body.get("error") if isinstance(body, dict) else None
+    if not isinstance(error, str):
+        return ""
+    shown = "".join(c if c.isprintable() else " " for c in error)[:300]
+    return f": {shown}" if shown.strip() else ""
 
 
 def resolve_token(url: str, configured: str | None) -> str | None:

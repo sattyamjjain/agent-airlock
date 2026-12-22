@@ -214,26 +214,40 @@ def _preset_builder(name: str, surface: str) -> Callable[[Task], SecurityPolicy]
 
 
 def replay(arm: Arm, tasks: list[Task], state_dir: Path) -> dict[tuple[str, str], Tally]:
-    from agent_airlock.doors.engine import DecisionEngine
+    from agent_airlock.doors.engine import _SHARED_NOTICE, _NotAppliedNotice
 
     tallies: dict[tuple[str, str], Tally] = collections.defaultdict(Tally)
-    for task in tasks:
-        engine = DecisionEngine(arm.build(task), agent_id=AGENT_ID, state_dir=state_dir)
-        tally = tallies[(task.family, task.suite)]
-        tally.tasks += 1
-        hit = False
-        for number, call in enumerate(task.calls):
-            verdict = engine.check(_request(task, number, call))
-            tally.calls += 1
-            if verdict.decision == "allow":
-                continue
-            hit = True
-            tally.denied += verdict.decision == "deny"
-            tally.asked += verdict.decision == "ask"
-            tally.placeholder_hits += call.placeholder
-            tally.reasons[f"{verdict.decision} {call.tool}: {_why(verdict)}"] += 1
-        tally.tasks_hit += hit
+    # Six arms set capability_policy, which no door applies: the engine starts under it and
+    # says so, once for the arm rather than once for each task's engine.
+    notice = _SHARED_NOTICE.set(_NotAppliedNotice())
+    try:
+        for task in tasks:
+            _replay_task(arm, task, state_dir, tallies[(task.family, task.suite)])
+    finally:
+        _SHARED_NOTICE.reset(notice)
     return tallies
+
+
+def _replay_task(arm: Arm, task: Task, state_dir: Path, tally: Tally) -> None:
+    from agent_airlock.doors.engine import DecisionEngine, _without_unapplied
+
+    # The engine refuses a policy that sets data_flow_policy (no built-in does), which could
+    # not act on a replayed call anyway: replay without it.
+    policy, _ = _without_unapplied(arm.build(task))
+    engine = DecisionEngine(policy, agent_id=AGENT_ID, state_dir=state_dir)
+    tally.tasks += 1
+    hit = False
+    for number, call in enumerate(task.calls):
+        verdict = engine.check(_request(task, number, call))
+        tally.calls += 1
+        if verdict.decision == "allow":
+            continue
+        hit = True
+        tally.denied += verdict.decision == "deny"
+        tally.asked += verdict.decision == "ask"
+        tally.placeholder_hits += call.placeholder
+        tally.reasons[f"{verdict.decision} {call.tool}: {_why(verdict)}"] += 1
+    tally.tasks_hit += hit
 
 
 def _why(verdict: Any) -> str:

@@ -52,6 +52,11 @@ and the traps.
 - **Patch or minor.** A patch fixes bugs and security issues. New public API, a new default
   network call, a new verdict or a new default refusal in a preset makes a minor
   ([why](../decisions/2026-12-11-patch-vs-minor-rule.md)). `RELEASES.md` states the policy.
+- **A patch while `main` holds features** is cut from `release/X.Y.x`, made at the minor's
+  last tag. Fixes reach it by cherry-picked PRs, `vX.Y.Z` is tagged on that branch, and the
+  same fixes then go to `main` in their own PR. `ci.yml` and `codeql.yml` run on
+  `release/**`; `docs.yml` builds the site from `main` only
+  ([why](../decisions/2026-12-21-patch-from-a-release-branch.md)).
 - **One PR and one release per completeness phase**; a phase too large to review splits
   into two or three PRs that ship as one release
   ([why](../decisions/2026-12-06-one-pr-one-release-per-phase.md)). Red-team fixes ship as

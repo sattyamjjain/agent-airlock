@@ -48,6 +48,7 @@ import tomllib
 import types
 import typing
 from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, is_dataclass
 from enum import Enum, Flag
 from pathlib import Path, PurePath
@@ -95,6 +96,12 @@ class PolicyFileInternalError(PolicyFileError):
     Still a :class:`PolicyFileError`, so every caller refuses the file as before; it is its
     own class so the fuzz targets can tell a crash in the builder from a refusal.
     """
+
+
+class _ChangedWhileRead(PolicyFileError):
+    """The file changed while it was read (1.3.10): what was read may be part of each
+    version, so it is not loaded, and a :class:`PolicyFile` reads it again at its next
+    check, whatever the file's stamp says then (a coarse mtime can hide the change)."""
 
 
 class _Unresolved(Exception):
@@ -263,17 +270,69 @@ def _finite(value: Any, where: str) -> None:
             _finite(item, f"{where}[{index}]")
 
 
+#: The SHA-256 a reload expects the file to hold (1.3.10): the bytes the check that found the
+#: change settled saw. Set by ``PolicyFile`` around its reload; a load that reads other bytes
+#: (a save that started after that check) refuses them before ``_adopt_state`` links the old
+#: policy to anything.
+_EXPECTED_SHA256: ContextVar[str | None] = ContextVar(
+    "airlock_policy_expected_sha256", default=None
+)
+
+#: What a reload expects when its check found no readable file: a digest no bytes have, so a
+#: file that appears before the read (a writer that removes and writes it again) is refused
+#: and loads only once a later check sees it settle.
+_NO_FILE = "no file"
+
+
+def _stamp(info: os.stat_result) -> tuple[int, int, int, int, int, int]:
+    """What a change to a file changes: its inode, device, size, mode, mtime and ctime (the
+    time of its last change, which a write or a ``utime`` sets and nothing sets back)."""
+    return (
+        info.st_ino,
+        info.st_dev,
+        info.st_size,
+        info.st_mode,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+    )
+
+
+def _read_bytes(path: Path) -> bytes:
+    """The bytes of the regular file at ``path``, read through a descriptor opened without
+    blocking (1.3.10): a FIFO or a device put in its place is refused, not waited on with
+    ``PolicyFile``'s lock held. At most ``MAX_FILE_BYTES + 1`` bytes are read.
+
+    Raises:
+        OSError: It cannot be opened or read.
+        PolicyFileError: It is not a regular file.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    handle = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(handle).st_mode):
+            raise PolicyFileError(f"{path}: not a regular file")
+        chunks, left = [], MAX_FILE_BYTES + 1
+        while left > 0 and (chunk := os.read(handle, min(left, 1 << 20))):
+            chunks.append(chunk)
+            left -= len(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(handle)
+
+
 def _read(path: Path) -> tuple[dict[str, Any], str]:
     """The file's document and the SHA-256 of its bytes.
 
     Raises:
         PolicyFileError: It is missing, writable by group or others, too large, not
-            ``.toml`` or ``.json``, or does not parse.
+            ``.toml`` or ``.json``, does not parse, or changed while it was read.
     """
     try:
         info = path.stat()
     except OSError as exc:
         raise PolicyFileError(f"{path}: cannot read: {exc.strerror or exc}") from exc
+    if not stat.S_ISREG(info.st_mode):
+        raise PolicyFileError(f"{path}: not a regular file")
     if os.name == "posix" and info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
         raise PolicyFileError(
             f"{path}: writable by group or others, so anyone who can write it sets the "
@@ -282,9 +341,19 @@ def _read(path: Path) -> tuple[dict[str, Any], str]:
     if info.st_size > MAX_FILE_BYTES:
         raise PolicyFileError(f"{path}: over {MAX_FILE_BYTES} bytes")
     try:
-        raw = path.read_bytes()
+        raw = _read_bytes(path)
+        # 1.3.10: read twice and stat again. A file rewritten in place while it was read
+        # gave a mix of two versions, a policy neither of them spells; a file swapped
+        # after the check above was read unchecked.
+        again = _read_bytes(path)
+        after = path.stat()
     except OSError as exc:
         raise PolicyFileError(f"{path}: cannot read: {exc.strerror or exc}") from exc
+    if raw != again or _stamp(after) != _stamp(info) or len(raw) != info.st_size:
+        raise _ChangedWhileRead(
+            f"{path}: changed while it was read; write the new policy to another file and "
+            "rename it over this one"
+        )
     suffix = path.suffix.lower()
     try:
         if suffix == ".toml":
@@ -788,6 +857,17 @@ def load_policy_file(
 
     file_path = Path(path)
     raw, digest = _read(file_path)
+    expected = _EXPECTED_SHA256.get()
+    if expected == _NO_FILE:
+        raise _ChangedWhileRead(
+            f"{file_path}: appeared after a check found no readable file; it loads once a "
+            "later check sees it settled"
+        )
+    if expected is not None and digest != expected:
+        raise _ChangedWhileRead(
+            f"{file_path}: changed after the check that found it settled, before it was read; "
+            "write the new policy to another file and rename it over this one"
+        )
     document = _parse(raw, str(file_path))
     try:
         build = _build(document, refs or {})
@@ -796,9 +876,11 @@ def load_policy_file(
             policy = policy._with_guards_of(previous)
         if document.freeze:
             policy = policy.freeze()
-        if previous is not None:
-            policy._adopt_state(previous)
         config = _config(document.airlock, str(file_path))
+        if previous is not None:
+            # Last: from here ``previous`` forwards new state to this policy (1.3.10), so
+            # nothing after it may fail and leave ``previous`` in use.
+            policy._adopt_state(previous)
     except PolicyFileError:
         raise
     except (AirlockError, ValueError, TypeError, OverflowError) as exc:
@@ -858,16 +940,87 @@ def check_policy_file(path: str | Path) -> PolicyCheck:
 # -----------------------------------------------------------------------------
 
 
+#: A changed file whose mtime is at least this old has settled: no write is still running.
+_SETTLE_SECONDS = 2.0
+
+#: A change still pending after this long (on the resolver's clock) is loaded as its bytes
+#: then are: a file rewritten before every check, or whose bytes never stay the same from one
+#: check to the next, would otherwise never load.
+_PENDING_LIMIT_SECONDS = 10.0
+
+#: A stamp no file has: the state after a failed reload, or no change seen yet.
+_NONE_SEEN: Any = object()
+
+#: A file's inode, device, size, mode, mtime, ctime and SHA-256, or None (it cannot be read).
+_FileStamp = tuple[int, int, int, int, int, int, str] | None
+
+#: A hash taken at least this long after the file's last change (its ctime) is reused while
+#: its stat stays the same: any write after the hash lands in a later timestamp tick, which
+#: the stat shows. A hash taken sooner may have read a write that a later one in the same
+#: tick (1 s on HFS+, ext3 and many network mounts) replaced unseen, so it is taken again.
+_TICK_SECONDS = 3.0
+
+#: Whether ``st_ctime`` is the time of a file's last change. On Windows Python 3.11 to 3.13
+#: give its creation time, which a rewrite does not move, so every check hashes the file.
+_CTIME_IS_CHANGE = os.name != "nt"
+
+
+def _hashed_stamp(path: Path) -> tuple[tuple[int, int, int, int, int, int], str] | None:
+    """The stat of the regular file at ``path`` and the SHA-256 of its bytes, read through
+    one descriptor opened without blocking; None when it cannot be opened, is not a regular
+    file, or is over :data:`MAX_FILE_BYTES` (a load refuses each of those)."""
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        handle = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(handle)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE_BYTES:
+            return None
+        digest, left = hashlib.sha256(), MAX_FILE_BYTES + 1
+        while left > 0 and (chunk := os.read(handle, min(left, 65_536))):
+            digest.update(chunk)
+            left -= len(chunk)
+    except OSError:
+        return None
+    finally:
+        os.close(handle)
+    return _stamp(info), digest.hexdigest()
+
+
+def _wall_ns() -> int:
+    """The wall clock a file's mtime is set from, in nanoseconds."""
+    return time.time_ns()
+
+
+def _content(stamp: tuple[Any, ...]) -> tuple[Any, ...]:
+    """What a stamp says of a file's content: its size, its mode and the SHA-256 of its
+    bytes (not where it lives or when it was written)."""
+    return (stamp[2], stamp[3], stamp[-1])
+
+
 class PolicyFile:
     """A policy resolver backed by a file it reloads when the file changes.
 
-    ``@Airlock(policy=PolicyFile("policy.toml", refs={...}))``. Each call checks the file's
-    size, mtime and inode at most once per ``check_interval`` seconds; on a change it
-    builds the new policy, carries state over from the old one and swaps it in under a
-    lock. A file that no longer loads keeps the last good policy and logs an error, or,
+    ``@Airlock(policy=PolicyFile("policy.toml", refs={...}))``. Each call checks the file
+    at most once per ``check_interval`` seconds: its inode, size and mtime, and since
+    1.3.10 its device, mode and the SHA-256 of its bytes, so a rewrite in place that keeps
+    the size and lands in the same timestamp tick is seen too. Since 1.3.10 a changed file
+    is loaded once it has settled: its bytes and mode the same at two consecutive checks,
+    or its mtime at least two seconds old (``_SETTLE_SECONDS``), so a save still being
+    written is less likely to load cut short; a fresh change is picked up one
+    ``check_interval`` later than before. A change that has not settled after
+    ``_PENDING_LIMIT_SECONDS`` (a file rewritten before every check) is loaded as it then
+    is, and a check that waits logs ``policy_file_change_pending`` once per change. A file
+    that holds the bytes and mode it was loaded from (touched, or copied over with the same
+    bytes) is not loaded again. The load builds the new policy, carries state over from the old one and swaps
+    it in under a lock. A file that no longer loads keeps the last good policy and logs an error, or,
     with ``on_reload_error="deny"``, refuses every call until it loads again (the
     resolver raises ``PolicyFileError``, which ``@Airlock`` refuses as
-    ``policy_resolver_error``). The first load must succeed.
+    ``policy_resolver_error``); a failed load is tried again at each check (1.3.10), so a
+    passing read error does not keep the old policy until the file next changes. The first
+    load must succeed, and is not delayed.
 
     Attributes:
         path: The file.
@@ -892,17 +1045,104 @@ class PolicyFile:
         self._on_error = on_reload_error
         self._clock = clock
         self._lock = threading.Lock()
+        #: The stat of the file the last time it was hashed, and the hash (1.3.10).
+        self._hashed: tuple[tuple[int, int, int, int, int, int], str] | None = None
+        #: The wall clock (``_wall_ns``) when that hash was taken.
+        self._hashed_at = 0
+        #: The error text and SHA-256 of the last failed reload logged (1.3.10), or None.
+        self._failure: tuple[str, str | None] | None = None
+        # 1.3.10: stamped before the load, so an edit landing during it is seen as a change
+        # at the next check (stamped after, it was taken as loaded and never loaded).
+        self._stamp: _FileStamp = self._file_stamp()
         self._loaded = load_policy_file(self.path, refs=self._refs)
-        self._stamp = self._file_stamp()
+        if self._stamp is None or self._stamp[-1] != self._loaded.sha256:
+            # Changed between the stamp and the read: the stamp is not what loaded.
+            self._stamp = _NONE_SEEN
+        #: The content (``_content``) of a change a check deferred, or ``_NONE_SEEN``.
+        self._seen: Any = _NONE_SEEN
+        #: When (on ``clock``) the change being waited for was first deferred, or None.
+        self._pending_since: float | None = None
         self._checked = clock()
         self._broken = False
 
-    def _file_stamp(self) -> tuple[int, int, int] | None:
+    def _file_stamp(self) -> _FileStamp:
+        """What a change to the file changes: its inode, device, size, mode, mtime and
+        ctime, and the SHA-256 of its bytes. None when it cannot be opened, is not a regular
+        file, or is over :data:`MAX_FILE_BYTES` (a load refuses each of those).
+
+        The bytes are hashed again unless the stat is the one the last hash saw and that hash
+        was taken ``_TICK_SECONDS`` or more after the file's ctime (1.3.10: hashing at every
+        check took 0.4 ms a call for a 1 MB file at ``check_interval=0``). The ctime alone
+        dates the change: ``utime`` can set an mtime in the future (``cp -p`` from a host
+        whose clock runs ahead) but not a ctime."""
         try:
-            info = self.path.stat()
+            info = os.stat(self.path)
         except OSError:
             return None
-        return (info.st_mtime_ns, info.st_size, info.st_ino)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE_BYTES:
+            return None
+        known = self._hashed
+        if (
+            _CTIME_IS_CHANGE
+            and known is not None
+            and known[0] == _stamp(info)
+            and self._hashed_at - info.st_ctime_ns >= _TICK_SECONDS * 1_000_000_000
+        ):
+            return (*known[0], known[1])
+        hashed_at = _wall_ns()  # before the read: a write after it is in a later tick
+        hashed = _hashed_stamp(self.path)
+        self._hashed, self._hashed_at = hashed, hashed_at
+        return None if hashed is None else (*hashed[0], hashed[1])
+
+    def _settled(self, stamp: tuple[Any, ...]) -> bool:
+        """Whether a changed file may be loaded now: its bytes and mode as the last check
+        saw them (its mtime or inode may have moved: a writer that rewrites the same bytes
+        has nothing left to write), or written at least ``_SETTLE_SECONDS`` ago."""
+        if _content(stamp) == self._seen:
+            return True
+        written: int = stamp[4]
+        return _wall_ns() - written >= _SETTLE_SECONDS * 1_000_000_000
+
+    def _waited_out(self, now: float) -> bool:
+        """Whether the change being waited for has been pending ``_PENDING_LIMIT_SECONDS``."""
+        since = self._pending_since
+        return since is not None and now - since >= _PENDING_LIMIT_SECONDS
+
+    def _holds_what_loaded(self, stamp: _FileStamp) -> bool:
+        """Whether the file holds the bytes and mode the current policy was loaded from."""
+        loaded = self._stamp
+        return (
+            stamp is not None and isinstance(loaded, tuple) and _content(stamp) == _content(loaded)
+        )
+
+    def _check_file(self, now: float) -> None:
+        """One check of the file: load a settled change, wait for one that is not."""
+        stamp = self._file_stamp()
+        if stamp == self._stamp:
+            self._seen, self._pending_since = _NONE_SEEN, None
+        elif self._holds_what_loaded(stamp):
+            # Touched, renamed or copied over with the same bytes: nothing new to load.
+            self._stamp = stamp
+            self._seen, self._pending_since = _NONE_SEEN, None
+        elif stamp is None or self._settled(stamp):
+            # A file that cannot be read has no write to wait for: its load is refused.
+            self._reload_locked(stamp)
+        elif self._waited_out(now):
+            logger.warning(
+                "policy_file_loading_unsettled",
+                path=str(self.path),
+                pending_seconds=_PENDING_LIMIT_SECONDS,
+            )
+            self._reload_locked(stamp)
+        else:
+            self._seen = _content(stamp)  # loaded at the next check if its bytes stay
+            if self._pending_since is None:
+                self._pending_since = now
+                logger.warning(
+                    "policy_file_change_pending",
+                    path=str(self.path),
+                    loads_within_seconds=_PENDING_LIMIT_SECONDS,
+                )
 
     @property
     def loaded(self) -> LoadedPolicy:
@@ -920,37 +1160,86 @@ class PolicyFile:
         return self._loaded.config
 
     def reload(self) -> bool:
-        """Load the file now. Returns whether it loaded; a failure is logged."""
+        """Load the file now, settled or not. Returns whether it loaded; a failure is
+        logged."""
         with self._lock:
-            return self._reload_locked()
+            return self._reload_locked(self._file_stamp())
 
-    def _reload_locked(self) -> bool:
-        self._stamp = self._file_stamp()
+    def _reload_locked(self, stamp: _FileStamp) -> bool:
+        """Load the file, ``stamp`` taken before the read: content newer than it is seen
+        again as a change, never the reverse."""
+        self._seen = _NONE_SEEN
+        loaded = self._stamp
+        if (
+            stamp is not None
+            and isinstance(loaded, tuple)
+            and stamp[:2] == loaded[:2]
+            and stamp[2] != loaded[2]
+        ):
+            # The same inode with another size: written in place, where a check can land
+            # between the truncation and the last write (1.3.10).
+            logger.warning(
+                "policy_file_rewritten_in_place",
+                path=str(self.path),
+                hint="write the new policy to another file and rename it over this one",
+            )
+        # 1.3.10: the load reads the bytes ``stamp`` saw, or refuses them, so the stamp
+        # recorded below is the stamp of what was loaded (a save that started after the
+        # check was loaded part-written, and a rollback to the checked bytes never loaded).
+        token = _EXPECTED_SHA256.set(_NO_FILE if stamp is None else stamp[-1])
         try:
             self._loaded = load_policy_file(
                 self.path, refs=self._refs, previous=self._loaded.policy
             )
         except Exception as exc:  # noqa: BLE001 - any failed reload is a broken file
             self._broken = True
-            logger.error(
-                "policy_file_reload_failed",
-                path=str(self.path),
-                error=str(exc),
-                keeping="none" if self._on_error == "deny" else "last good policy",
-            )
+            self._hashed = None  # the next check reads the bytes again, whatever its stat
+            # The wait ends with the attempt: a later change waits to settle afresh (left
+            # set, the next change was past the limit at first sight and loaded cut short).
+            self._pending_since = None
+            # 1.3.10: tried again at the next check, whatever failed (a passing read
+            # error, a write in progress), and without waiting for it to settle again.
+            self._stamp = _NONE_SEEN
+            self._seen = _NONE_SEEN if stamp is None else _content(stamp)
+            # Logged once per error and file: tried again at every check, it would log a
+            # line per call at ``check_interval=0``.
+            failure = (str(exc), None if stamp is None else stamp[-1])
+            if failure != self._failure:
+                self._failure = failure
+                logger.error(
+                    "policy_file_reload_failed",
+                    path=str(self.path),
+                    error=str(exc),
+                    keeping="none" if self._on_error == "deny" else "last good policy",
+                )
             return False
+        finally:
+            _EXPECTED_SHA256.reset(token)
+        self._stamp = stamp
+        self._pending_since = None
         self._broken = False
+        self._failure = None
         logger.info("policy_file_reloaded", path=str(self.path), sha256=self._loaded.sha256)
         return True
 
     def __call__(self, context: AirlockContext[Any] | None = None) -> SecurityPolicy | None:  # noqa: ARG002 - a resolver takes the call's context
         """The policy for a call: reloaded first when the file changed."""
+        return self._current_load().policy
+
+    def _current_load(self) -> LoadedPolicy:
+        """What a call resolves (1.3.10; private until a minor release): the load whose
+        policy :meth:`__call__` returns, its ``[airlock]`` config with it, reloaded first
+        when the file changed. A caller that needs both reads them here, from one load:
+        ``policy`` and ``config`` read one after the other can straddle a reload.
+
+        Raises:
+            PolicyFileError: The file did not load and ``on_reload_error`` is ``"deny"``.
+        """
         now = self._clock()
         with self._lock:
             if now - self._checked >= self._interval:
                 self._checked = now
-                if self._file_stamp() != self._stamp:
-                    self._reload_locked()
+                self._check_file(now)
             if self._broken and self._on_error == "deny":
                 # Raised rather than None: the refusal then reads "the policy resolver
                 # failed (PolicyFileError)" instead of a hint about returning a policy.
@@ -958,7 +1247,7 @@ class PolicyFile:
                     f"{self.path}: the policy file did not load; every call is refused until "
                     "it does (on_reload_error='deny')"
                 )
-            return self._loaded.policy
+            return self._loaded
 
 
 # -----------------------------------------------------------------------------

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from agent_airlock import AirlockConfig, SecurityPolicy, filesystem
@@ -857,7 +857,7 @@ class TestManyPatternsAreAskedAtOnce:
             filesystem._pattern_met(path, many)
 
 
-# ---- every gate reads what it read in 1.3.8; the door reads the rest itself ----------- #
+# ---- every gate reads the arguments as sent; 1.3.8's refusals stand ------------------- #
 
 
 def _relative_1_3_8(value: Any) -> bool:
@@ -868,15 +868,16 @@ def _relative_1_3_8(value: Any) -> bool:
     return False
 
 
-def _checked_1_3_8(
-    call: HookCall, schema: Mapping[str, Any]
-) -> tuple[dict[str, Any], dict[str, Any]] | None:
-    """1.3.8's ``_checked_arguments`` with a filesystem policy, as it shipped."""
+def _refused_1_3_8(call: HookCall, schema: Mapping[str, Any]) -> bool:
+    """Whether 1.3.8's ``_checked_arguments``, with a filesystem policy, refused the call
+    before the engine: a top-level argument holding a relative path, and no absolute
+    ``cwd``. (Only the refusal is modelled: 1.3.8 also anchored the arguments it admitted,
+    which 1.3.10 no longer does.)"""
     arguments = {**call.arguments, **call.derived}
-    usable = bool(call.cwd) and os.path.isabs(call.cwd or "")
+    if bool(call.cwd) and os.path.isabs(call.cwd or ""):
+        return False
     properties = schema.get("properties") or {}
-    originals: dict[str, Any] = {}
-    for key, value in list(arguments.items()):
+    for key, value in arguments.items():
         sub = properties.get(key)
         role = sub.get("x-airlock-role") if isinstance(sub, Mapping) else None
         if key in call.derived:
@@ -889,23 +890,9 @@ def _checked_1_3_8(
             anchors = any(_relative_1_3_8(i) and _looks_like_path(key, i) for i in value)
         else:
             anchors = _relative_1_3_8(value) and _looks_like_path(key, value)
-        if not anchors:
-            continue
-        if not usable:
-            return None
-        originals[key] = value
-        cwd = call.cwd or ""
-        arguments[key] = (
-            [
-                os.path.join(cwd, item)
-                if _relative_1_3_8(item) and (role == "path" or _looks_like_path(key, item))
-                else item
-                for item in value
-            ]
-            if isinstance(value, list)
-            else os.path.join(cwd, value)
-        )
-    return arguments, originals
+        if anchors:
+            return True
+    return False
 
 
 _TEXTS = st.sampled_from(
@@ -926,25 +913,29 @@ _VALUES = st.recursive(
 _ROLES = st.sampled_from([None, "path", "url", "free_text", "command", "secret_ok"])
 
 
-class TestTheEngineGetsTheArgumentsItGotBefore:
-    """The engine gets the arguments 1.3.8 gave it, whatever the door reads itself."""
+class TestTheEngineGetsTheArgumentsAsSent:
+    """(1.3.10) The engine gets every argument as the host sent it, whatever the door reads
+    itself, and every call 1.3.8 refused before the engine is refused still."""
 
     @given(
         st.dictionaries(_KEYS, _VALUES, max_size=4),
         st.dictionaries(_KEYS, _ROLES, max_size=4),
         st.sampled_from(["/c", None, "rel"]),
     )
-    def test_the_arguments_match_1_3_8s(
+    # a list inside a path argument's list, which the model of 1.3.8 once tried to join
+    @example({"path": [["a/b.txt"]]}, {"path": "path"}, "/c")
+    @example({"req": [["a/b.txt"]]}, {"req": "path"}, "/c")
+    @example({"path": [["a/b.txt"]]}, {"path": "path"}, None)
+    def test_the_arguments_are_the_hosts(
         self, arguments: dict[str, Any], roles: dict[str, Any], cwd: str | None
     ) -> None:
         call = HookCall(tool="t", arguments=arguments, cwd=cwd)
         schema = {"properties": {k: {"x-airlock-role": r} for k, r in roles.items() if r}}
-        before = _checked_1_3_8(call, schema)
         now = _checked_arguments(call, schema, anchor=True)
-        if before is None:
-            assert isinstance(now, str)  # 1.3.8 refused it, and so does 1.3.9
-        elif not isinstance(now, str):  # a refusal 1.3.9 adds is no change for the engine
-            assert (now[0], now[1]) == before
+        # 1.3.8 refused it before the engine, and so does 1.3.10; nothing else is
+        assert isinstance(now, str) == _refused_1_3_8(call, schema)
+        if not isinstance(now, str):
+            assert now[0] == arguments
 
 
 def _b64_pickle() -> str:
@@ -1084,10 +1075,10 @@ class TestAPathIsReadTrimmedAtBothEnds:
         assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 2
 
     def test_the_trimmed_characters_are_every_whitespace_and_the_mark(self) -> None:
-        from agent_airlock.doors.hosts import _base
+        from agent_airlock import _base_dir
 
         expected = {chr(c) for c in range(0x110000) if chr(c).isspace()} | {"\ufeff"}
-        assert set(_base._TRIM) == expected
+        assert set(_base_dir.TRIM) == expected
 
 
 def _unparsable_door(tmp_path: Path, ssrf: bool) -> tuple[DecisionEngine, Path]:
@@ -1130,12 +1121,14 @@ _UNPARSABLE = [
 ]
 
 
-_UNPARSABLE_RULE = {False: "door_error", True: "ssrf:deny_malformed_authority"}
+#: (1.3.10) without the SSRF guard, step 3's own refusal: until then it raised, and the
+#: engine refused the call as ``door_error``
+_UNPARSABLE_RULE = {False: "uninspectable_argument", True: "ssrf:deny_malformed_authority"}
 
 
 class TestAFileUriNoParserReadsIsRefusedAsBefore:
-    """The engine refuses it as 1.3.8's did (``door_error``, or the SSRF guard's rule when one
-    is bound), with one audit record, through the hook and the permission prompt alike."""
+    """The engine refuses it (step 3, or the SSRF guard's rule when one is bound), with one
+    audit record, through the hook and the permission prompt alike."""
 
     @pytest.mark.parametrize("ssrf", [False, True])
     @pytest.mark.parametrize("arguments", _UNPARSABLE)
@@ -1168,23 +1161,25 @@ class TestAFileUriNoParserReadsIsRefusedAsBefore:
     @pytest.mark.parametrize(
         "arguments", [{"x": "\ufefffile://[x"}, {"opts": {"\ufefffile://[]": 1}}]
     )
-    def test_one_only_the_door_reads_is_refused_by_name(
+    def test_one_led_by_a_bom_is_refused_by_the_engine_too(
         self, tmp_path: Path, arguments: dict[str, Any], ssrf: bool
     ) -> None:
-        """Led by U+FEFF, which the engine's readers keep, it reaches the door's own reading,
-        which refuses it once the engine has admitted the call."""
+        """Led by U+FEFF, which a host that trims it drops: until 1.3.10 only the door's own
+        reading read it; since then step 3 reads it too (``_base_dir.file_uri_paths``) and
+        refuses it first, with one audit record."""
         from agent_airlock.mcp.permission_prompt import _screened
 
         engine, work = _unparsable_door(tmp_path, ssrf)
         payload = _mcp({"path": str(work / "ok.txt"), **arguments}, str(work))
+        before = len(_audit_rules(engine))
         answer = decide_hook(engine, HOSTS["claude-code"], payload)
         assert answer.exit_code == 2
-        assert _audit_rules(engine)[-1] == "door_path_unreadable"
+        assert _audit_rules(engine)[before:] == ["uninspectable_argument"]
         tool_input = {"file_path": str(work / "ok.txt"), **arguments}
         prompt, why = _screened(engine, "Read", tool_input, "toolu_1", None)
         assert prompt["behavior"] == "deny"
-        assert why == "screen:door_path_unreadable"
-        assert _audit_rules(engine)[-1] == "door_path_unreadable"
+        assert why == "screen:uninspectable_argument"
+        assert _audit_rules(engine)[-1] == "uninspectable_argument"
 
 
 # ---- the engine decides first: its refusals keep the records they had in 1.3.8 ----
@@ -1334,14 +1329,23 @@ _FEFF_PLACES = {
 
 
 class TestAValueLedByAByteOrderMarkIsReadTrimmed:
-    """The engine's readers trim only Python whitespace, so to them a ``file:`` URI, ``~``
-    path or absolute path led by U+FEFF is no path; a host that trims it opens the path."""
+    """A ``file:`` URI, ``~`` path or absolute path led by U+FEFF is the path a host that
+    trims it opens. Until 1.3.10 only the door's own reading read it so; since then step 3
+    selects and reads it too (``_base_dir.path_texts``), as sent and trimmed."""
 
     @pytest.fixture
     def setup(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> tuple[DecisionEngine, Path, str]:
-        engine, work = _door(tmp_path, [])
+        _, work = _door(tmp_path, [])
+        # (1.3.10) step 3 also reads such a value as sent, a relative path under the hook's
+        # cwd, which doubles the depth of this deep temporary directory: room for it
+        fs = FilesystemPolicy(allowed_roots=[work], max_path_depth=64)
+        engine = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"]),
+            config=AirlockConfig(filesystem_policy=fs),
+            state_dir=tmp_path / "state2",
+        )
         home = (tmp_path / "home").resolve()
         (home / ".ssh").mkdir(parents=True)
         (home / ".ssh" / "id_rsa").write_text("k")

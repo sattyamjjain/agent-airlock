@@ -145,7 +145,7 @@ import shlex
 import string
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, NamedTuple
@@ -166,6 +166,7 @@ from .filesystem import (
     _without_kernel_prefixes,
     short_name_forms,
 )
+from .mcp_spec.install_command import _launcher_words, _python_name
 from .mcp_spec.subprocess_arg_guard import (
     _DEFAULT_DANGEROUS_ENV_VARS,
 )
@@ -224,6 +225,9 @@ def _worse(first: ShellCommandDecision, second: ShellCommandDecision) -> ShellCo
 
 
 _MAX_DEPTH = 16
+
+#: (1.3.10) What a reader raises on a shape it did not expect: a refusal, never an allow.
+_READER_ERRORS = (ValueError, TypeError, OverflowError, RecursionError, UnicodeError)
 
 _SHELLS = frozenset(
     {"sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish", "csh", "tcsh", "yash"}
@@ -288,6 +292,10 @@ _RUNS_ARGUMENTS_AS_SHELL = (
 
 class _Unanalyzable(Exception):
     """A command the policy cannot follow to what it runs; it is denied."""
+
+    #: (1.3.10) the line's walk, when the refusal came once its segments were walked
+    #: (:meth:`_Walk._read_interpreters`): its hosts are still read for the reason
+    walk: _Walk | None = None
 
 
 class _SetsVariable(_Unanalyzable):
@@ -575,6 +583,13 @@ class _InlineCode(_Unanalyzable):
     refused as before, and told apart so ``airlock run`` and the installed-command check
     can tell a server started from inline code (which fetches nothing by its words) from
     a line they cannot read."""
+
+
+class _NamesNoModule(_Unanalyzable):
+    """(1.3.10) A ``-m`` that names no module (``python3 -m``, ``python3 -m cProfile -m``):
+    refused, and told apart so a reading with unset variables empty (:func:`_read_unset`)
+    passes over it, since Python stops there and runs nothing. Any other refusal such a
+    reading meets, a nesting limit included, refuses the line."""
 
 
 def _refuse_substitution_in(words: Iterable[str]) -> None:
@@ -1382,6 +1397,26 @@ def _opens_compound(words: list[str]) -> bool:
     return False
 
 
+def _array_elements(tokens: list[tuple[str, bool]]) -> list[tuple[str, list[str]]]:
+    """(1.3.10) The elements each literal ``NAME=(...)`` (or ``NAME+=(...)``, read on its
+    own) gives its array, as the scanner leaves its words: what deny and ask rules read a
+    ``${NAME[@]}`` as (:func:`_operand_values`)."""
+    found: list[tuple[str, list[str]]] = []
+    for index, (text, is_operator) in enumerate(tokens[:-1]):
+        name = text[:-1].removesuffix("+")
+        if is_operator or not text.endswith("=") or not name.isidentifier():
+            continue
+        if tokens[index + 1] != ("(", True):
+            continue
+        elements: list[str] = []
+        for word, operator in tokens[index + 2 :]:
+            if operator:
+                break
+            elements.append(word)
+        found.append((name, elements))
+    return found
+
+
 def _segments(
     line: str,
     walk: _Walk | None = None,
@@ -1420,16 +1455,18 @@ def _segments(
         walk.plain |= scanned.plain
         walk.zsh_differs = walk.zsh_differs or scanned.zsh_differs
         walk.byte_readings |= scanned.byte_readings
-        walk.functions |= scanned.functions
+        walk._add_to(walk.functions, scanned.functions)
         # (1.3.1) `PS4=('$(...)')` sets PS4 to an element the policy cannot judge; (1.3.4)
         # `functions=(f TEXT)` and `commands=(ls /bin/rm)` fill a table the shell runs from
         prompts = scanned.arrays & (_PROMPT_VARIABLES | _CODE_TABLES | _SHELL_LOADER_VARIABLES)
         if prompts:
             raise _SetsVariable(f"it sets {sorted(prompts)[0]}")
         if beside:  # (1.2.1) text only 1.2.1 walks: its arrays unsure the name, as resets do
-            walk.reset |= scanned.arrays
+            walk._add_to(walk.reset, scanned.arrays)
         else:
-            walk.arrays |= scanned.arrays
+            walk._add_to(walk.arrays, scanned.arrays)
+        for name, elements in _array_elements(scanned.tokens):  # (1.3.10) for the rules
+            walk.array_values.setdefault(name, []).append(elements)
         walk.stdin_fed = walk.stdin_fed or any(
             is_operator and (text in ("|", "|&") or "<" in text)
             for text, is_operator in scanned.tokens
@@ -1669,6 +1706,14 @@ def _without_prefixes(argv: list[str], followed: list[Inner]) -> list[str]:
     (``time -p``, ``exec -la NAME``, ``command -p``, ``! { if``, ``coproc NAME {``,
     ``function NAME {`` (its body, as if called), zsh's ``repeat COUNT``), and the
     ``NAME=value`` words after them handled as :func:`_command_words` does."""
+    rest, stripped = _after_prefixes(argv)
+    return _command_words(rest, followed) if stripped else rest
+
+
+def _after_prefixes(argv: list[str]) -> tuple[list[str], bool]:
+    """(1.3.10) ``argv`` with the keywords and precommand words in front of its command
+    taken out (:func:`_without_prefixes`), and whether there were any: the ``NAME=value``
+    words after them are still there (``{ X=-e1``, ``then M=-m``)."""
     stripped = False
     while argv and argv[0] in _COMMAND_PREFIXES:
         word, argv, stripped = argv[0], argv[1:], True
@@ -1694,7 +1739,7 @@ def _without_prefixes(argv: list[str], followed: list[Inner]) -> list[str]:
             argv = argv[2:] if word == "exec" and argv[0].endswith("a") else argv[1:]
         if argv and argv[0] == "--":
             argv = argv[1:]
-    return _command_words(argv, followed) if stripped else argv
+    return argv, stripped
 
 
 def _declared(words: list[str]) -> list[str]:
@@ -3947,14 +3992,65 @@ class _Interpreter:
             index += step
         raise _ReadsStdin(f"{_program(argv[0])} reads its program from stdin")
 
+    def without_console(self, argv: list[str]) -> list[Inner]:
+        """(1.3.10) What ``argv`` runs before its console (:attr:`console`) reads stdin: the
+        words read with the console's letter left out (``python3 -i -m tarfile ...`` runs
+        the module first). Nothing where the words read their program from stdin, or name
+        no module; raises as :meth:`__call__` does otherwise."""
+        args = self._without_console_letters(argv[1:]) if self.console else None
+        if args is None:
+            return []
+        try:
+            return self([argv[0], *args])
+        except (_ReadsStdin, _NamesNoModule):
+            return []
+
+    def _without_console_letters(self, args: list[str]) -> list[str] | None:
+        """(1.3.10) ``args`` with every console letter among the options left out, as
+        :meth:`_console_letter` finds the first (``-ii``, ``-i -i``: Python opens one console
+        after the program however often it is asked), in one pass; None for none."""
+        out: list[str] = []
+        index, found = 0, False
+        while index < len(args):
+            word = args[index]
+            if word in ("-", "--") or not word.startswith("-"):
+                break
+            if word.startswith("--"):
+                takes = word.split("=", 1)[0] in self.long_values and "=" not in word
+                step = 2 if takes else 1
+                out += args[index : index + step]
+                index += step
+                continue
+            step, kept, done = 1, "-", False
+            for position, letter in enumerate(word[1:], start=1):
+                if letter == self.console:
+                    found = True
+                    continue
+                if letter in self.inline or letter == self.module or letter in self.values:
+                    kept += word[position:]
+                    done = letter not in self.values
+                    step = 2 if letter in self.values and not word[position + 1 :] else 1
+                    break
+                kept += letter
+            out += ([kept] if kept != "-" else []) + args[index + 1 : index + step]
+            index += step
+            if done:
+                break
+        return [*out, *args[index:]] if found else None
+
     def _opens_a_console(self, args: list[str]) -> bool:
         """(1.3.4) Whether :attr:`console` stands among the options before the program, in
         any cluster (``-Ei``, ``-im MOD``), but as a value letter's value (``-Wi``)."""
+        return self._console_letter(args) is not None
+
+    def _console_letter(self, args: list[str]) -> tuple[int, int] | None:
+        """(1.3.10) Where :attr:`console` stands among the options (:meth:`_opens_a_console`):
+        the word's index and the letter's position in it."""
         index = 0
         while index < len(args):
             word = args[index]
             if word in ("-", "--") or not word.startswith("-"):
-                return False
+                return None
             step = 1
             if word.startswith("--"):
                 takes = word.split("=", 1)[0] in self.long_values and "=" not in word
@@ -3962,14 +4058,14 @@ class _Interpreter:
                 continue
             for position, letter in enumerate(word[1:], start=1):
                 if letter == self.console:
-                    return True
+                    return index, position
                 if letter in self.inline or letter == self.module:
-                    return False
+                    return None
                 if letter in self.values:
                     step = 1 if word[position + 1 :] else 2
                     break
             index += step
-        return False
+        return None
 
     def _option(self, args: list[str], index: int) -> tuple[int, list[Inner] | None]:
         arg = args[index]
@@ -3985,7 +4081,7 @@ class _Interpreter:
                 attached = arg[position + 1 :]
                 module = attached or (args[index + 1] if index + 1 < len(args) else "")
                 if not module:
-                    raise _Unanalyzable(f"its -{letter} names no module")
+                    raise _NamesNoModule(f"its -{letter} names no module")
                 return 0, list(_python_module(module, args[index + (1 if attached else 2) :]))
             if letter in self.values:
                 return (1 if arg[position + 1 :] else 2), None
@@ -4030,10 +4126,17 @@ def _python_module(module: str, rest: list[str], depth: int = 0) -> list[list[st
         index = 0
         while index < len(rest) and rest[index].startswith("-") and rest[index] != "-":
             word = rest[index]
+            if word == "--":  # (1.3.10) the profiler's options end: a script follows
+                after_end = rest[index + 1] if index + 1 < len(rest) else ""
+                if after_end.startswith("-") and after_end != "-":
+                    raise _Unanalyzable(f"python -m {name} runs a script named as an option")
+                break
             if word == "-m" or (word.startswith("-m") and not word.startswith("--")):
                 inner = word[2:] or (rest[index + 1] if index + 1 < len(rest) else "")
                 after = rest[index + (1 if word[2:] else 2) :]
                 if not inner:
+                    # (1.3.10) a refusal, not Python's own `-m` naming none: the profiler
+                    # writes its output (`-o FILE`) when the module fails to run
                     raise _Unanalyzable(f"python -m {name} -m names no module")
                 return [[module, *rest], *_python_module(inner, after, depth + 1)]
             index += 2 if word in _PYTHON_PROFILERS[name] else 1
@@ -4311,19 +4414,34 @@ _WRAPPERS: dict[str, _Wrapper] = {
 }
 
 
+class _ModuleReading(NamedTuple):
+    """(1.3.10) A reading of an interpreter's words that runs a module: the words, and the
+    commands they run (:meth:`_Interpreter.__call__`)."""
+
+    words: list[str]
+    commands: list[Inner]
+
+
+def _commands_key(commands: list[Inner]) -> tuple[str | tuple[str, ...], ...]:
+    """(1.3.10) ``commands`` as a key of :attr:`_Walk._walked`."""
+    return tuple(item if isinstance(item, str) else tuple(item) for item in commands)
+
+
 def _interpreter_values(
     reader: _Interpreter,
     argv: list[str],
     values: Mapping[str, list[str]],
     arrays: AbstractSet[str],
-) -> None:
+) -> list[_ModuleReading]:
     """Read an interpreter's words again with the values the line gives its ``$`` words put
     in (1.3.3), whole and split as an unquoted word is, every word together, since two
     together may be an option and its value (``X=--import; Y=data:,1; node $X "$Y"``), and
     ``X=-e1; node $X`` runs inline code. The words as written are the walk's own reading.
     Raises as the reader does, and refuses a word whose value the shell computes from one
     the line gives, and a line with more than :data:`_MAX_VARIANTS` readings, rather than
-    read some of them; a value the line does not give is not read, as before."""
+    read some of them; a value the line does not give is not read, as before. Returns
+    (1.3.10) each reading that runs a module, with the commands it runs, for
+    :meth:`_Walk._walk_readings` to walk where the interpreter sits."""
     places: list[tuple[int, list[list[str]]]] = []
     readings = 1
     for index, word in enumerate(argv[1:], 1):
@@ -4343,15 +4461,22 @@ def _interpreter_values(
         if readings > _MAX_VARIANTS:
             raise _Unanalyzable("its words take more values than the policy reads")
         places.append((index, forms))
+    found: list[_ModuleReading] = []
     if not places:
-        return
+        return found
     for chosen in itertools.product(*(forms for _, forms in places)):
         words = list(argv)
         for (index, _), replacement in sorted(
             zip(places, chosen, strict=True), key=lambda pair: -pair[0][0]
         ):
             words[index : index + 1] = replacement
-        reader(words)
+        launched = _launcher_words(words)  # (1.3.10) `X=-3.12; py $X -m venv DIR`
+        if launched is None:
+            continue  # a listing the value gives (`X=-0; py $X`) starts no Python
+        inner = reader(launched)
+        if inner:
+            found.append(_ModuleReading(launched, inner))
+    return found
 
 
 #: (1.3.4) Every variable bash 5.3 or zsh 5.9 sets itself: bash's "Shell Variables" the
@@ -4787,6 +4912,10 @@ def _expansion_texts(
         giving = _GIVING.fullmatch(groups[4]) if groups[4] and not computed else None
         if giving is not None and giving.group(2) == "+":
             return [giving.group(3), ""]  # set (``$!`` may not be): its word
+        if name == "!" and not computed:
+            # (1.3.10) bash leaves `$!` unset before a background job: `python3 $! -m venv`
+            rest = groups[4] or ""
+            return list(dict.fromkeys([whole, *_unset_forms(rest, computed)]))
         return [whole]
     if (groups[3] is not None and groups[1] in ("#", "+")) or (
         groups[6] is not None and ("#" in groups[5] or "+" in groups[5])
@@ -4853,13 +4982,16 @@ def _run_time_places(
     args: list[str],
     values: Mapping[str, list[str]],
     sure: AbstractSet[str],
+    modules: list[tuple[int, str | None]] | None = None,
 ) -> tuple[set[int], set[int]]:
     """(1.3.4) Where in an interpreter's ``args`` a ``$`` word may stand for an option, and
     where for an option's value: read with its grammar from the start. A ``$`` word may be
     gone, one option, or an option and its value, so the two words after it are read as
     either (``X=-r; node $X mod $1``); each text it may take (:func:`_unset_texts`) that is
     an option taking the next word makes a ``$`` word there a value. An option that takes
-    the next word is also read with that word gone."""
+    the next word is also read with that word gone. (1.3.10) Each option as written that
+    names a module is added to ``modules``: the index after it, and the module's name when
+    the option holds it (``-mrunpy``)."""
     reach = {0}
     options: set[int] = set()
     valued: set[int] = set()
@@ -4891,6 +5023,9 @@ def _run_time_places(
                     taken = (1, 2)
             else:
                 cluster = grammar.cluster(text, after)
+                if cluster.module and text == word and modules is not None and grammar.module:
+                    attached = word[word.index(grammar.module, 1) + 1 :]
+                    modules.append((index + 1, attached or None))
                 if cluster.inline or cluster.module:
                     continue
                 taken = (cluster.words,)
@@ -4900,6 +5035,53 @@ def _run_time_places(
                     valued.add(index + 1)
                     reach.add(index + 3)
     return options, valued
+
+
+#: (1.3.10) What :func:`_marker_among_options` reads an xargs marker as: a ``$`` word.
+_MARKER_WORD = "${_AIRLOCK_XARGS_INPUT}"
+
+
+def _marker_among_options(reader: _Interpreter, argv: list[str], marker: str) -> bool:
+    """(1.3.10) Whether the text ``xargs -I`` puts its input in place of stands where an
+    interpreter reads an option or its value, or names the module Python runs
+    (``echo -e1 | xargs -I@ node @``): the input decides it, as a value ``read`` gives
+    does (``read X; node $X``)."""
+    grammar = reader.grammar
+    if grammar is None or not any(marker in word for word in argv[1:]):
+        return False
+    args = [word.replace(marker, _MARKER_WORD) for word in argv[1:]]
+    modules: list[tuple[int, str | None]] = []
+    options, valued = _run_time_places(grammar, args, {}, frozenset(), modules)
+    named: set[int] = set()
+    for start, name in modules:
+        named |= _module_places(args, start, name)
+    return any(marker in argv[1 + index] for index in options | valued | named)
+
+
+def _module_places(
+    args: list[str], start: int, name: str | None = None, depth: int = 0
+) -> set[int]:
+    """(1.3.10) Where in a Python's ``args`` a ``$`` word may change which module runs or
+    what runs it, from ``start``: the module's name (``name`` when its option holds it,
+    then the words from ``start`` are the module's; else ``args[start]``), and where it is
+    ``runpy``, a profiler or ``trace``, the words that name the module or script it runs. A ``$`` word there may be gone, a module or
+    an option (``python3 -m runpy $NOPE timeit CODE``), so every ``$`` word after it is
+    read too."""
+    if depth > _MAX_DEPTH:
+        return set()
+    if name is None:
+        if start >= len(args):
+            return set()
+        name, start = args[start], start + 1
+        if "$" in name:
+            start -= 1
+    later = {index for index in range(start, len(args)) if "$" in args[index]}
+    module = name.removesuffix(".__main__")
+    if "$" in module or module in _PYTHON_PROFILERS or module == "trace":
+        return later
+    if module == "runpy":
+        return _module_places(args, start, None, depth + 1)
+    return set()
 
 
 def _may_run_code(
@@ -4930,6 +5112,23 @@ def _may_run_code(
     return False
 
 
+def _may_run_module(
+    grammar: _Grammar, argv: list[str], places: list[tuple[int, list[list[str]]]]
+) -> bool:
+    """(1.3.10) Whether a word, as written or in a form a place may take, reads as the
+    option that runs a module (``python3 $A $B $C $D -m venv x``), one written before the
+    places too: they then name what runpy, a profiler or trace runs (``python3 -m trace $A
+    $B $C $D --module timeit CODE``)."""
+    if grammar.module is None:
+        return False
+    forms = dict(places)
+    for index in range(1, len(argv)):
+        for word in [argv[index], *(word for form in forms.get(index, []) for word in form)]:
+            if word.startswith("-") and not word.startswith("--") and grammar.cluster(word).module:
+                return True
+    return False
+
+
 def _read_unset(
     reader: _Interpreter,
     grammar: _Grammar,
@@ -4938,13 +5137,19 @@ def _read_unset(
     values: Mapping[str, list[str]],
     sure: AbstractSet[str],
     stdin_fed: bool,
-) -> None:
+) -> list[_ModuleReading]:
     """(1.3.4) Read an interpreter's words again with each ``$`` word that may stand for an
     option or its value in every text the shell may make of it (:func:`_unset_texts`),
     whole and split, every such word together, and refuse inline code, and a program read
     from stdin where the line feeds stdin (``node $NOPE <<< CODE``). A line with more than
     :data:`_MAX_VARIANTS` readings is refused when one of its words could run code or the
-    line feeds stdin, and one with a word of more texts than the policy reads, always."""
+    line feeds stdin, and one with a word of more texts than the policy reads, always.
+    Since 1.3.10 any other refusal a reading meets (modules nested past the limit) refuses
+    the line, as it refuses the line written that way; a ``-m`` naming no module, where
+    Python runs nothing, does not (:class:`_NamesNoModule`). Since 1.3.10 too a line past
+    :data:`_MAX_VARIANTS` readings is refused where one may run a module
+    (:func:`_may_run_module`), and each reading that runs one is returned with the commands
+    it runs, for :meth:`_Walk._walk_readings` to walk where the interpreter sits."""
     places: list[tuple[int, list[list[str]]]] = []
     readings = 1
     for index in indexes:
@@ -4960,12 +5165,17 @@ def _read_unset(
         if forms:
             places.append((index + 1, forms))
             readings = min(readings * (1 + len(forms)), _MAX_VARIANTS + 1)
+    found: list[_ModuleReading] = []
     if not places:
-        return
+        return found
     if readings > _MAX_VARIANTS:
-        if stdin_fed or _may_run_code(grammar, argv, places):
+        if (
+            stdin_fed
+            or _may_run_code(grammar, argv, places)
+            or _may_run_module(grammar, argv, places)
+        ):
             raise _Unanalyzable("its words take more readings than the policy reads")
-        return
+        return found
     for chosen in itertools.product(*([None, *forms] for _, forms in places)):
         if all(choice is None for choice in chosen):
             continue  # the words as written: the walk's own reading
@@ -4975,15 +5185,29 @@ def _read_unset(
         ):
             if replacement is not None:
                 words[index : index + 1] = replacement
+        # (1.3.10) a launcher's pick the shell gives (`py $NOPE-3.12 -c 1`) is no option of
+        # the Python it starts; a listing starts none
+        launched = _launcher_words(words)
+        if launched is None:
+            continue
+        words = launched
         try:
-            reader(words)
-        except _InlineCode:
-            raise
+            inner = reader(words)
         except _ReadsStdin:
             if stdin_fed:
                 raise
-        except _Unanalyzable:
+            # (1.3.10) a program read from stdin the line does not feed runs nothing, but
+            # what comes first still runs: the module a console follows (`-i -m MOD`), and
+            # the output a profiler or trace writes (`-m cProfile -o FILE /dev/stdin`)
+            inner = reader.without_console(words)
+            if inner or _python_module_writes(words, True):
+                found.append(_ModuleReading(words, inner))
             continue
+        except _NamesNoModule:
+            continue  # Python stops at a `-m` that names no module: this reading runs nothing
+        if inner:
+            found.append(_ModuleReading(words, inner))
+    return found
 
 
 #: (1.3.4) A run of name characters that may start a variable's name: one
@@ -5049,7 +5273,7 @@ def _refuse_run_time_options(
     sure: AbstractSet[str],
     plain: bool,
     stdin_fed: bool,
-) -> None:
+) -> list[_ModuleReading]:
     """(1.3.4) Refuse an interpreter's ``$`` word where it may read an option or an
     option's value, when the shell spells the option there (``node -$X``), computes the
     word from a value the line gives (zsh's ``$X[2,-1]``) or gives the value from words the
@@ -5058,26 +5282,35 @@ def _refuse_run_time_options(
     starts with ``-`` and holds a ``$`` past its option name is a value (``--import=$1``).
     Raises :class:`_InlineCode` where the option the shell spells or a text a word takes
     may be inline code, and :class:`_Unanalyzable` where the value the shell gives is not
-    read."""
+    read. Returns what :func:`_read_unset` does."""
     grammar = reader.grammar
     if grammar is None:
-        return
+        return []
     args = argv[1:]
-    options, valued = _run_time_places(grammar, args, values, sure)
+    modules: list[tuple[int, str | None]] = []
+    options, valued = _run_time_places(grammar, args, values, sure, modules)
+    # (1.3.10) the words that name the module Python runs, and what runpy, a profiler or
+    # trace runs (`python3 -m $A tarfile`, `python3 -m runpy $NOPE timeit CODE`)
+    named: set[int] = set()
+    for start, name in modules:
+        named |= _module_places(args, start, name)
+    named -= options | valued
     program = _program(argv[0])
-    for index in sorted(options | valued):
+    for index in sorted(options | valued | named):
         word = args[index]
+        what = f"a word naming what {program} runs" if index in named else f"an option of {program}"
         if index in options and _spelled_by_shell(grammar, word):
             raise _InlineCode(f"the shell spells the options {program} reads")
         if "${" in _RUN_TIME_EXPANSION.sub("", word):  # zsh's `${:-x}`, `${${X}:-x}`
-            raise _Unanalyzable(f"an option of {program} takes an expansion it does not read")
-        value = index in valued or word.startswith("-")
+            raise _Unanalyzable(f"{what} takes an expansion it does not read")
+        value = index in valued or index in named or word.startswith("-")
         for name, computed in _expansion_names_through(word, values):
             if computed and name in values:
-                raise _Unanalyzable(f"an option of {program} takes a value the shell computes")
+                raise _Unanalyzable(f"{what} takes a value the shell computes")
             if run_time.gives(name, computed, owner, value=value, plain=plain):
-                raise _Unanalyzable(f"an option of {program} takes a value the shell gives it")
-    _read_unset(reader, grammar, argv, sorted(options | valued), values, sure, stdin_fed)
+                raise _Unanalyzable(f"{what} takes a value the shell gives it")
+    indexes = sorted(options | valued | named)
+    return _read_unset(reader, grammar, argv, indexes, values, sure, stdin_fed)
 
 
 def _expansion_names_through(word: str, values: Mapping[str, list[str]]) -> list[tuple[str, bool]]:
@@ -5252,6 +5485,48 @@ def _wrapper(program: str) -> _Wrapper | None:
     # (1.3.3) a versioned perl, ruby or node (`perl5.34`, `ruby3.3`) reads its own options
     stem = _versioned(program, ("perl", "ruby", "node"))
     return _WRAPPERS.get(stem if stem is not None else program)
+
+
+def _named_interpreter(word: str) -> _Interpreter | None:
+    """(1.3.10) The interpreter a program word names by a path :func:`_program` keeps
+    whole (``./venv/bin/python``), read by its file's name, or a Python named in any
+    spelling ``_python_name`` folds (``python3.13t``, ``PYTHON3``, ``python.exe``,
+    ``C:\\Python312\\python.exe``, ``python3-dbg``, the launcher ``py``); None for any other
+    word. :meth:`_Walk.command` reads it as that interpreter (the launcher's words through
+    ``_launcher_words``), but it stays no wrapper: a rule for ``python`` admits no such
+    program, and an allow rule reads its command as written."""
+    if _python_name(word) is not None:
+        return _PYTHON
+    _directory, slash, name = word.rpartition("/")
+    reader = _wrapper(name) if slash and name else None
+    return reader if isinstance(reader, _Interpreter) else None
+
+
+def _interpreter_named(word: str) -> _Wrapper | None:
+    """(1.3.10) The reader of a program word as the writers' table names it
+    (:func:`_writer_name`), or the interpreter :func:`_named_interpreter` reads it as."""
+    return _wrapper(_writer_name(word)) or _named_interpreter(word)
+
+
+def _runs_inline_code(argv: list[str]) -> bool:
+    """(1.3.10) Whether the interpreter ``argv`` starts runs inline code by its own words
+    (``python3 -c``, ``.venv/bin/python -c``, ``py -3 -c``, ``python3 -m timeit``), named by
+    its name or as :func:`_named_interpreter` reads it: the install readers keep the
+    reading of such a server, which names nothing. Inline code a command it starts runs
+    (``python3 -m runpy sh -c 'npx x; node -e 1'``) is no such thing."""
+    reader = _wrapper(_program(argv[0])) if argv else None
+    if reader is None and argv:
+        reader = _named_interpreter(argv[0])
+    words = _launcher_words(argv)
+    if not isinstance(reader, _Interpreter) or not words:
+        return False
+    try:
+        reader(words)
+    except _InlineCode:
+        return True
+    except _Unanalyzable:
+        return False
+    return False
 
 
 # ------------------------------------------------------------------------------------ git
@@ -12844,8 +13119,10 @@ def _python_module_writes(argv: list[str], extended: bool) -> list[_Destination]
     """(1.3.4) Where a Python's ``-m MODULE`` writes (:func:`_python_cli_writes`), its
     options read with :data:`_PYTHON_GRAMMAR`; and, where xargs or find adds words to a
     module that writes, an undecided target. Python is no :data:`_WRITERS` program: that
-    would hold every ``$`` word of ``python3 x.py $X``."""
-    if not argv or not _is_python(_writer_name(argv[0])):
+    would hold every ``$`` word of ``python3 x.py $X``. (1.3.10) A Python in any spelling
+    ``_python_name`` folds; the launcher's words come as ``_launcher_words`` gives them."""
+    name = _writer_name(argv[0]) if argv else ""
+    if not _is_python(name) and (not argv or _python_name(argv[0]) is None):
         return []
     args = argv[1:]
     index = 0
@@ -13116,7 +13393,7 @@ def _planted_globs(argv: list[str], globbed: AbstractSet[str]) -> tuple[str, lis
     :data:`_PLANTED_PATHS` and is no interpreter (``python3.12`` is one)."""
     for part in _coreutils_argvs(argv):
         program = _writer_name(part[0]) if part else ""
-        reader = _wrapper(program)
+        reader = _interpreter_named(part[0]) if part else None  # (1.3.10) `py *`
         if (
             program not in _PLANTED_HELD
             and program not in _PLANTED_PATHS
@@ -13177,7 +13454,7 @@ def _valued_globs(
     as :func:`_planted_globs` reads ``node *.js``: the shell expands it before the
     interpreter reads its options, so it may expand to a file named like one. A value with
     :data:`_PATTERN_SYNTAX` (``shopt -s extglob; X='@(-e1|x)'; node $X``) is held whole."""
-    reader = _wrapper(_writer_name(argv[0])) if argv else None
+    reader = _interpreter_named(argv[0]) if argv else None
     if not isinstance(reader, _Interpreter):
         return []
     args = argv[1:]
@@ -13221,7 +13498,7 @@ def _shifting_words(
     with :data:`_PATTERN_SYNTAX`, which zsh's ``EXTENDED_GLOB`` reads as a pattern (``^x``
     matches a file named ``-e1``). Held only where the line may turn the option on
     (:meth:`_Walk._hold_shifting_words`)."""
-    reader = _wrapper(_writer_name(argv[0])) if argv else None
+    reader = _interpreter_named(argv[0]) if argv else None
     if not isinstance(reader, _Interpreter):
         return [], []
     args = argv[1:]
@@ -13699,6 +13976,19 @@ def _find_starts(argv: list[str]) -> tuple[str, ...] | None:
     return tuple(dict.fromkeys((*gnu, *bsd)))
 
 
+#: (1.3.10) The first characters of a find start the shell decides: any path, ``-c`` too.
+_DECIDED_START = frozenset({"$", "*", "?", "[", "{", "`"})
+
+
+def _names_no_option(names: tuple[str, ...] | None) -> bool:
+    """(1.3.10) Whether every name in ``names`` (:attr:`_Walk.find_named`, the patterns of an
+    action's name tests) starts with a character that is none of an option's or a
+    pattern's: with none, any name may be found."""
+    return bool(names) and all(
+        name[:1] not in ("", "-", "*", "?", "[", "\\") for name in names or ()
+    )
+
+
 def _expression_start(word: str) -> bool:
     """Whether ``word`` starts find's expression in every reading, so no start path follows
     it: one that starts with ``-`` but a lone ``-``, or ``(``, or ``!``. A lone ``-`` is a
@@ -13830,22 +14120,30 @@ def _operand_values(
     values: Mapping[str, list[str]],
     arrays: AbstractSet[str],
     dollar: AbstractSet[str],
-) -> list[list[str]]:
+    array_values: Mapping[str, list[list[str]]] | None = None,
+) -> tuple[list[list[str]], bool]:
     """``argv`` with each ``$`` word after the program put in with the values the line gives
     it, as one word and split as an unquoted word is (1.3.2: ``X=-t.git/hooks; cp "$X"
     evil`` writes into ``.git/hooks``); none when the line gives no such word a value. At
     most :data:`_MAX_VARIANTS` forms of each; a word with no value stays as written, and
-    holds the destination (:func:`_writer_writes`)."""
+    holds the destination (:func:`_writer_writes`). (1.3.10) A word naming a literal array
+    the line assigns takes its elements (``A=(-R); chmod "${A[@]}" ...``), and the second
+    value says whether more combinations were left unread."""
     choices: list[list[tuple[str, bool]]] = []
+    cut = False
     for word in argv[1:]:
-        put = [
-            form
-            for form in (_with_values(word, values, arrays) or [] if word in dollar else [])
-            if "$" not in form
-        ]
+        given = _with_values(word, values, arrays) if word in dollar else []
+        put = [form for form in given or [] if "$" not in form]
+        if word in dollar and array_values:
+            elements, unread = _array_forms(word, array_values)
+            put += elements
+            cut = cut or unread
+        # (1.3.10) a name with more values than the check reads leaves this word unread
+        cut = cut or (given is None and not put and _past_the_values(word, values))
         choices.append([(form, True) for form in put] or [(word, False)])
     if not any(given for forms in choices for _form, given in forms):
-        return []
+        return [], cut
+    cut = cut or math.prod(len(forms) for forms in choices) > _MAX_VARIANTS
     found: list[list[str]] = []
     for chosen in itertools.islice(itertools.product(*choices), _MAX_VARIANTS):
         found.append([argv[0], *(form for form, _given in chosen)])
@@ -13855,7 +14153,136 @@ def _operand_values(
                 *(piece for form, given in chosen for piece in (form.split() if given else [form])),
             ]
         )
-    return found
+    return found, cut
+
+
+def _past_the_values(word: str, values: Mapping[str, list[str]]) -> bool:
+    """(1.3.10) Whether :func:`_with_values` may give ``word`` more forms than
+    :data:`_MAX_VARIANTS`, counted as it builds them: each expansion as written or as one of
+    its values (and an operator's word), a value read for the names it holds in turn
+    (``for X in v1 ... v32 -R; do chmod $X ...``, ``$X$Y`` with 16 values and 1). It reads
+    none of them then."""
+    return _forms_count(word, values, 0) > _MAX_VARIANTS
+
+
+def _forms_count(text: str, values: Mapping[str, list[str]], depth: int) -> int:
+    """(1.3.10) At least as many forms as :func:`_with_values` builds of ``text``, before it
+    drops repeats; any count past :data:`_MAX_VARIANTS` once it is passed."""
+    total, position = 1, 0
+    tilde = _TILDE.match(text)
+    if tilde is not None:
+        given = values.get(_TILDE_VARIABLES[tilde.group(1)], ())
+        total *= 1 + _given_count(given, values, depth)
+        position = tilde.end()
+    for match in _EXPANSION.finditer(text, position):
+        braced, bare = match.group(1), match.group(2)
+        count = 0
+        if bare is not None:
+            for end in range(1, len(bare) + 1):  # each name the word may start with
+                count += _given_count(values.get(bare[:end], ()), values, depth)
+        elif (parsed := _BRACED.fullmatch(braced)) is not None:
+            count = _given_count(values.get(parsed.group(2), ()), values, depth)
+            operator = _DEFAULTING.match(parsed.group(3))
+            if operator is not None:
+                count += _forms_count(parsed.group(3)[operator.end() :], values, depth)
+        total *= 1 + min(count, _MAX_VARIANTS + 1)
+        if total > _MAX_VARIANTS:
+            break
+    return total
+
+
+def _given_count(given: Sequence[str], values: Mapping[str, list[str]], depth: int) -> int:
+    """(1.3.10) The forms :func:`_forms_count` counts for a name's values ``given``."""
+    if len(given) > _MAX_VARIANTS or depth >= _MAX_VALUE_DEPTH:
+        return len(given)
+    count = 0
+    for value in given:
+        count += _forms_count(value, values, depth + 1) if "$" in value or value[:1] == "~" else 1
+        if count > _MAX_VARIANTS:
+            break
+    return count
+
+
+#: (1.3.10) A word that is one array's expansion: ``$A``, ``${A}``, ``${A[@]}``, ``${A[1]}``,
+#: ``${A[-1]}``.
+_ARRAY_WORD = re.compile(r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)(?:\[([@*]|-?[0-9]+)\])?\})")
+
+#: (1.3.10) The elements of one literal array assignment the rules read; past them the
+#: command's values are left unread (:attr:`_Walk.operands_cut`).
+_MAX_ARRAY_ELEMENTS = 256
+
+
+def _array_forms(word: str, array_values: Mapping[str, list[list[str]]]) -> tuple[list[str], bool]:
+    """(1.3.10) The texts ``word`` takes from the literal arrays the line assigns, when it is
+    one array's expansion (:data:`_ARRAY_WORD`): every element (``[@]`` / ``[*]``), one by
+    index (``[-1]`` from the end), or the first (``$A``), each assignment read on its own;
+    [] for any other word. The second value says whether some were left unread: past
+    :data:`_MAX_VARIANTS` assignments or :data:`_MAX_ARRAY_ELEMENTS` elements, an element
+    holding ``$``, or an index of more than nine digits, which the shell reads in its own
+    integer range."""
+    match = _ARRAY_WORD.fullmatch(word)
+    name = (match.group(1) or match.group(2)) if match is not None else None
+    if match is None or name is None or name not in array_values:
+        return [], False
+    index = match.group(3)
+    assignments = array_values[name]
+    cut = len(assignments) > _MAX_VARIANTS
+    position: int | None = 0
+    if index is not None and index not in ("@", "*"):
+        digits = index.removeprefix("-")
+        position = int(index) if len(digits) <= 9 else None
+        cut = cut or position is None
+    forms: list[str] = []
+    for elements in assignments[:_MAX_VARIANTS]:
+        if len(elements) > _MAX_ARRAY_ELEMENTS:
+            cut = True
+            continue
+        if index in ("@", "*"):
+            picked = elements
+        elif position is None or -position > len(elements):
+            picked = []
+        else:
+            picked = [elements[position]] if position < len(elements) else []
+        text = " ".join(picked)
+        if "$" in text:
+            cut = True
+        elif picked and text not in forms:
+            forms.append(text)
+    return forms, cut
+
+
+def _prefixed_command(form: list[str]) -> Inner | None:
+    """(1.3.10) The command a ``$`` program's value runs through a precommand word
+    (``command``, ``builtin``, ``exec -a NAME``, ``time -p``: :func:`_after_prefixes`), as
+    its argv, or through ``eval``, as the line eval joins its words into; None when the
+    value names neither."""
+    bare, stripped = _after_prefixes(form)
+    if bare[:1] == ["eval"]:
+        return " ".join(bare[1:]) or None
+    return bare if stripped and bare else None
+
+
+class _ValuesWith(Mapping[str, list[str]]):
+    """(1.3.10) A walk's values with those assigned after a keyword added
+    (:attr:`_Walk.keyword_values`: ``then X=env``, ``{ X=env; }``), without copying them."""
+
+    def __init__(self, values: Mapping[str, list[str]], extra: list[tuple[str, str]]) -> None:
+        self._values = values
+        self._extra: dict[str, list[str]] = {}
+        for name, value in extra:
+            self._extra.setdefault(name, []).append(value)
+
+    def __getitem__(self, name: str) -> list[str]:
+        if name in self._extra:
+            return [*self._values.get(name, []), *self._extra[name]]
+        return self._values[name]
+
+    def __iter__(self) -> Iterator[str]:
+        yield from self._values
+        yield from (name for name in self._extra if name not in self._values)
+
+    def __len__(self) -> int:
+        return len(self._values) + sum(1 for name in self._extra if name not in self._values)
 
 
 def _program_values(
@@ -15899,8 +16326,9 @@ class ShellCommandPolicy:
                 modes += sorted(meant_walk.byte_readings - set(modes))  # (1.3.7)
                 _schedule_alias(modes, mode, meant_walk)  # `$'/bin//rm'`: an alias once decoded
                 decision = _worse(decision, self._judge(meant_walk, argument))
-            decision = self._known(readings, decision, argument, depth, budget, fed)
+            # (1.3.10) what a `$` program runs reads the line's stdin too (`echo x | $X db`)
             inner_fed = any(reading.stdin_fed for reading in readings)
+            decision = self._known(readings, decision, argument, depth, budget, inner_fed)
             for inner in _su_commands(readings) if decision.verdict != "deny" else []:
                 _charge(budget, inner)
                 if depth >= _MAX_DEPTH or min(budget) < 0:
@@ -15912,6 +16340,9 @@ class ShellCommandPolicy:
                     break
             return decision
         except _Unanalyzable as why:
+            unread = self._walked_unreadable_url(why, argument)
+            if unread is not None:
+                return unread
             return ShellCommandDecision(
                 "deny", argument, "", "unanalyzable", f"the command cannot be checked: {why}"
             )
@@ -15924,6 +16355,20 @@ class ShellCommandPolicy:
                 "unanalyzable",
                 "the command cannot be checked: it cannot be read",
             )
+
+    def _walked_unreadable_url(
+        self, why: _Unanalyzable, argument: str
+    ) -> ShellCommandDecision | None:
+        """(1.3.10) For a refusal met once the line's segments were walked (an interpreter's
+        readings, :meth:`_Walk._read_interpreters`), the denial :meth:`_judge` gives a URL
+        whose host no reading can judge, or None: that is the reason, which shadow mode
+        never waives (`curl http://[::1]x/; python3 $A $B $C $D -m http.server`)."""
+        if why.walk is None or self.internal_urls is None:
+            return None
+        try:
+            return self._unreadable_url(argument, self._named_hosts(why.walk))
+        except (_Unanalyzable, ValueError, TypeError, OverflowError, RecursionError, UnicodeError):
+            return None  # the line's own refusal stands
 
     def _known(
         self,
@@ -15940,7 +16385,8 @@ class ShellCommandPolicy:
         drops a keyword or a precommand word (``then $X``, ``command $X``) or decodes the
         value (``X=$'rm'``) finds what the first does not. Only the characters count
         against ``budget``: one known command per ``$X`` is the line's own length, and the
-        line is refused, never read on, past it."""
+        line is refused, never read on, past it. ``fed`` (1.3.10): whether a reading feeds
+        stdin, which each command then reads."""
         seen: set[tuple[str, ...]] = set()
         for reading in readings:
             for known in reading.known_argvs():
@@ -15982,6 +16428,16 @@ class ShellCommandPolicy:
                 return ShellCommandDecision(
                     "deny", argument, hit, rule.text, f"`{hit}` is not permitted"
                 )
+        cut = self._cut_for_a_rule(walk)
+        if cut is not None and cut[1] is None:
+            return ShellCommandDecision(
+                "deny",
+                argument,
+                cut[0],
+                "unanalyzable",
+                f"the command cannot be checked: the `$` words of `{cut[0]}` take more values"
+                " than the rules read",
+            )
         redirect = self._redirect(walk, argument)
         if redirect is not None and redirect.verdict == "deny":
             return redirect
@@ -16027,6 +16483,15 @@ class ShellCommandPolicy:
         ]
         if held and decision.verdict != "deny":
             decision = max(held, key=lambda d: _RANK[d.verdict])
+        if cut is not None and cut[1] is not None and decision.verdict == "allow":
+            # (1.3.10) only ask rules name it: the most reading every value could give
+            decision = ShellCommandDecision(
+                "ask",
+                argument,
+                cut[0],
+                cut[1].text,
+                f"`{cut[0]}` needs approval: its `$` words take more values than the rules read",
+            )
         # quantum_vulnerable="ask": at least ask, over an allow rule too.
         if quantum is not None and decision.verdict == "allow":
             return quantum
@@ -16181,8 +16646,10 @@ class ShellCommandPolicy:
                 # `*/.env`. A value the shell supplies whole (`cat $F`) is not known here.
                 variants = _with_values(candidate, walk.values, walk.arrays)
                 if variants is None:
+                    # (1.3.10) a value the shell computes is held, and the word as written
+                    # is still read: `${X%x}/.env` meets `*/.env`
                     held = True
-                    continue
+                    variants = [candidate]
                 candidates += [(variant, split or variant != candidate) for variant in variants]
         for candidate, unsure in dict.fromkeys(candidates):
             # A value put in, or a word split out of shell text, is globbed when unquoted:
@@ -16562,11 +17029,34 @@ class ShellCommandPolicy:
             )
         return None
 
+    def _cut_for_a_rule(self, walk: _Walk) -> tuple[str, _Rule | None] | None:
+        """(1.3.10) A program a deny or ask rule names, in a command whose ``$`` words take
+        more value combinations than the rules read (:attr:`_Walk.operands_cut`), with None
+        when a deny rule names it, else the first ask rule that does: a value left unread may
+        be the one a rule names. None for none."""
+        deny, ask = self._rules["deny"], self._rules["ask"]
+        asked: tuple[str, _Rule | None] | None = None
+        for argv in walk.operands_cut if deny or ask else []:
+            for word in argv:
+                program = _program(word)
+                if any(fnmatch.fnmatchcase(program, rule.words[0]) for rule in deny):
+                    return program, None
+                met = [rule for rule in ask if fnmatch.fnmatchcase(program, rule.words[0])]
+                if met and asked is None:
+                    asked = (program, met[0])
+        return asked
+
     @staticmethod
     def _first_match(rule: _Rule, walk: _Walk) -> str | None:
-        """The program of the first command in the line ``rule`` matches anywhere in."""
+        """The program of the first command in the line ``rule`` matches anywhere in, and
+        (1.3.10) of the first with the values the line gives its ``$`` words put in."""
         return next(
-            (p for c in walk.everything if (p := rule.matched_program(c)) is not None), None
+            (
+                p
+                for c in itertools.chain(walk.everything, walk.operand_forms)
+                if (p := rule.matched_program(c)) is not None
+            ),
+            None,
         )
 
     def _redirect(
@@ -16967,6 +17457,62 @@ class ShellCommandPolicy:
         return ShellCommandDecision(verdict, argument, program, rule_text, detail)
 
 
+class _InterpreterPlace(NamedTuple):
+    """(1.3.10) Where :meth:`_Walk.command` met an interpreter command, as it walks the
+    commands the command runs: the depth, the input a wrapper adds (``fed``,
+    ``extended``, ``marker``), the scope, whether it is walked beside the line, and the
+    names and starts ``find`` gives ``{}`` there; whether a command that starts it feeds
+    its stdin (``split --filter=CMD``, ``git -c core.pager=CMD``); and whether it runs in
+    a directory find goes to (``-execdir``), where what it writes is not placed."""
+
+    depth: int
+    fed: bool
+    extended: bool
+    marker: str | None
+    scope: tuple[int, ...]
+    beside: bool
+    find_named: tuple[str, ...] | None
+    find_starts: tuple[str, ...] | None
+    stdin: bool = False
+    elsewhere: bool = False
+
+
+#: (1.3.10) The characters of command text the walk of a line's readings' modules may walk,
+#: per character of the line, and at least: past them the line is refused
+#: (:meth:`_Walk._first_walk`). One walk of each reading's commands is what a line with a
+#: few interpreters needs; a value per depth of a nested module chain is quadratic.
+_MODULE_WORK = 4
+_MODULE_WORK_FLOOR = 1024
+
+
+def _drop_last(items: list[Any], item: Any) -> None:
+    """(1.3.10) Remove the last entry of ``items`` equal to ``item`` (one a walk added; a
+    sort may have moved it from the end)."""
+    for index in range(len(items) - 1, -1, -1):
+        if items[index] == item:
+            del items[index]
+            return
+
+
+#: (1.3.10) No entry, for an undo step that removes a key a walk added.
+_ABSENT = object()
+
+
+#: (1.3.10) an entry of :attr:`_Walk._interpreters`
+_Interpreted = tuple[_Interpreter, list[str], tuple[int, ...] | None, bool, int, _InterpreterPlace]
+
+#: (1.3.10) What :class:`_Walk` records of the line's shell variables, and the caches worked
+#: out from it: put back after the commands a Python module runs are walked, as a module
+#: sets no shell variable (:meth:`_Walk._walk_commands`).
+_VARIABLE_STATE = (
+    *("values", "arrays", "assigned", "assignments", "reset", "reset_all", "sure"),
+    *("read_sure", "plain_places", "assign_places", "reset_places", "reset_all_places"),
+    *("value_places", "functions", "make_risky", "body_line", "_places_sorted"),
+    "_name_lengths",
+    "keyword_values",
+)
+
+
 @dataclass
 class _Walk:
     """Every command a line runs (wrappers and what they launch), the innermost ones, and
@@ -17104,13 +17650,61 @@ class _Walk:
     _places_sorted: bool = field(default=False, repr=False)
     _name_lengths: list[int] | None = field(default=None, repr=False)
     _may_set: frozenset[str] | None = field(default=None, repr=False)
+    _values_with: _ValuesWith | None = field(default=None, repr=False)  # (1.3.10)
+    _operand_seen: set[tuple[str, ...]] = field(default_factory=set, repr=False)
+    _operand_work: int | None = field(default=None, repr=False)
     #: (1.3.3) the interpreters' commands with a ``$`` word, read again once the line is
     #: walked (:meth:`_interpreter_values_again`)
     #: each interpreter command with a ``$`` word: its reader, words, place, whether it is
-    #: plain, and the ``id`` of the words :attr:`everything` holds for it (1.3.4)
-    _interpreters: list[tuple[_Interpreter, list[str], tuple[int, ...] | None, bool, int]] = field(
+    #: plain, and the ``id`` of the words :attr:`everything` holds for it (1.3.4), and
+    #: (1.3.10) where the walk met it
+    _interpreters: list[_Interpreted] = field(default_factory=list, repr=False)
+    #: (1.3.10) the readings of those words that run a module, with where the interpreter
+    #: sits, for :meth:`_walk_readings`; and the commands walked at each place so far
+    _readings: list[tuple[_InterpreterPlace, tuple[int, ...] | None, _ModuleReading]] = field(
         default_factory=list, repr=False
     )
+    _walked: set[tuple[object, ...]] = field(default_factory=set, repr=False)
+    #: (1.3.10) while the commands a reading's module runs are walked (:meth:`command`):
+    #: each command walked with the walk as it began it, by its words and place, with the
+    #: least depth it was walked at and how much deeper it went; whether the walk is still
+    #: as it began this module's commands (no variable recorded, no text tokenized); how
+    #: often text was tokenized; the walk's variables as it began the round; the deepest
+    #: command; the characters of command text still to walk; and the length of the line
+    _module_walk: bool = field(default=False, repr=False)
+    _module_walked: dict[tuple[object, ...], tuple[int, int]] = field(
+        default_factory=dict, repr=False
+    )
+    _module_clean: bool = field(default=False, repr=False)
+    _module_texts: int = field(default=0, repr=False)
+    _module_mark: tuple[object, ...] = field(default=(), repr=False)
+    _module_deepest: int = field(default=0, repr=False)
+    _module_work: int = field(default=0, repr=False)
+    _line_length: int = field(default=0, repr=False)
+    #: (1.3.10) while a find action that runs elsewhere (``-execdir``) is walked
+    _elsewhere: bool = field(default=False, repr=False)
+    #: (1.3.10) while a command an option or a pager variable starts is walked, or what it
+    #: runs: the program that starts it feeds its stdin
+    _fed_stdin: bool = field(default=False, repr=False)
+    #: (1.3.10) each command with the values the line gives its ``$`` words put in
+    #: (:func:`_operand_values`): a deny rule reads them as it reads the command
+    #: (``X=-R; chmod $X 777 /tmp/x``)
+    operand_forms: list[list[str]] = field(default_factory=list)
+    #: (1.3.10) the commands whose ``$`` words take more value combinations than
+    #: :func:`_operand_values` puts in: refused where a deny or ask rule names their program
+    operands_cut: list[list[str]] = field(default_factory=list)
+    #: (1.3.10) each literal array the line assigns, by name (:func:`_array_elements`)
+    array_values: dict[str, list[list[str]]] = field(default_factory=dict)
+    #: (1.3.10) the first refusal such an interpreter meets: :meth:`of` raises it once the
+    #: line is walked (:meth:`_defer`)
+    _deferred: _Unanalyzable | None = field(default=None, repr=False)
+    #: (1.3.10) undo steps for :data:`_VARIABLE_STATE` while :meth:`_mark` has one open
+    _journal: list[Callable[[], object]] | None = field(default=None, repr=False)
+    _journal_depth: int = field(default=0, repr=False)
+    #: (1.3.10) in a reading that drops keywords and precommand words, the values the words
+    #: after them assign (``{ X=-e1``, ``then M=-m``): an interpreter's readings read them
+    #: (:meth:`_line_values`), as the first reading does from the words with the keywords
+    keyword_values: list[tuple[str, str]] = field(default_factory=list)
     #: (1.3.4) the functions the lines the walk scanned define (:attr:`_Line.functions`)
     functions: set[str] = field(default_factory=set)
     #: (1.3.4) The variables each command has the shell evaluate again
@@ -17164,11 +17758,20 @@ class _Walk:
             return self._known
         found: list[list[str]] = []
         seen: set[tuple[str, ...]] = set()
+        keyword: dict[str, list[str]] = {}  # (1.3.10) `{ X=cp; }; $X a .git/hooks/x`
+        for name, value in self.keyword_values:
+            if "$" not in value and "`" not in value:
+                keyword.setdefault(name, []).append(value)
         for argv, at in zip(self.everything, self.everything_at, strict=True):
             word = argv[0] if argv else ""
             if "$" not in word:
                 continue
-            for form in self._known_forms(word, at):
+            forms = self._known_forms(word, at)
+            named = _ARRAY_WORD.fullmatch(word) if keyword else None
+            if named is not None and named.group(3) is None:
+                given = keyword.get(named.group(1) or named.group(2) or "", [])
+                forms = [*forms, *(value for value in given if value not in forms)]
+            for form in forms:
                 split = form.split()
                 for words in ([form], split) if len(split) > 1 else ([form],):
                     command = [*words, *argv[1:]]
@@ -17224,8 +17827,10 @@ class _Walk:
         word holds another one. A bare name reads as :func:`_expansion_values` does:
         ``$Xm`` (``$X'm'``) may be ``X``'s value then ``m``, and each sure name that is a
         prefix of it counts; an unsure one is skipped. At most :data:`_MAX_KNOWN_FORMS`."""
-        if self._name_lengths is None:
-            self._name_lengths = sorted({len(name) for name in self.values})
+        lengths = self._name_lengths
+        if lengths is None:
+            lengths = sorted({len(name) for name in self.values})
+            self._flag("_name_lengths", lengths)
         choices: list[list[str]] = []
         position = 0
         for match in _EXPANSION.finditer(word):
@@ -17233,7 +17838,7 @@ class _Walk:
             braced, bare = match.group(1), match.group(2)
             given: list[str] = []
             if bare is not None:
-                for length in self._name_lengths:
+                for length in lengths:
                     if length > len(bare):
                         break
                     key = bare[:length]
@@ -17285,7 +17890,7 @@ class _Walk:
                 places.sort()
             for entries in self.value_places.values():
                 entries.sort()
-            self._places_sorted = True
+            self._flag("_places_sorted", True)
 
     def set_before(self, name: str, at: tuple[int, ...] | None) -> bool:
         """Whether ``$name`` at ``at`` surely holds a value the line gave it (1.3.0)."""
@@ -17351,21 +17956,46 @@ class _Walk:
         walk.stdin_fed = stdin_fed
         walk.lenient_vars = lenient_vars
         if isinstance(command, str):
+            walk._line_length = len(command)
             segments = _segments(command, walk)
         elif isinstance(command, list | tuple) and all(isinstance(a, str) for a in command):
+            walk._line_length = _length(list(command))
             segments = [list(command)]
         else:
             raise _Unanalyzable(f"it is a {type(command).__name__}, not text or an argv list")
         if not any(_command_words(segment) for segment in segments):
             raise _Unanalyzable("it is empty")
+        first: _Unanalyzable | None = None
         for segment in segments:
-            walk.command(segment, 0)
-        if walk.links:
-            _refuse_descriptor_links(walk)
-        walk._interpreter_values_again()
-        walk._interpreter_run_time_words()
-        walk._refuse_re_evaluated()
-        walk._hold_shifting_words()
+            # (1.3.10) a segment refused leaves the rest walked, for the hosts they name: a
+            # URL whose host no reading can judge stays the reason, which shadow mode never
+            # waives (`python3 -c 1; curl http://[::1]x/`); the first refusal is raised, and
+            # a shape a reader did not expect is one
+            try:
+                walk.command(segment, 0)
+            except _Unanalyzable as why:
+                first = first or walk._deferred or why
+            except _READER_ERRORS:
+                first = first or walk._deferred or _Unanalyzable("it cannot be read")
+        if first is not None:
+            first.walk = walk
+            raise first
+        try:
+            walk._raise_deferred()
+            if walk.links:
+                _refuse_descriptor_links(walk)
+            walk._read_interpreters()
+            walk._raise_deferred()
+            walk._refuse_re_evaluated()
+            walk._hold_shifting_words()
+        except _Unanalyzable as why:
+            # (1.3.10) every segment was walked: the hosts they name are read for the reason
+            why.walk = walk
+            raise
+        except _READER_ERRORS as exc:
+            unread = _Unanalyzable("it cannot be read")
+            unread.walk = walk
+            raise unread from exc
         return walk
 
     def _hold_shifting_words(self) -> None:
@@ -17410,24 +18040,369 @@ class _Walk:
                 named, values, operand_time, self.arrays, owner=owner, plain=plain
             )
 
-    def _interpreter_values_again(self) -> None:
+    def _read_interpreters(self) -> None:
+        """(1.3.10) Read each interpreter's ``$`` words again once the whole line is walked
+        (:meth:`_interpreter_values_again`, :meth:`_interpreter_run_time_words`), then walk
+        the commands each reading's modules run where the interpreter sits
+        (:meth:`_walk_readings`); an interpreter those commands hold is read the same way.
+        Links they make are read as the line's are (:func:`_refuse_descriptor_links`)."""
+        links, commands = len(self.links), len(self.everything)
+        budget = [2 * _MAX_VARIANTS * (1 + len(self._interpreters))]
+        self._module_work = _MODULE_WORK * self._line_length + _MODULE_WORK_FLOOR
+        start = 0
+        values: dict[str, list[str]] | None = None
+        while start < len(self._interpreters):
+            entries = self._interpreters[start:]
+            start = len(self._interpreters)
+            self._interpreter_values_again(entries)
+            values = self._interpreter_run_time_words(entries)
+            self._module_mark = self._variable_mark()
+            self._walk_readings(budget)
+        if values is not None:
+            # once, with every interpreter: per round it was quadratic in a nested chain
+            self._hold_valued_globs(values)
+        if self.links and (len(self.links) > links or len(self.everything) > commands):
+            _refuse_descriptor_links(self)
+
+    def _walk_readings(self, budget: list[int]) -> None:
+        """(1.3.10) Walk the commands each reading of an interpreter's words runs
+        (:func:`_interpreter_values`, :func:`_read_unset`) where the interpreter sits, as
+        :meth:`command` walks those of the words as written: in the directory the line has
+        changed to there, with the values it gives and the stdin it feeds; and record where
+        the module writes (:func:`_python_module_writes`). Each set of commands is walked
+        once per place; past ``budget`` sets the line is refused, as what is left would go
+        unread."""
+        while self._readings:
+            pending, self._readings = self._readings, []
+            for place, at, reading in pending:
+                words = None if reading.commands else tuple(reading.words)
+                key = (place, at, _commands_key(reading.commands), words)
+                if key in self._walked:
+                    continue
+                self._walked.add(key)
+                budget[0] -= 1
+                if budget[0] < 0:
+                    raise _Unanalyzable("its readings run more modules than the policy reads")
+                program = _program(reading.words[0])
+                self.writes += [
+                    _Write(
+                        found.option,
+                        found.target,
+                        program,
+                        at,
+                        writer=True,
+                        directory=found.directory,
+                        late=True,
+                        elsewhere=place.elsewhere,
+                    )
+                    for found in _python_module_writes(reading.words, place.extended)
+                ]
+                self._walk_commands(place, at, reading.commands)
+
+    def _walk_commands(
+        self, place: _InterpreterPlace, at: tuple[int, ...] | None, commands: list[Inner]
+    ) -> None:
+        """(1.3.10) Walk ``commands`` as :meth:`command` walks what an interpreter at
+        ``place`` runs. A Python module sets no shell variable, so what the walk records of
+        the line's variables (:data:`_VARIABLE_STATE`) is put back as it was: ``python3
+        $NOPE -m mapfile X && cat $X/.env`` still reads ``$X/.env`` as written. A command
+        walked already at that place, here or nearer the line, is not walked again
+        (:meth:`_walked_already`)."""
+        named, starts = self.find_named, self.find_starts
+        walking, stdin, away = self._module_walk, self._fed_stdin, self._elsewhere
+        written = len(self.writes)
+        mark: int | None = None
+        first: _Unanalyzable | None = None
+        try:
+            self.find_named, self.find_starts = place.find_named, place.find_starts
+            self._module_walk, self._module_clean = True, True
+            self._fed_stdin, self._elsewhere = place.stdin, place.elsewhere
+            context = (place.fed, place.extended, place.marker, at, place.scope, place.beside)
+            if all(
+                isinstance(item, list) and self._walked_already(item, place.depth + 1, context)
+                for item in commands
+            ):  # each walked already: a walk that records no variable leaves them as they were
+                return
+            mark = self._mark()
+            for item in commands:
+                try:
+                    self._walk_item(item, (place.depth + 1, *context))
+                except _Unanalyzable as why:
+                    first = first or why
+        finally:
+            self.find_named, self.find_starts = named, starts
+            self._module_walk, self._module_clean = walking, False
+            self._fed_stdin, self._elsewhere = stdin, away
+            if place.elsewhere:  # (1.3.10) run where find goes: what it writes is not placed
+                self.writes[written:] = [
+                    replace(write, elsewhere=True) for write in self.writes[written:]
+                ]
+            if mark is not None:
+                self._put_back(mark)
+        if first is not None:
+            raise first
+
+    def _walk_item(
+        self,
+        item: Inner,
+        walking: tuple[int, bool, bool, str | None, tuple[int, ...] | None, tuple[int, ...], bool],
+        placed: tuple[tuple[int, ...], bool, tuple[int, ...]] | None = None,
+        *,
+        fed_stdin: bool = False,
+        elsewhere: bool = False,
+        child: bool = False,
+    ) -> None:
+        """(1.3.10) Walk what a command runs, a line or an argv, with :meth:`command`'s
+        ``walking`` arguments (depth, fed, extended, marker, place, scope, beside). Every
+        command of a line is walked, a refusal leaving the rest walked for the hosts they
+        name (a URL whose host no reading can judge stays the reason, which shadow mode never
+        waives); the first is raised after. What a ``child`` process runs sets none of the
+        line's variables: what the walk records of them, the line's scan included, is put
+        back."""
+        depth, fed, extended, marker, at, scope, beside = walking
+        if isinstance(item, str) and marker and marker in item:
+            raise _Unanalyzable("the line its shell runs holds the input find or xargs puts in it")
+        away, stdin = self._elsewhere, self._fed_stdin
+        mark = self._mark() if child else None
+        first: _Unanalyzable | None = None
+        try:
+            pieces = _segments(item, self, placed, beside) if isinstance(item, str) else [item]
+            if isinstance(item, str):
+                self._tokenized()
+            start = len(self.writes)
+            self._elsewhere, self._fed_stdin = away or elsewhere, stdin or fed_stdin
+            for segment in pieces:
+                try:
+                    self.command(segment, depth, fed, extended, marker, at, scope, beside)
+                except _Unanalyzable as why:
+                    first = first or why
+                except _READER_ERRORS:
+                    first = first or _Unanalyzable("it cannot be read")
+            if elsewhere:
+                self.writes[start:] = [
+                    replace(write, elsewhere=True) for write in self.writes[start:]
+                ]
+        finally:
+            self._elsewhere, self._fed_stdin = away, stdin
+            if mark is not None:
+                self._put_back(mark)
+        if first is not None:
+            raise first
+
+    def _variable_mark(self) -> tuple[object, ...]:
+        """(1.3.10) The size of what the walk records of the line's variables
+        (:data:`_VARIABLE_STATE`): each grows only, between the points it is put back, so an
+        equal mark is the same record."""
+        sizes: list[object] = [self.reset_all, self.make_risky, self.body_line]
+        for name in _VARIABLE_STATE:
+            value = getattr(self, name)
+            if isinstance(value, dict):
+                sizes += [len(value), sum(len(item) for item in value.values())]
+            elif isinstance(value, list | set):
+                sizes.append(len(value))
+        return tuple(sizes)
+
+    def _tokenized(self) -> None:
+        """(1.3.10) Text was tokenized while a module's commands are walked: what the walk
+        records of words (``$`` words, globs, functions, arrays) may have grown, so no
+        command walked before is taken as walked again (:meth:`_walked_already`)."""
+        if self._module_walk:
+            self._module_texts += 1
+            self._module_clean = False
+
+    def _mark(self) -> int:
+        """(1.3.10) Start recording what the walk does to the line's variables
+        (:data:`_VARIABLE_STATE`), for :meth:`_put_back`: commands a program runs set none."""
+        if self._journal is None:
+            self._journal = []
+        self._journal_depth += 1
+        return len(self._journal)
+
+    def _put_back(self, mark: int) -> None:
+        """(1.3.10) Undo, newest first, each change to :data:`_VARIABLE_STATE` since ``mark``:
+        work as large as the changes, where a copy of the whole state per reading grew with
+        the line twice over."""
+        journal = self._journal
+        if journal is None:
+            return
+        changed = len(journal) > mark
+        while len(journal) > mark:
+            journal.pop()()
+        self._journal_depth -= 1
+        if not self._journal_depth:
+            self._journal = None
+        if changed:
+            self._may_set = self._values_with = None
+
+    def _add_operand_forms(self, argv: list[str], forms: list[list[str]], cut: bool) -> None:
+        """(1.3.10) Keep each form of ``argv`` with its ``$`` words' values put in
+        (:func:`_operand_values`) for the deny and ask rules, once, its characters spent from
+        the line's budget (as :func:`_budget` gives the commands judged on their own); past
+        it, or with values left unread (``cut``), the command is a cut
+        (:attr:`operands_cut`): refused where a rule names its program."""
+        if self._operand_work is None:
+            self._operand_work = max(
+                _SEPARATE_TEXT_FLOOR, _SEPARATE_TEXT_FACTOR * self._line_length
+            )
+        for form in forms:
+            key = tuple(form)
+            if key in self._operand_seen:
+                continue
+            self._operand_work -= _length(form) + len(form)
+            if self._operand_work < 0:
+                cut = True
+                break
+            self._operand_seen.add(key)
+            self.operand_forms.append(form)
+        if cut:
+            self.operands_cut.append(argv)
+
+    def _marker_may_be_option(self) -> bool:
+        """(1.3.10) Whether what find or xargs puts in place of its marker may start with
+        ``-``: xargs' input always. find's paths start with where it looks, which may: BSD's
+        ``find -f -c`` starts at ``-c``, and a start the shell decides (``D=-c; find -f
+        "$D"``, a glob) may be any. Under ``-execdir`` and ``-okdir`` BSD find passes the
+        bare name, so any name may, unless every name test of the action's chain gives one
+        that starts with a character no option does (:func:`_names_no_option`)."""
+        if self.find_starts is None:
+            return True
+        if any(
+            _expression_start(start) or start[:1] in _DECIDED_START for start in self.find_starts
+        ):
+            return True
+        return self._elsewhere and not _names_no_option(self.find_named)
+
+    def _given_values(self) -> Mapping[str, list[str]]:
+        """(1.3.10) The values the line gives its variables, with those assigned after a
+        keyword (:attr:`keyword_values`); their map is built once while they stay the same,
+        where one per command made a long line quadratic."""
+        if not self.keyword_values:
+            return self.values
+        if self._values_with is None:
+            self._values_with = _ValuesWith(self.values, self.keyword_values)
+        return self._values_with
+
+    def _note(self, undo: Callable[[], object]) -> None:
+        if self._journal is not None:
+            self._journal.append(undo)
+
+    def _add_to(self, target: set[str], names: Iterable[str]) -> None:
+        new = [name for name in dict.fromkeys(names) if name not in target]
+        if new:
+            target.update(new)
+            self._note(lambda: target.difference_update(new))
+
+    def _append_to(self, target: list[Any], item: Any) -> None:
+        target.append(item)
+        self._note(lambda: _drop_last(target, item))
+
+    def _extend(self, target: list[Any], items: list[Any]) -> None:
+        """Add to a list nothing reorders (``assignments``, ``keyword_values``)."""
+        if items:
+            size = len(target)
+            target.extend(items)
+            self._note(lambda: target.__delitem__(slice(size, None)))
+
+    def _entry(self, target: dict[Any, Any], key: Any, default: Any) -> Any:
+        if key in target:
+            return target[key]
+        target[key] = default
+        self._note(lambda: target.pop(key, None))
+        return default
+
+    def _put(self, target: dict[Any, Any], key: Any, value: Any) -> None:
+        old = target.get(key, _ABSENT)
+        target[key] = value
+        if old is _ABSENT:
+            self._note(lambda: target.pop(key, None))
+        else:
+            self._note(lambda: target.__setitem__(key, old))
+
+    def _flag(self, name: str, value: object) -> None:
+        old = getattr(self, name)
+        if old == value:
+            return
+        setattr(self, name, value)
+        self._note(lambda: setattr(self, name, old))
+
+    def _defer(self, why: _Unanalyzable) -> None:
+        """(1.3.10) Keep the first refusal an interpreter named by a path or another spelling
+        of Python's name meets (in its words, its readings or what it runs) and walk on:
+        :meth:`of` raises it once the line is walked, so a URL whose host no reading can
+        judge, anywhere in the line, stays the reason, which shadow mode never waives, as it
+        was while such a program was read as no interpreter."""
+        if self._deferred is None:
+            self._deferred = why
+
+    def _raise_deferred(self) -> None:
+        """(1.3.10) Raise the refusal :meth:`_defer` kept, with this walk for its hosts."""
+        if self._deferred is not None:
+            self._deferred.walk = self
+            raise self._deferred
+
+    def _module_key(self, argv: list[str], context: tuple[object, ...]) -> tuple[object, ...]:
+        """(1.3.10) A command :meth:`command` walks, by its words, its place and the walk
+        as it begins it."""
+        segment = (
+            (argv.at, argv.plain, argv.scope, argv.loose, argv.body_line)
+            if isinstance(argv, _Segment)
+            else None
+        )
+        return (
+            tuple(argv),
+            segment,
+            context,
+            self.find_named,
+            self.find_starts,
+            self._elsewhere,
+            self._fed_stdin,
+            self._module_texts,
+            self._module_mark,
+        )
+
+    def _walked_already(self, argv: list[str], depth: int, context: tuple[object, ...]) -> bool:
+        """(1.3.10) Whether ``argv`` was walked already, while a module's commands are
+        walked, at ``depth`` or nearer the line, with the walk as it is now: everything it
+        records is recorded then. Raises where walking it here would nest too deep; else
+        counts how deep that walk reached from here."""
+        if not (self._module_walk and self._module_clean):
+            return False
+        seen = self._module_walked.get(self._module_key(argv, context))
+        if seen is None or seen[0] > depth:
+            return False
+        if depth + seen[1] > _MAX_DEPTH:
+            raise _Unanalyzable("its wrappers nest too deep")
+        # (1.3.10) the skipped walk's reach counts as this one's, for the walks around it
+        self._module_deepest = max(self._module_deepest, depth + seen[1])
+        return True
+
+    def _interpreter_values_again(self, entries: list[_Interpreted]) -> None:
         """Read each interpreter's ``$`` words again once the whole line is walked (1.3.3),
         with the values of every assignment in it: those after compound words and prefixes
         too (``{ X=-e1; }``, ``then X=-e1``, ``f() { local X=-e1; ...}``), which the walk
         records by name only (:meth:`may_set`), a plain ``${X:=-e1}``'s, and those after
-        the command (a loop runs them first). Raises as :func:`_interpreter_values` does."""
-        if not self._interpreters:
+        the command (a loop runs them first). Raises as :func:`_interpreter_values` does.
+        Since 1.3.10 only ``entries``, and the readings that run a module are kept for
+        :meth:`_walk_readings`."""
+        if not entries:
             return
         values, added = self._line_values()
         if added:
-            for reader, argv, _at, _plain, _owner in self._interpreters:
-                _interpreter_values(reader, argv, values, self.arrays)
+            for reader, argv, at, _plain, _owner, place in entries:
+                found = _interpreter_values(reader, argv, values, self.arrays)
+                self._readings += [(place, at, reading) for reading in found]
 
     def _line_values(self) -> tuple[dict[str, list[str]], bool]:
         """The values the line gives its variables, with those :meth:`_interpreter_values_again`
-        adds, and whether it added any."""
+        adds, and whether it added any. (1.3.10) In a reading that drops keywords, with the
+        values the words after them assign (:attr:`keyword_values`)."""
         values = {name: list(given) for name, given in self.values.items()}
         added = False
+        for name, value in self.keyword_values:
+            given = values.setdefault(name, [])
+            if value not in given:
+                given.append(value)
+                added = True
         for argv in self.everything:
             index = 0
             while index < len(argv) and (
@@ -17449,15 +18424,19 @@ class _Walk:
                     added = True
         return values, added
 
-    def _interpreter_run_time_words(self) -> None:
+    def _interpreter_run_time_words(
+        self, entries: list[_Interpreted]
+    ) -> dict[str, list[str]] | None:
         """(1.3.4) Refuse what the shell gives an interpreter's option words when it runs
         from words the line holds, and read them in every text the shell may make of them
         (:func:`_refuse_run_time_options`), once the whole line is walked; then hold a glob
         any value the line gives may put among its options (:meth:`_hold_valued_globs`). An
         element a line assigns, a loop's words and a literal here-string a ``read`` takes
-        are read as values (:func:`_interpreter_values`)."""
-        if not self._interpreters:
-            return
+        are read as values (:func:`_interpreter_values`). Since 1.3.10 only ``entries``,
+        the readings that run a module are kept for :meth:`_walk_readings`, and the values
+        read are returned for :meth:`_read_interpreters` to hold globs with, once."""
+        if not entries:
+            return None
         run_time, fed = self._run_time()
         values, added = self._line_values()
         for name, value in fed:
@@ -17466,12 +18445,11 @@ class _Walk:
                 given.append(value)
                 added = True
         order = {name: index for index, name in enumerate(values)}
-        for reader, argv, at, plain, owner in self._interpreters:
+        for reader, argv, at, plain, owner, place in entries:
             local = _reachable_values(argv, values, order)
-            if added:
-                _interpreter_values(reader, argv, local, self.arrays)
+            found = _interpreter_values(reader, argv, local, self.arrays) if added else []
             sure = _SureNames(self, local, at)
-            _refuse_run_time_options(
+            found += _refuse_run_time_options(
                 reader,
                 argv,
                 local,
@@ -17479,9 +18457,10 @@ class _Walk:
                 owner=owner,
                 sure=sure,
                 plain=plain,
-                stdin_fed=self.stdin_fed,
+                stdin_fed=self.stdin_fed or place.stdin,
             )
-        self._hold_valued_globs(values)
+            self._readings += [(place, at, reading) for reading in found]
+        return values
 
     def _hold_valued_globs(self, values: dict[str, list[str]]) -> None:
         """(1.3.4) Hold each glob a value may put among an interpreter's options
@@ -17489,7 +18468,7 @@ class _Walk:
         assigned, the defaults its own words give (``${X:-*.js}``) and values followed
         through others (``X=*.js; Y=$X``), to :data:`_MAX_VALUE_DEPTH`."""
         every = {name: list(given) for name, given in values.items()}
-        for _reader, argv, _at, _plain, _owner in self._interpreters:
+        for _reader, argv, _at, _plain, _owner, _place in self._interpreters:
             for word in argv[1:]:
                 for match in _RUN_TIME_EXPANSION.finditer(word):
                     name, rest = match.group(4), match.group(5) or ""
@@ -17507,7 +18486,7 @@ class _Walk:
                             followed = True
             if not followed:
                 break
-        for _reader, argv, at, _plain, _owner in self._interpreters:
+        for _reader, argv, at, _plain, _owner, _place in self._interpreters:
             program = _program(argv[0])
             for glob in _valued_globs(argv, every, self.globbed):
                 if (program, glob, at, False) not in self.planted:
@@ -17589,9 +18568,9 @@ class _Walk:
                 elif at is not None and at in self.plain_places:
                     scope = self.plain_places[at]
                     for name in setter:
-                        earliest = self.read_sure.setdefault(name, {})
+                        earliest = self._entry(self.read_sure, name, {})
                         if scope not in earliest or at < earliest[scope]:
-                            earliest[scope] = at
+                            self._put(earliest, scope, at)
             else:
                 names |= setter
         argvs += [(argv, 0) for argv in self.called]
@@ -17625,44 +18604,84 @@ class _Walk:
         """Walk one command. ``marker`` is the text ``find -exec`` (``{}``) or ``xargs -I``
         puts its input in place of, inherited by what the command runs (1.2.1): a shell
         line holding it is decided by that input, so it is refused. ``at`` is where the
-        command sits: a :class:`_Segment`'s own, else the command that runs it."""
+        command sits: a :class:`_Segment`'s own, else the command that runs it.
+
+        (1.3.10) While a module's commands are walked, a command walked already with the
+        walk as it is now, at this depth or nearer the line, is not walked again
+        (:meth:`_walked_already`), and each walk spends the command's characters from
+        :attr:`_module_work`: past it the line is refused, as the readings left would go
+        unread (``X=v1; ...; X=v31; python3 -m python3 ... $X`` walks the chain once per
+        value and depth)."""
+        if not self._module_walk:
+            self._command(argv, depth, fed, extended, marker, at, scope, beside_walk)
+            return
+        context = (fed, extended, marker, at, scope, beside_walk)
+        if self._walked_already(argv, depth, context):
+            return
+        key = self._module_key(argv, context) if self._module_clean else None
+        self._module_work -= _length(argv) + 1
+        if self._module_work < 0:
+            raise _Unanalyzable("its readings run more modules than the policy reads")
+        deepest, self._module_deepest = self._module_deepest, depth
+        try:
+            self._command(argv, depth, fed, extended, marker, at, scope, beside_walk)
+            reached = self._module_deepest
+        finally:
+            self._module_deepest = max(deepest, self._module_deepest)
+        if key is not None and self._module_clean:
+            self._module_walked[key] = (depth, reached - depth)
+
+    def _command(
+        self,
+        argv: list[str],
+        depth: int,
+        fed: bool,
+        extended: bool,
+        marker: str | None,
+        at: tuple[int, ...] | None,
+        scope: tuple[int, ...],
+        beside_walk: bool,
+    ) -> None:
+        """:meth:`command`'s walk of one command."""
         if depth > _MAX_DEPTH:
             raise _Unanalyzable("its wrappers nest too deep")
+        self._module_deepest = max(self._module_deepest, depth)
         plain = loose = False
         if isinstance(argv, _Segment):
             at, plain, scope, loose = argv.at, argv.plain, argv.scope, argv.loose
         if loose and at is not None and not (isinstance(argv, _Segment) and argv.body_line):
-            self.plain_places[at] = scope  # (1.3.4) a here-string ends no plain command here
+            self._put(self.plain_places, at, scope)  # (1.3.4) a here-string ends no plain command
         if plain and at is not None:
             for name in _sure_names(argv):
-                earliest = self.sure.setdefault(name, {})
+                earliest = self._entry(self.sure, name, {})
                 if scope not in earliest or at < earliest[scope]:
-                    earliest[scope] = at
+                    self._put(earliest, scope, at)
         if loose and at is not None:
             for name in _sure_names(argv):
-                self.assign_places.setdefault((name, scope), []).append(at)
+                self._append_to(self._entry(self.assign_places, (name, scope), []), at)
         launched: list[Inner] = []  # what PAGER= and the like name, then what options run
         own_lines: list[Inner] = []  # (1.2.1) what the program itself runs, of `launched`
-        self.assigned.update(_assigned_names(argv))
-        self.assignments += _assignments(argv)
+        self._add_to(self.assigned, _assigned_names(argv))
+        self._extend(self.assignments, _assignments(argv))
         if isinstance(argv, _Segment) and argv.body_line:
-            self.body_line = True
+            self._flag("body_line", True)
         bodies = _keyword_bodies(argv)
         compound = [pair for body in bodies for pair in _compound_values(body)]
         for name, value in _assignments(argv) + _loop_values(argv) + compound:
-            given = self.values.setdefault(name, [])
+            given = self._entry(self.values, name, [])
             if value not in given:
-                given.append(value)
-                self.make_risky = self.make_risky or _make_value_runs(value)
+                self._append_to(given, value)
+                if _make_value_runs(value):
+                    self._flag("make_risky", True)
             if at is not None:
-                self.value_places.setdefault(name, []).append((at, value))
+                self._append_to(self._entry(self.value_places, name, []), (at, value))
         # (1.2.1) in text only 1.2.1 walks, an unread variable is unsure, never an array:
         # an array hides a `${F:-WORD}` default that main read
         unread = _unread_variables(argv)
         if beside_walk:
-            self.reset |= unread
+            self._add_to(self.reset, unread)
         else:
-            self.arrays |= unread
+            self._add_to(self.arrays, unread)
         resets = _reset_variables(argv) | _expansion_assignments(argv)
         arithmetic: set[str] = set()
         for body in bodies:  # (1.3.4) `function f { CMD`, `coproc C { CMD`, `repeat 1 CMD`
@@ -17684,26 +18703,45 @@ class _Walk:
         resets |= arithmetic
         _refuse_set_otherwise(argv, unread | resets)
         if _EVERY_VARIABLE in resets:
-            self.reset_all = True
+            self._flag("reset_all", True)
             if loose and at is not None:
-                self.reset_all_places.setdefault(scope, []).append(at)
-        self.reset |= resets
+                self._append_to(self._entry(self.reset_all_places, scope, []), at)
+        self._add_to(self.reset, resets)
         if loose and at is not None:
             for name in unread | resets:
-                self.reset_places.setdefault((name, scope), []).append(at)
+                self._append_to(self._entry(self.reset_places, (name, scope), []), at)
         for name in _unset_names(argv):
-            given = self.values.setdefault(name, [])
+            given = self._entry(self.values, name, [])
             if "" not in given:
-                given.append("")
+                self._append_to(given, "")
         for index, word in enumerate(argv[:-1]):  # (1.3.4) `function f {`: f's name
             if word not in _COMMAND_PREFIXES:
                 break
             if word == "function":
-                self.functions |= _function_keyword_names(argv[index + 1 :])
+                self._add_to(self.functions, _function_keyword_names(argv[index + 1 :]))
+        if self._module_clean and (
+            ((loose or plain) and at is not None)
+            or (isinstance(argv, _Segment) and argv.body_line)
+            or compound
+            or unread
+            or resets
+            or "function" in argv
+            or _assigned_names(argv)
+            or _assignments(argv)
+            or _loop_values(argv)
+            or _unset_names(argv)
+        ):
+            self._module_clean = False  # (1.3.10) it recorded a variable
         argv = _command_words(argv, launched, lenient=self.lenient_vars)
         if self.decode:
             undecoded = argv
-            argv = _without_prefixes(argv, launched)
+            rest, stripped = _after_prefixes(argv)
+            argv = _command_words(rest, launched) if stripped else rest
+            after_keyword = _assignments(rest) if stripped else []
+            if after_keyword:  # (1.3.10) `{ X=-e1; }`, `then M=-m`: what follows a keyword
+                self._extend(self.keyword_values, after_keyword)
+                self._values_with = None
+                self._module_clean = False
             # (1.3.4) `exec -p`, where `exec` is a function: a prefix this reading drops
             dropped = undecoded[: len(undecoded) - len(argv)]
             if dropped[:1] != ["function"] and self.functions & {
@@ -17714,9 +18752,13 @@ class _Walk:
             # a system directory's program spelled another way, read as that file (1.2.1)
             argv = [_aliased_program(word) or word for word in argv]
         inner: list[Inner] = []
+        valued: list[Inner] = []  # (1.3.10) what a `$` program's wrapper value runs here
+        prefixed: list[Inner] = []  # (1.3.10) and what its eval or precommand value runs
+        named_inner: list[Inner] = []  # (1.3.10) what a path-named interpreter runs
         feeds, appends = fed, extended
         program = ""
         new_reader = False
+        feeds_launched = False  # (1.3.10) the program feeds what an option starts its stdin
         if argv:
             raw = argv
             self.raw.append(raw)
@@ -17741,7 +18783,8 @@ class _Walk:
                 or program in _READ_AS_BEFORE
                 or _tool_name(argv[0]) in _READ_AS_BEFORE
             )
-            if not (program in _WALKED_BESIDE or other_shell or runner):
+            feeds_launched = not (program in _WALKED_BESIDE or other_shell or runner)
+            if feeds_launched:
                 # (1.3.1) a command an option or a PAGER= starts reads what the program
                 # feeds it: `sort --compress-program=sqlite3`, `PAGER=sqlite3 git log`
                 for item in launched:
@@ -17775,9 +18818,10 @@ class _Walk:
             ):
                 # (1.2.1) text that may set any variable: a sourced file, or eval of a
                 # value the shell expands (`eval "$G"`; eval's own quoted text is walked)
-                self.reset_all = True
+                self._flag("reset_all", True)
+                self._module_clean = False
                 if loose and at is not None:
-                    self.reset_all_places.setdefault(scope, []).append(at)
+                    self._append_to(self._entry(self.reset_all_places, scope, []), at)
             new_reader = program in _NEW_READERS or other_shell or runner
             self.writes += [_Write(option, target, program) for option, target in found.writes]
             self.writes += [
@@ -17787,10 +18831,15 @@ class _Walk:
             # (1.3.2) where a writer writes in its own arguments: `cp x .git/hooks/pre-commit`,
             # and through each program a `$` word may be (`X=cp; cd .git/hooks && $X a b`)
             braced = _braced_argvs(argv, self.globbed)
+            given_values = self._given_values()  # (1.3.10) `{ X=-R; }; chmod $X ...`
+            valued_operands, cut = _operand_values(
+                argv, given_values, self.arrays, self.dollar, self.array_values
+            )
+            self._add_operand_forms(argv, valued_operands, cut)  # (1.3.10) for the rules
             commands = [
                 argv,
-                *_program_values(argv, self.values, self.arrays),
-                *_operand_values(argv, self.values, self.arrays, self.dollar),
+                *_program_values(argv, given_values, self.arrays),
+                *valued_operands,
                 *(braced or ()),
             ]
             if any(
@@ -17895,12 +18944,16 @@ class _Walk:
                     late=True,
                 )
                 for command in commands
-                for found in _python_module_writes(command, extended)
+                for found in _python_module_writes(_launcher_words(command) or [], extended)
             ]
             self.links += [
                 link._replace(at=at) for command in commands for link in _links_made(command)
             ]
-            planted = _planted_globs(argv, self.globbed)
+            # (1.3.10) the words a Python reads: `py -3.12 -m venv DIR` without the
+            # launcher's pick; None for its listing (`py -0`), which starts no Python
+            python_words = _launcher_words(argv)
+            read = python_words or argv
+            planted = _planted_globs(read, self.globbed)
             if planted is not None:
                 held_program, globs = planted
                 self.planted += [
@@ -17908,9 +18961,9 @@ class _Walk:
                 ]
             self.planted += [
                 (program, glob, at, False)
-                for glob in _valued_globs(argv, self.values, self.globbed)
+                for glob in _valued_globs(read, self.values, self.globbed)
             ]
-            vanishing, patterns = _shifting_words(argv, self.values, self.globbed)
+            vanishing, patterns = _shifting_words(read, self.values, self.globbed)
             self.vanishing += [(program, word, at) for word in vanishing]
             self.patterns += [(program, word, at) for word in patterns]
             if _array_program(argv, self.arrays):
@@ -17921,15 +18974,70 @@ class _Walk:
             self.extended.append(extended)
             wrapper = _wrapper(program)
             inner = wrapper(argv) if wrapper is not None else []
-            if isinstance(wrapper, _Interpreter):
-                _interpreter_values(wrapper, argv, self.values, self.arrays)
-                if any("$" in word for word in argv[1:]):
-                    self._interpreters.append((wrapper, argv, at, plain, id(argv)))
-            for form in _program_values(argv, self.values, self.arrays):
+            # (1.3.10) `.venv/bin/python -c 1`, `python3.13t -`, `PYTHON3 -`, `py -3 -c 1`:
+            # an interpreter named by a path or another spelling of Python's name refuses
+            # where its name does, and what it runs is walked beside it; it stays no wrapper:
+            # allow rules read it as written, and the commands its module runs as they read
+            # python3's
+            path_reader = None
+            if wrapper is None and python_words is not None:
+                path_reader = _named_interpreter(argv[0])
+            if path_reader is not None:
+                try:
+                    named_inner = path_reader(read)
+                except _Unanalyzable as why:
+                    self._defer(why)
+                    path_reader = None
+            # (1.3.10) where an interpreter's readings run their modules: where `inner` runs
+            place = _InterpreterPlace(
+                depth,
+                fed,
+                extended,
+                marker,
+                scope,
+                beside_walk,
+                self.find_named,
+                self.find_starts,
+                self._fed_stdin,
+                self._elsewhere,
+            )
+            # (1.3.10) `./venv/bin/python $NOPE -m venv DIR`: read as the Python it names
+            interpreter = wrapper if wrapper is not None else path_reader
+            if isinstance(interpreter, _Interpreter):
+                try:
+                    if (
+                        marker
+                        and self._marker_may_be_option()
+                        and _marker_among_options(interpreter, read, marker)
+                    ):
+                        raise _Unanalyzable(f"find or xargs gives {program} options from its input")
+                    readings = _interpreter_values(interpreter, read, self.values, self.arrays)
+                    if any("$" in word for word in read[1:]):
+                        entry = (interpreter, read, at, plain, id(argv), place)
+                        self._interpreters.append(entry)
+                        self._walked.add((place, at, _commands_key(inner), None))
+                        self._readings += [(place, at, reading) for reading in readings]
+                except _Unanalyzable as why:
+                    if wrapper is not None:
+                        raise
+                    self._defer(why)
+            known = given_values  # (1.3.10) `then X=env; fi; $X ...`
+            for form in _program_values(argv, known, self.arrays):
+                # (1.3.10) `X=command; cd .git && $X cp a hooks/x`, `X=eval`, `X='time -p'`:
+                # what a precommand word or eval runs, walked beside the command where it
+                # sits, as eval's own text is
+                run_here = _prefixed_command(form)
+                if run_here is not None:
+                    prefixed.append(run_here)
+                    continue
                 # (1.3.4) `X=node; true -e1; $X $_`: an interpreter a value the line gives
                 reader = _wrapper(_program(form[0]))
                 if isinstance(reader, _Interpreter) and any("$" in w for w in form[1:]):
-                    self._interpreters.append((reader, form, at, plain, id(argv)))
+                    self._interpreters.append((reader, form, at, plain, id(argv), place))
+                elif reader is not None and not isinstance(reader, _Interpreter):
+                    # (1.3.10) `X=env; cd .git && $X python3 -m venv hooks`: a wrapper the
+                    # value names runs its command here, in the line's directory
+                    valued.append(form)
             first = inner[0] if inner and isinstance(inner[0], list) else None
             # Counted on the words as written: git's global options are not in `argv` now.
             sliced = first is not None and len(first) < len(raw) and raw[-len(first) :] == first
@@ -17984,27 +19092,48 @@ class _Walk:
             self.find_named = None  # an xargs marker is stdin's now
             self.find_starts = _find_starts(argv) if finding else None
         elsewhere = _find_elsewhere(argv) if finding else []
-        for items, appended in ((inner, appends), (launched, False)):
-            for item in items:
-                if isinstance(item, str) and marker and marker in item:
-                    raise _Unanalyzable(
-                        "the line its shell runs holds the input find or xargs puts in it"
-                    )
-                if finding:  # (1.3.2) the names this action's own chain gives {}
-                    from_find = isinstance(item, list) and items is inner
-                    self.find_named = names_for.get(tuple(item)) if from_find else None
-                own = id(item) in own_ids
-                placed = within if own else None
-                beside = beside_walk or (new_reader and own)
-                pieces = _segments(item, self, placed, beside) if isinstance(item, str) else [item]
-                start = len(self.writes)
-                for segment in pieces:
-                    self.command(segment, depth + 1, feeds, appended, marker, at, scope, beside)
-                if item in elsewhere:
-                    self.writes[start:] = [
-                        replace(write, elsewhere=True) for write in self.writes[start:]
-                    ]
-        self.find_named, self.find_starts = named, starts
+        groups = (
+            (inner, appends),
+            (launched, False),
+            (valued, appends),
+            (prefixed, appends),
+            (named_inner, appends),
+        )
+        refused: _Unanalyzable | None = None
+        try:
+            for items, appended in groups:
+                for item in items:
+                    if finding:  # (1.3.2) the names this action's own chain gives {}
+                        from_find = isinstance(item, list) and items is inner
+                        self.find_named = names_for.get(tuple(item)) if from_find else None
+                    own = id(item) in own_ids
+                    placed = within if own else None
+                    beside = beside_walk or (new_reader and own)
+                    if items is prefixed:
+                        # (1.3.10) eval's or a precommand word's text, as eval's own is, at
+                        # the command's place; one value of several, so it makes nothing sure
+                        placed, beside = (None if at is None else (at, False, scope)), True
+                    try:
+                        self._walk_item(
+                            item,
+                            (depth + 1, feeds, appended, marker, at, scope, beside),
+                            placed,
+                            fed_stdin=items is launched and feeds_launched,
+                            elsewhere=item in elsewhere,
+                            # (1.3.10) what a path-named interpreter or a `$` program's
+                            # wrapper runs is a child process: it sets none of the line's
+                            # variables (`D=x; ./venv/bin/python -m mapfile D; cp a $D/b`)
+                            child=items is named_inner or items is valued,
+                        )
+                    except _Unanalyzable as why:
+                        if items is named_inner:
+                            self._defer(why)
+                        else:
+                            refused = refused or why
+        finally:
+            self.find_named, self.find_starts = named, starts
+        if refused is not None:
+            raise refused
 
 
 #: A program name a refusal may show; anything else (a path such as ``.env`` run as the

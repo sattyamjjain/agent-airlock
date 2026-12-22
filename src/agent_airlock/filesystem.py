@@ -981,6 +981,7 @@ def validate_path(
     policy: FilesystemPolicy,
     *,
     must_exist: bool = False,
+    base: str | None = None,
 ) -> Path:
     """Validate a path against a filesystem security policy.
 
@@ -999,11 +1000,17 @@ def validate_path(
     tool that expanded it read the real key. A ``~user`` prefix this process cannot expand
     is refused, because what a tool would open is then unknown.
 
+    A relative literal form is read under ``base`` when one is given (1.3.10): the
+    directory the tool will open it in, a door's host's working directory
+    (``_base_dir``), rather than this process's. The path is reported as written.
+
     Args:
         path: The path to validate (can be relative or absolute).
         policy: The filesystem policy to enforce.
         must_exist: If True, raise error if path doesn't exist. Applies to the literal
             form, as before.
+        base: An absolute directory to read a relative literal form under; None reads it
+            from this process's working directory.
 
     Returns:
         The validated, resolved absolute Path of the literal form.
@@ -1040,12 +1047,15 @@ def validate_path(
     home_relative = _home_relative(original_path)
     expanded = _expand_home(original_path, home_relative) if home_relative is not None else None
 
-    resolved = _validate_form(
-        Path(path) if isinstance(path, str) else path,
-        original_path,
-        policy,
-        must_exist=must_exist,
-    )
+    literal = Path(path) if isinstance(path, str) else path
+    if base is not None:
+        # (1.3.10) where the tool opens it: a relative form under the call's base
+        # directory. The ``~`` check above read the path as written
+        if not os.path.isabs(literal):
+            literal = Path(os.path.join(base, literal))
+        if expanded is not None and not os.path.isabs(expanded):
+            expanded = os.path.join(base, expanded)  # a relative ``HOME``
+    resolved = _validate_form(literal, original_path, policy, must_exist=must_exist)
     if expanded is not None:
         _validate_form(Path(expanded), original_path, policy, must_exist=False, home_form=True)
 
