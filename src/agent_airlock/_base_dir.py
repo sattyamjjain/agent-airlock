@@ -299,9 +299,10 @@ def current_base() -> BaseDirectory | None:
 _FIRST_SEPARATOR = re.compile(r"[/\\]")
 
 #: (1.3.10) What :func:`names_a_local_entry` found for each directory and first part, kept
-#: for the reading in progress (:func:`remembering_entries`).
-_ENTRIES: ContextVar[dict[tuple[str | None, str], bool] | None] = ContextVar(
-    "airlock_local_entries", default=None
+#: for the reading in progress (:func:`remembering_entries`), with the door call's base
+#: directory the memo belongs to (None: a reading outside any door call).
+_ENTRIES: ContextVar[tuple[BaseDirectory | None, dict[tuple[str | None, str], bool]] | None] = (
+    ContextVar("airlock_local_entries", default=None)
 )
 
 
@@ -309,16 +310,26 @@ _ENTRIES: ContextVar[dict[tuple[str | None, str], bool] | None] = ContextVar(
 def remembering_entries() -> Iterator[None]:
     """(1.3.10) Look each first part up once in the enclosed reading: a call holding many
     strings with one first part (``https:``) costs one lookup, not one per string and
-    reader. A reading already remembering keeps its own. Every door call remembers for the
-    call (:func:`reading_under`), and so do step 3 and the ``paths`` fact in process."""
-    if _ENTRIES.get() is not None:
+    reader. Every door call remembers for the call (:func:`reading_under`): step 3 and the
+    ``paths`` fact inside it keep its memo, which belongs to the call's own base directory.
+    Any other reading opens its own, so a memo opened around several calls is never read
+    by them."""
+    base = _BASE.get()
+    held = _ENTRIES.get()
+    if held is not None and base is not None and held[0] is base:
         yield
         return
-    token = _ENTRIES.set({})
+    token = _ENTRIES.set((base, {}))
     try:
         yield
     finally:
         _ENTRIES.reset(token)
+
+
+def _remembered() -> dict[tuple[str | None, str], bool] | None:
+    """The memo of the reading in progress, or None outside any."""
+    held = _ENTRIES.get()
+    return None if held is None else held[1]
 
 
 def _first_parts(text: str) -> tuple[str, ...]:
@@ -360,7 +371,7 @@ def _searchable(directory: str) -> bool:
     """(1.3.10) Whether this process can look in ``directory``, a door's base directory: one
     that is missing, is no directory, or may not be searched (EACCES, EPERM) answers no
     lookup, since every name under it would read as absent. Looked up once per reading."""
-    remembered = _ENTRIES.get()
+    remembered = _remembered()
     key = (directory, "")  # no first part is empty
     if remembered is not None and key in remembered:
         return remembered[key]
@@ -378,7 +389,7 @@ def _searchable(directory: str) -> bool:
 def _names_an_entry(directory: str | None, part: str) -> bool:
     """:func:`names_a_local_entry` for one first part, read under ``directory`` (None: this
     process's working directory), remembered for the reading in progress."""
-    remembered = _ENTRIES.get()
+    remembered = _remembered()
     key = (directory, part)
     if remembered is not None and key in remembered:
         return remembered[key]

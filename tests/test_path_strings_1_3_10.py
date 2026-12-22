@@ -326,6 +326,62 @@ class TestTheLookup:
         assert 1 <= len(looked) <= 2, len(looked)  # the door's reading and the check's
         assert 1 <= len(bases) <= 2, len(bases)  # the base directory too
 
+    def test_a_memo_opened_around_calls_is_not_theirs(self, ws: Path, tmp_path: Path) -> None:
+        from agent_airlock._base_dir import remembering_entries
+
+        tools = _tools(_config(ws))
+        with remembering_entries():
+            assert tools["document"]("nn://creds") == "ran"  # no ``nn:``: a URL
+            os.symlink(tmp_path / "outside", ws / "nn:")
+            assert isinstance(tools["document"]("nn://creds"), dict)  # each call looks again
+            with reading_under(str(ws)):
+                assert names_a_local_entry("mm://x") is False
+                os.mkdir(ws / "mm:")
+                assert names_a_local_entry("mm://x") is False  # one door call: one answer
+            with reading_under(str(ws)):
+                assert names_a_local_entry("mm://x") is True  # the next call looks again
+                assert names_a_local_entry("ll://x") is False
+                os.mkdir(ws / "ll:")
+                with reading_under(str(ws)):  # another call, though its directory is the same
+                    assert names_a_local_entry("ll://x") is True
+
+    def test_one_door_call_one_memo(
+        self, ws: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # step 3 and the paths fact inside the door's check keep the call's memo
+        from agent_airlock.guards import GuardBinding
+        from agent_airlock.policy_engines import ExternalPolicyGuard
+
+        class Anything:
+            def decide(self, facts: Any) -> tuple[bool, str]:
+                return True, ""
+
+        looked: list[str] = []
+        real = os.lstat
+
+        def lstat(path: Any, *args: Any, **kwargs: Any) -> Any:
+            if str(path).endswith("https:"):
+                looked.append(str(path))
+            return real(path, *args, **kwargs)
+
+        guard = GuardBinding(ExternalPolicyGuard(Anything()), tools=("*",))
+        fs = FilesystemPolicy(allowed_roots=[ws], deny_patterns=_DENY)
+        engine = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"], guards=(guard,)),
+            config=AirlockConfig(filesystem_policy=fs, audit_log_path=tmp_path / "a.jsonl"),
+            state_dir=tmp_path / "state",
+        )
+        schema = {"type": "object", "properties": {"files": {"type": "array"}}}
+        request = {
+            "schema": "airlock.check/v1",
+            "tool": {"name": "t", "input_schema": schema},
+            "arguments": {"files": [f"https://example.com/{i}/a.json" for i in range(50)]},
+        }
+        monkeypatch.setattr(os, "lstat", lstat)
+        with reading_under(str(ws)):
+            assert engine.check(request).decision == "allow"
+        assert len(looked) == 1, looked
+
 
 class TestAnOrdinaryUrlIsReadAsBefore:
     @pytest.mark.parametrize("inside", [True, False], ids=["cwd-in-roots", "cwd-elsewhere"])
