@@ -5789,11 +5789,14 @@ class Airlock:
         sent (a link, a ``..``), so a door's host gets back what it sent unless the check
         read another place. Every other form a tool may open it in (:func:`_other_forms`,
         built from ``sent``, the text the path was read from) is read too, and its refusal
-        names the path as sent."""
+        names the path as sent. Those forms are built first, so a ``file:`` URI no form of
+        which names one absolute path is refused as unreadable (:meth:`_unreadable_path`)
+        under a soft-blocking honeypot too."""
         try:
+            forms = _other_forms(path, path if sent is None else sent, prose=prose)
             directory = _path_base(path, base)
             resolved = validate_path(path, policy, base=directory)
-            for form in _other_forms(path, path if sent is None else sent, prose=prose):
+            for form in forms:
                 try:
                     validate_path(form, policy, base=_path_base(form, base))
                 except PathValidationError as e:  # named as sent; the log keeps the place

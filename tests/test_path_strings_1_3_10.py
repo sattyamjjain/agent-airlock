@@ -632,6 +632,43 @@ class TestTheDoorsReadItWhereTheHostOpensIt:
             assert (verdict.decision, verdict.rule_id) == ("deny", "relative_path")
             assert engine.check(request(inside)).decision == "allow"
 
+    @pytest.mark.parametrize("value", ["file:x/../../../etc/passwd", "file://evil.host/etc"])
+    def test_a_path_role_file_uri_no_reader_can_read_under_a_soft_block(
+        self, ws: Path, tmp_path: Path, value: str
+    ) -> None:
+        # a soft-blocking honeypot lets a refused path through, but never a file: URI
+        # that names no single absolute path, whatever its literal form says first
+        from agent_airlock.honeypot import BlockStrategy, HoneypotConfig
+        from agent_airlock.roles import argument_roles
+
+        honeypot = HoneypotConfig(strategy=BlockStrategy.SOFT_BLOCK)
+        config = _config(ws, deny_patterns=[])
+        config = AirlockConfig(filesystem_policy=config.filesystem_policy, honeypot_config=honeypot)
+
+        @Airlock(config=config)
+        @argument_roles(doc="path")
+        def get(doc: Any) -> str:
+            return "ran"
+
+        for doc in (value, [value], [[value]]):
+            refused = get(doc=doc)
+            assert isinstance(refused, dict), doc
+            assert refused["block_reason"] == "path_violation", refused
+        engine = _engine(tmp_path, ws, honeypot_config=honeypot)
+        for doc, kind in ((value, "string"), ([value], "array")):
+            role = {"type": kind, "x-airlock-role": "path"}
+            request = {
+                "schema": "airlock.check/v1",
+                "tool": {
+                    "name": "get",
+                    "input_schema": {"type": "object", "properties": {"doc": role}},
+                },
+                "arguments": {"doc": doc},
+            }
+            with reading_under(str(ws)):
+                verdict = engine.check(request)
+            assert (verdict.decision, verdict.rule_id) == ("deny", "uninspectable_argument")
+
     def test_the_permission_prompt_reads_its_session_directory(
         self, ws: Path, tmp_path: Path
     ) -> None:
