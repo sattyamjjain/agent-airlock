@@ -115,7 +115,9 @@ control character and no `..` segment) such a call is refused. A `~` path is rea
 path and under `cwd`, a string led or ended by whitespace or U+FEFF also trimmed, and a
 `file:` URI as the path it names and, as a tool that opens it as a path would, as written
 under `cwd` (a `url` role keeps only the first reading); a relative `file:` URI is refused,
-and so is one no URL parser reads (`file://[x`). These readings of the door's own refuse
+and so is one no URL parser reads (`file://[x`): the engine's filesystem step refuses it
+with rule `uninspectable_argument` (1.3.9 answered `door_error`), the door's own reading
+with `door_relative_uri` or `door_path_unreadable`. These readings of the door's own refuse
 only a call the engine admits, so a refusal the engine makes keeps its reason and its
 records (alerts, quarantine, run budget, sequence history, decision log). The host gets
 back the path as it sent it, except under `bind_resolved_paths`: there a top-level path

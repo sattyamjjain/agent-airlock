@@ -71,9 +71,10 @@ every argument it collects, as one on `*args` does. A role naming no parameter w
 as the Claude Agent SDK adapter does. The LangChain, PydanticAI, CrewAI, Claude Agent SDK,
 Google ADK and LangGraph adapters carry the tool function's roles onto the callable they
 guard (since 1.3.10 with its other declarations: `@requires`, `@source` / `@sink`,
-`@lease_scoped`, `@reversibility`; LangGraph merges the roles of the tool, its functions and
-their `__wrapped__` chains), and the Claude Agent SDK and LangGraph adapters also read `x-airlock-role` in the
-tool's own schema (`input_schema`, `tool_call_schema`), as a door does.
+`@lease_scoped`, `@reversibility`; LangGraph merges the roles of the tool, its functions
+and their `__wrapped__` chains), and the Claude Agent SDK and LangGraph adapters also read
+`x-airlock-role` in the tool's own schema (`input_schema`, `tool_call_schema`), as a door
+does.
 `FilesystemPolicy(bind_resolved_paths=True)` never rebinds a `path_segment` argument,
 one a `**kwargs` role covers included.
 

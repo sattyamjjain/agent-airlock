@@ -306,7 +306,8 @@ read as one. Each must pass, a relative one read where the tool opens it (under 
 base directory, else the working directory), and a refusal names the path as sent. A
 `file:` URI that names no single absolute path (a relative or empty one, one with a host
 other than `localhost`, one the two readers read differently) is refused, and so is a value
-step 3 cannot read at all: the call gets a refusal, never an error. Outside an argument with
+step 3 cannot read at all, under a soft-blocking honeypot too: the call gets a refusal
+(`uninspectable_argument`, naming the argument), never an error. Outside an argument with
 the `path` role or a path-named key, text with whitespace right after `file:` (`File:
 report.pdf attached`) is prose, not a URI: a WHATWG client would open it only under a
 directory named by that whitespace, never the path written after it.

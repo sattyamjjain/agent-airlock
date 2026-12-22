@@ -53,3 +53,8 @@ hook at all (Cline, Zed, Goose, Junie, Warp) are covered only where their MCP se
 behind [`airlock run`](mcp-run.md). [Hooks](hooks.md#what-each-host-can-and-cannot-do)
 lists each host's gaps; the [limits page](../security/limits.md) lists the problems no
 door solves.
+
+A door checks a call through a proxy built from the tool's JSON Schema, so it applies no
+gate keyed to the tool's own Python function: every door refuses a policy that sets
+`data_flow_policy` (`@source` / `@sink`), and runs one that sets `capability_policy`
+(`@requires`) without it, saying so once ([Sources and sinks](../guide/data-flow.md#in-a-door-and-in-an-adapter)).

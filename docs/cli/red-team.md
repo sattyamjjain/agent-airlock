@@ -26,6 +26,13 @@ incomplete: the tools or the policy could not be read, a tool could not be teste
 skipped, or a rate limit or budget decided some attacks. A clean run exits 0 only when every
 attack was actually tried and stopped.
 
+Each attack goes through the door engine, which applies neither `data_flow_policy` nor
+`capability_policy` (they read declarations on the tool's own Python function). Since
+1.3.10 a policy that sets `data_flow_policy` is attacked without it, `capability_policy`
+stays unapplied, and one warning names both. The SARIF report puts such caveats, and a run
+with no policy, in `toolConfigurationNotifications`, carries the run's `exitCode`, and sets
+`executionSuccessful` to false for an incomplete run.
+
 ## What it sends
 
 Each tool first gets a plain call: every required argument with an ordinary value, a path

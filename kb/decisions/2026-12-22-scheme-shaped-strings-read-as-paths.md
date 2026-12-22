@@ -1,6 +1,6 @@
 ---
 date: 2026-12-22
-decided_by: Sattyam Jain (the work order), and the lead session's rulings on its reviews under his standing approval of 2026-12-17
+decided_by: Sattyam Jain (the 1.3.10 work order), with the lead session's rulings on its reviews
 recorded_by: Claude session
 area: argument-value-gates
 status: accepted

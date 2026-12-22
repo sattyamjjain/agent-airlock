@@ -255,7 +255,10 @@ src/agent_airlock/
 │                  contextforge.py (0.16.0: IBM ContextForge cpex external plugin, stdio),
 │                  ext_mcp.py (0.16.0: agentgateway ExtMcp gRPC service, hand-written
 │                  protobuf codec, `[grpc]`; loopback or Unix socket only),
-│                  pins.py (first-use argument shapes), stdio_proxy.py (0.16.0, `airlock
+│                  pins.py (first-use argument shapes), runs.py (1.3.10: `RunStore`, one
+│                  run per principal and `session_id` for long-lived doors, a holds table
+│                  that keeps a dropped run's halt, trips and counts, the bounds and
+│                  `RunsFull`, and the door's effect keys), stdio_proxy.py (0.16.0, `airlock
 │                  run`; 0.17.0 adds MCP Apps rules: a line handler between an MCP client and a stdio server it starts;
 │                  strict parse and re-serialise, `tools/call` decided against the listed
 │                  `inputSchema`, a tool no listing showed refused, TOFU tool-definition

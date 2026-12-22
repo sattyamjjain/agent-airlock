@@ -3,7 +3,8 @@
 `airlock serve` decides tool calls for other processes: coding-agent hooks (through the
 `airlock-hook` client), gateways, and clients in other languages. One long-lived process
 means a policy's rate limits, sequence and run guards and budgets count across calls,
-which a hook run once per call cannot do. Command-line reference: [`airlock serve`](../cli/serve.md).
+which a hook run once per call cannot do: since 1.3.10 per principal and session, in runs
+the `/v1/check`, hook and standards routes share ([in a door](../guide/run-guard.md#in-a-door)). Command-line reference: [`airlock serve`](../cli/serve.md).
 
 ## Routes
 
@@ -14,7 +15,10 @@ which a hook run once per call cannot do. Command-line reference: [`airlock serv
 | `GET /v1/contract` | the wire schemas, the package version, the current policy digest and the hosts |
 | `GET /v1/healthz` | `{"status": "ok"}`, no token needed |
 
-A client must treat any status but 200 as deny. `airlock-hook` does.
+A client must treat any status but 200 as deny. `airlock-hook` does, and its refusal says
+`airlock serve answered HTTP <status>`; its `--self-test` adds the body's `error` when it
+can read one, and since 1.3.10 reads a body nested too deep to read as none, so the status
+still shows.
 
 A relative path in a request is read in the directory the client's tool opens it in:
 the hook payload's own `cwd`, else the `X-Airlock-Cwd` header. The header is sent once,

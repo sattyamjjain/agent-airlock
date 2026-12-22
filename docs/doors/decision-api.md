@@ -62,7 +62,11 @@ construct: a lookahead or lookbehind, a backreference, `\p{..}` (literal text wi
 escaped letter ECMA-262 reads as the letter (`\a`, `\e`, `\U...`), `\x{..}` or `\u{..}`, a
 `[` inside a class (`[[:alpha:]]`), an unescaped `{` that is no quantifier to ECMA-262
 (`a{1, 2}`, which pydantic reads as a count), or a quantifier with nothing to repeat (`^*`,
-`a++`). A pattern sits where the contract does not enforce it when a non-strict contract
+`a++`). A counted `.` or `\s` longer than the ECMA-262 reading can build refuses the schema
+too: with pydantic-core 2.50.5 a counted `.` builds up to 9,388 to 9,390 (10,080 to 10,082
+in 1.3.9) and a counted `\s` up to 13,362 to 13,364 (14,528 to 14,530), while a
+`^.{1,n}$`-shaped length cap builds wherever 1.3.9 built it. A pattern sits where the
+contract does not enforce it when a non-strict contract
 drops the keyword around it (a `pattern` beside a `$ref`, inside `allOf`, in a schema-valued
 `additionalProperties`, `patternProperties` or `propertyNames`): it is not read there,
 as in 1.3.9, and a strict contract refuses those keywords.
@@ -155,7 +159,17 @@ read it right (the same roles as [`@argument_roles`](../guide/argument-roles.md)
   the operator; the hook adapters never show them to the model.
 - `updated_arguments` is set when the gates changed an argument (a masked secret, a path
   resolved under `bind_resolved_paths`): the call may run only with these.
-- `policy_digest` names the policy that decided; `input_digest` the tool and arguments.
+- `policy_digest` names the policy that decided, read when it decided; `input_digest` the
+  tool and arguments. Since 1.3.10 the audit record of a refusal the door writes itself
+  (arguments it cannot read, a schema it cannot build, a check that failed) carries the
+  same `policy_digest`, an optional key the SIEM exports carry.
+
+The policy a call is decided under is read once per call (1.3.10): a policy file is loaded
+once per check, its `[airlock]` table and the hook's anchoring from the same load, and a
+policy resolver is asked once, in the context the call is decided in. A copy the door makes
+of a policy keeps its class and its freeze, and a door that defers escalations to its host
+verifies a frozen policy at each call, as `@Airlock` does: a change since `freeze()`
+refuses the call (`frozen_policy_digest`).
 
 ## Exit codes and status codes
 

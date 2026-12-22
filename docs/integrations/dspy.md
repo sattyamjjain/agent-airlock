@@ -70,6 +70,14 @@ Pass `agent_id=` (and `agent_roles=`), or set an `AirlockContext` around the run
 with `require_agent_id=True` refuses a call with neither. DSPy has no session of its own,
 so the call's session is the `AirlockContext`'s.
 
+Since 1.3.10 the call is decided inside that context, as `@Airlock` decides one: its
+identity, metadata and run state (the halt latch, loops, data-flow taint, reauth counts,
+`authorize_once` grants, delegation chain) apply, and so do the declarations on the tool's
+own function (`@requires`, `@source` / `@sink`, `@lease_scoped`, `@reversibility`,
+`@argument_roles`). A context that names another agent lends only its metadata and
+delegation ceiling. A tool whose declarations cannot be read is refused, with an audit
+record.
+
 ## Approvals
 
 An escalation (`SecurityPolicy(escalate_tools={...})`) needs an approver: with the

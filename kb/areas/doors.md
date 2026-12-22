@@ -1,6 +1,6 @@
 ---
 owners: [Sattyam Jain]
-last_verified: 2026-12-21
+last_verified: 2026-12-22
 ---
 # Doors
 
@@ -59,6 +59,23 @@ Junie and Warp get guidance pages only. Roo Code was skipped (shut down 15 May 2
   start fresh each call, so a policy with rate limits, sequence or run guards, budgets or
   the effect guard is refused unless `--stateless-ok`. Use serve for those
   ([why](../decisions/2026-12-06-one-shot-doors-refuse-stateful-policies.md)).
+- **Long-lived doors keep runs per principal and session** (`doors/runs.py`, 1.3.10). A
+  `RunStore` keeps one `AirlockContext` per `(principal, context.session_id)`; a call
+  naming no session joins no run. A run is always droppable: its refusing state (halt,
+  loop trips, reauth refusal and counts, taint) goes to the holds table and comes back on
+  the session's next call. Never drop a halt to make room, and never refuse one principal
+  for another's traffic: only a principal whose own halts fill its bound is refused
+  (`door_runs_full`). A gateway whose `session_id` names an identity, not a run
+  (ContextForge's user, a LiteLLM call naming no session), passes
+  `session_names_identity=True` and gets a run of its own per call; a LiteLLM virtual key
+  is a `tenant` of its own. A door's own refusals reach the run guard
+  (`halt_on_refusal`), and under an effect guard a door keys records by principal
+  (`runs.effect_scope`, `door:` and a SHA-256) and gives one back for a call refused after
+  the gates. `data_flow_policy` is refused in every door (`NOT_APPLIED_IN_A_DOOR`) and
+  `capability_policy` only warned about (`WARNED_IN_A_DOOR`: Airlock's own postures set it),
+  since a door's proxy carries no declarations of the tool's function; the in-process
+  adapters hand those over (`tags=`, `tags_unseen=False`) and decide inside the host's
+  `AirlockContext` (`ambient=`).
 - **Logs never go where the answer goes.** `airlock check` and the other CLI doors keep
   stdout for the answer and log to stderr. `airlock hook` logs only to
   `<state dir>/hook.log` (owner-readable), because a host reads both of its streams. The

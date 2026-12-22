@@ -76,6 +76,47 @@ So a single call made five times trips on the fifth, as does a three-call sequen
 fifteenth call. The same tool called with different arguments never trips. Only calls the
 policy admitted at step 2 are counted, and only those whose policy carries the `RunGuard`.
 
+## In a door
+
+A door has no `AirlockContext` around its calls. Since 1.3.10 a long-lived door
+(`airlock serve`, `airlock run`, the gateway doors) keeps one run per principal and
+`context.session_id`, and every call naming that pair joins it, so the halt latch, loops
+and `reauth_on_untrusted_reinvocation` counts apply across the door's calls. The
+`/v1/check`, hook and standards routes share the runs, and each `airlock run` process is
+one session. A call that names no session belongs to no run: a run guard or a reauth
+policy refuses it. The sequence guard, the amplification ledger and the action-contradiction
+gate keep one trace per principal and session, and one per principal for calls naming no
+session. A one-shot door (`airlock check`, `airlock hook` without `airlock serve`) keeps
+nothing between calls and refuses such a policy unless `--stateless-ok`.
+
+A refusal the door makes itself halts the run as a gate's does, by `halt_on` and
+`irreversible_tools`: arguments it cannot read, a schema it cannot build, `x-airlock`
+limits, a value a `const` or `enum` does not list, a check that failed, a hook's pin
+mismatch or path reading, `airlock run`'s unknown or app-only tool. A tool no listing
+showed, an app-only tool, an argument the door derives itself and the like reach the run
+guard as the reason they stand for (`policy_violation`, `validation_error`), so the
+default `halt_on` does not halt on them and `irreversible_tools` does; the audit record
+keeps `policy_indeterminate`. An engine adapter's refusals before the tool runs halt the
+host's run the same way; a result withheld after the tool ran halts nothing.
+
+The runs are bounded:
+
+| Bound | |
+| --- | --- |
+| Runs | 1,024 per principal, 4,096 in all; one more drops the least recently used run holding nothing among the principal's 64 oldest, else its oldest |
+| Idle | a run unused for an hour is dropped |
+| Holds | a dropped run's refusing state is kept by principal and session and comes back on the session's next call: a halt for a day from when it was set, however the session is used; loop trips, a reauth refusal and its counts for the idle hour |
+| Held sessions | 4,096 per principal and 65,536 in all, oldest entries holding no halt dropped first; a halt is never dropped |
+| Reauth counts | 256 tools per run; one more drops the least recently counted tool below the threshold, and with none below it the new tool needs a grant |
+
+When a principal's own halts fill its bound, its new sessions are refused as
+`door_runs_full` (retryable) until its oldest halt expires, and a refusal in such a session
+is not held as a halt (logged `door_halt_not_held`). When the whole table holds only halts,
+only the principal holding the most is refused: another principal is never refused for one
+principal's traffic. An engine adapter's store has no per-principal bound and never refuses
+a session: a table full of halts drops its oldest, logged `run_halt_dropped`. A session id
+over 256 characters makes no run.
+
 ## Settings
 
 | Setting | Default | |

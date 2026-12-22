@@ -62,6 +62,14 @@ a call Airlock already admitted.
 Pass `agent_id=` (and `agent_roles=`), or set an `AirlockContext` around the run; a
 policy with `require_agent_id=True` refuses a call with neither.
 
+Since 1.3.10 the call is decided inside that context, as `@Airlock` decides one: its
+identity, metadata and run state (the halt latch, loops, data-flow taint, reauth counts,
+`authorize_once` grants, delegation chain) apply, and so do the declarations on the tool's
+own function (`@requires`, `@source` / `@sink`, `@lease_scoped`, `@reversibility`,
+`@argument_roles`). A context that names another agent lends only its metadata and
+delegation ceiling. A tool whose declarations cannot be read is refused, with an audit
+record.
+
 ## Approvals
 
 An escalation (`SecurityPolicy(escalate_tools={...})`) needs an approver. With the
@@ -83,7 +91,9 @@ On resume the call is decided again, then runs only if the answer approves it (`
 "y", "yes", "approve", "approved", "allow" or `{"approved": True}`) and its input is the
 one the person was asked about. The answer is audited, approver `strands-interrupt`. The
 interrupt does not end the run: its sequence and budget carry on into the resumed
-invocation.
+invocation. Under an effect guard the paused call's record is given back, so the resumed
+check is not refused as a replay of its `toolUseId`; once the person approves, the call is
+recorded and a later replay of that `toolUseId` is refused (1.3.10).
 
 ## Audit
 
