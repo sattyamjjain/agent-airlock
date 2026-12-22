@@ -228,6 +228,7 @@ class AmplificationGuard:
         session_key: str | None,
         tool_name: str,
         input_tokens: int | None = None,
+        keep: bool = True,
     ) -> AmplificationDecision:
         """Record one call against the run and judge the run so far.
 
@@ -235,12 +236,15 @@ class AmplificationGuard:
             session_key: Run identity. ``None`` falls back to a shared anonymous ledger.
             tool_name: Name of the tool being called, for logging.
             input_tokens: Caller-supplied token count for this call, when known.
+            keep: False (1.3.11) for a call a door keeps in no run (a LiteLLM call with no
+                key): it is judged on a ledger of its own, never stored, so it counts
+                toward no other call's run and evicts no run's ledger.
 
         Returns:
             An :class:`AmplificationDecision`. The caller decides whether to act on it
             based on :attr:`AmplificationBudget.action`.
         """
-        ledger = self.ledger_for(session_key)
+        ledger = self.ledger_for(session_key) if keep else RunLedger()
         with self._lock:
             ledger.record(input_tokens)
             count = ledger.call_count

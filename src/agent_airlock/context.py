@@ -147,6 +147,10 @@ class AirlockContext(Generic[T]):
     # The credential a door's run store, guard key and effect scope key this call under,
     # when it is not the call's identity (a LiteLLM virtual key; DecisionEngine.check(tenant=)).
     _door_tenant: str | None = field(default=None, repr=False)
+    # (1.3.11) Set by a door on a call it keeps in no run (a LiteLLM call with no key,
+    # DecisionEngine.check(keep_run=False)): its session-scoped guards judge it on state of
+    # its own, never stored (core passes keep=False).
+    _door_unkept: bool = field(default=False, repr=False)
     # Set by a door (doors.engine) on the context it sets around one call, and read there
     # by step 6.5 (core._admit_effect): the scope the effect guard keeps the call's record
     # under (its principal and session, doors.runs.effect_scope), and the refusal a replay
@@ -246,6 +250,7 @@ class AirlockContext(Generic[T]):
         clone._delegation_agents = self._delegation_agents
         clone._not_a_run = self._not_a_run
         clone._door_session_key = self._door_session_key
+        clone._door_unkept = self._door_unkept
         return clone
 
     @property
