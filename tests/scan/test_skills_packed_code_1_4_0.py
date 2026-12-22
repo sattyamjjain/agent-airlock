@@ -421,13 +421,13 @@ class TestDependencyFolders:
     @POSIX
     def test_an_executable_with_no_suffix_counts(self, tmp_path: Path) -> None:
         directory = _skill(tmp_path, {"node_modules/.bin/tool": "echo tool\n"})
-        os.chmod(directory / "node_modules" / ".bin" / "tool", 0o755)
+        os.chmod(directory / "node_modules" / ".bin" / "tool", 0o700)
         assert [g for g, _ in _vendored(directory)] == [Grade.WARN]
 
     @POSIX
     def test_an_executable_named_like_the_folder_is_not_one(self, tmp_path: Path) -> None:
         directory = _skill(tmp_path, {"bin/site-packages": "echo tool\n"})
-        os.chmod(directory / "bin" / "site-packages", 0o755)
+        os.chmod(directory / "bin" / "site-packages", 0o700)
         assert _found(directory) == []
 
 
