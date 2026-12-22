@@ -16,7 +16,9 @@ FAIL  helper
 ```
 
 `path` is a `SKILL.md`, a skill directory, or a tree; every directory holding a `SKILL.md`
-is one skill (a `SKILL.md` deeper inside a skill is part of it). The search of a tree goes
+is one skill (a `SKILL.md` deeper inside a skill is part of it, and since 1.3.11 meets the
+`SKILL.md` checks, SCAN012 to SCAN016 and the body's, reported under the skill with its
+path: an agent pointed at its folder loads it as a skill). The search of a tree goes
 no deeper in `.git`, `node_modules`, `.venv`, `venv`, `__pycache__` and `.tox`. Since 1.3.11
 `SKILL.md` counts in any case (a case-insensitive file system opens `skill.md` as
 `SKILL.md`), a folder with one of those names is a skill when it holds a `SKILL.md`, links to

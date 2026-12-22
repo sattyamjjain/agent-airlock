@@ -33,6 +33,9 @@ path and grades it with the same report ``scan-tools`` uses:
   is a script or executable (:func:`_runnable`: a script suffix, a ``#!`` first line or an
   execute bit, 0.18.0), else a warn.
 
+A ``SKILL.md`` a skill bundles, in any case, meets the ``SKILL.md`` checks too (1.3.11),
+reported under the skill with its path.
+
 These are pattern checks over text: a clean result means none of these shapes was found,
 not that the skill is safe. Nothing is executed.
 """
@@ -952,11 +955,11 @@ def _check_links(skill: Skill, out: list[ContractViolation]) -> None:
             )
 
 
-def scan_skill(skill: Skill) -> ToolScanResult:
-    """Grade one skill."""
-    violations: list[ContractViolation] = []
+def _check_manifest(skill: Skill, out: list[ContractViolation]) -> None:
+    """The checks of a skill's ``SKILL.md``: frontmatter, fields, hidden instructions, the
+    commands and links in its body."""
     if skill.frontmatter_error:
-        violations.append(
+        out.append(
             _v(
                 "SCAN012",
                 Grade.FAIL,
@@ -965,13 +968,41 @@ def scan_skill(skill: Skill) -> ToolScanResult:
             )
         )
     else:
-        _check_fields(skill, violations)
-        _check_yaml_features(skill, violations)
-        _check_allowed_tools(skill, violations)
-        _check_hooks(skill, violations)
-    _check_hidden(skill, violations)
-    _check_body_commands(skill, violations)
-    _check_links(skill, violations)
+        _check_fields(skill, out)
+        _check_yaml_features(skill, out)
+        _check_allowed_tools(skill, out)
+        _check_hooks(skill, out)
+    _check_hidden(skill, out)
+    _check_body_commands(skill, out)
+    _check_links(skill, out)
+
+
+def _check_nested(skill: Skill, path: Path, out: list[ContractViolation]) -> None:
+    """``SKILL.md``'s own checks for a ``SKILL.md`` the skill bundles, in any case (1.3.11),
+    each reported under the outer skill and prefixed with its path. An agent pointed at
+    that folder loads it as a skill, and until 1.3.11 a ``SKILL.md`` at the top of a tree
+    made every skill below it a markdown file read only for script patterns."""
+    if os.path.isdir(path):
+        return
+    relative = str(path.relative_to(skill.root))
+    found: list[ContractViolation] = []
+    _check_manifest(_load_one(path.parent, path.name), found)
+    for violation in found:
+        out.append(
+            _v(
+                violation.code,
+                violation.grade,
+                f"{relative}: {violation.message}",
+                violation.suggestion or "",
+                relative,
+            )
+        )
+
+
+def scan_skill(skill: Skill) -> ToolScanResult:
+    """Grade one skill."""
+    violations: list[ContractViolation] = []
+    _check_manifest(skill, violations)
     unlisted: list[OSError] = []
     files = _bundled_files(skill.root, unlisted)
     for count, path in enumerate(files):
@@ -980,6 +1011,8 @@ def scan_skill(skill: Skill) -> ToolScanResult:
             break
         if path != skill.root / skill.manifest:
             _check_file(skill, path, violations)
+            if _is_manifest(path.name):
+                _check_nested(skill, path, violations)
     for error in unlisted:
         _unlisted(skill, error, violations)
     grades = {v.grade for v in violations}
