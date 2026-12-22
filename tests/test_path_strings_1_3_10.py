@@ -578,8 +578,11 @@ class TestTheDoorsReadItWhereTheHostOpensIt:
             assert engine.check(request).decision == "deny"
             dangling = {**request, "arguments": {"document": "dl://x"}}
             assert engine.check(dangling).decision == "deny"  # a dangling link names one
-        with reading_under(""):  # no directory named: read as a URL, as in 1.3.9
-            assert engine.check(request).decision == "allow"
+        with reading_under(""):
+            # (1.3.11) no directory named: nothing tells where the tool opens it, so it is
+            # refused as a relative path (it was read as a URL from 1.3.9 to 1.3.10)
+            verdict = engine.check(request)
+            assert verdict.decision == "deny" and verdict.rule_id == "relative_path"
 
     @pytest.mark.parametrize(
         "arguments",
@@ -601,7 +604,12 @@ class TestTheDoorsReadItWhereTheHostOpensIt:
             verdict = engine.check(request)
             assert verdict.decision == "deny"
             assert verdict.rule_id == "relative_path", verdict.rule_id
+            # (1.3.11) where it would be a path if its first part named an entry, it is
+            # refused under any key but a URL-named one (both were allowed in 1.3.10)
             for other in ({"note": "xy://creds"}, {"o": {"note": "xy://creds.txt"}}):
+                verdict = engine.check({**request, "arguments": other})
+                assert verdict.decision == "deny" and verdict.rule_id == "relative_path"
+            for other in ({"o": {"note": "xy://creds"}}, {"o": {"url": "xy://creds.txt"}}):
                 assert engine.check({**request, "arguments": other}).decision == "allow"
 
     def test_no_directory_named_and_a_url_in_a_path_named_argument(
@@ -767,8 +775,10 @@ class TestThePathsFact:
         facts = _facts({"files": [{"name": "report"}], "repo": "owner/name"}, str(ws))
         assert facts == [str(ws / "name")], facts  # the key, as before; no value step 3 reads
         # a top-level value under one of step 3's names stays as the fact read it before
-        top = {"source": "main", "target": "https://example.com/doc.pdf", "dest": "a/b"}
+        top = {"source": "main", "dest": "a/b"}
         assert _facts(top, "") == []
+        with pytest.raises(NoBaseDirectory):  # (1.3.11) it would be a path beside ``https:``
+            _facts({**top, "target": "https://example.com/doc.pdf"}, "")
 
     @pytest.mark.parametrize("value", [" xy://creds", "\txy://creds", "\nxy://creds"])
     def test_in_each_text_a_host_reads(self, ws: Path, value: str) -> None:
@@ -794,17 +804,25 @@ class TestThePathsFact:
     def test_a_url_under_a_key_naming_no_path(self, ws: Path, tmp_path: Path) -> None:
         # a web URL is no place by its ``..``, and no URL by its query or fragment, unless
         # its first part names an entry where the tool opens it
+        unplaced = (
+            {"d": "https://x.io/../../../outside/creds"},
+            {"o": {"next": "https://app.example.com/login?next=../dashboard"}},
+            {"d": "wss://x.io/a/..\\..\\b"},
+            {"d": "zz://host/a?next=../../b"},
+            {"d": "zz://host/a#../../b"},
+        )
         for base in (str(ws), ""):
             for arguments in (
                 {"url": "https://example.com/a/../b"},
-                {"d": "https://x.io/../../../outside/creds"},
-                {"o": {"next": "https://app.example.com/login?next=../dashboard"}},
-                {"d": "wss://x.io/a/..\\..\\b"},
-                {"d": "zz://host/a?next=../../b"},
-                {"d": "zz://host/a#../../b"},
+                *(unplaced if base else ()),
                 {"source": {"url": "https://x.io/../../../outside/creds"}},
             ):
                 assert _facts(arguments, base) == [], (arguments, base)
+        for arguments in unplaced:
+            # (1.3.11) with no directory named, each would be a traversing path beside an
+            # entry named for its first part, and is refused as relative
+            with pytest.raises(NoBaseDirectory):
+                _facts(arguments, "")
         outside = os.path.realpath(tmp_path / "outside")
         os.symlink(tmp_path / "outside", ws / "https:")  # now the tool opens a path
         facts = _facts({"url": "https://example.com/a/../b"}, str(ws))
@@ -835,15 +853,19 @@ class TestThePathsFact:
                 _facts(arguments, "")
         with pytest.raises(NoBaseDirectory):
             _facts({"doc": "xy://creds"}, "", roles={"doc": "path"})
-        assert _facts({"document": "xy://creds"}, "") == []  # a key naming no path: a URL
+        with pytest.raises(NoBaseDirectory):  # (1.3.11) a path beside ``xy:``, if one is there
+            _facts({"document": "xy://creds"}, "")
         for traversing in ("zz://x.io/../a", "de://../../outside/creds"):
             with pytest.raises(NoBaseDirectory):  # traversing, step 3 refuses it as relative
                 _facts({"d": traversing}, "")
         with pytest.raises(NoBaseDirectory):  # under a path name, as step 3 reads it
             _facts({"path": "https://x.io/../a"}, "")
-        # a key the paths fact reads as a path's but step 3 does not: a URL, as step 3 reads it
+        # (1.3.11) a key the paths fact reads as a path's but step 3 does not: it would be
+        # a path beside ``https:`` at the top level, as step 3 reads it, and is refused
         for key in ("redirect_uri", "profile", "image_file", "download_dir"):
-            assert _facts({key: "https://x.io/a"}, "") == [], key
+            with pytest.raises(NoBaseDirectory):
+                _facts({key: "https://x.io/a"}, "")
+        assert _facts({"o": {"profile": "https://x.io/a"}}, "") == []  # nested: no path
         creds = os.path.realpath(ws / "xy:" / "creds")
         assert creds in _facts({"image_file": "xy://creds"}, str(ws))  # with one named
 
@@ -1011,14 +1033,17 @@ class TestThePathsFactReadsAsStepThreeDoes:
 
     def test_prose_holding_a_web_url(self, ws: Path, tmp_path: Path) -> None:
         # a web URL's own ``..`` is no traversal of the text; one outside it is
-        for base in (str(ws), ""):
-            for value in (
-                "see https://x.io/a/../b for details",
-                "moved to wss://x.io/a/..\\b",
-                "\ufeffhttps://x.io/../../etc",
-                "Docs: HTTPS://x.io/../a, then https://y.io/b/../c.",
-            ):
-                assert _facts({"text": value}, base) == [], (value, base)
+        for value in (
+            "see https://x.io/a/../b for details",
+            "moved to wss://x.io/a/..\\b",
+            "\ufeffhttps://x.io/../../etc",
+            "Docs: HTTPS://x.io/../a, then https://y.io/b/../c.",
+        ):
+            assert _facts({"text": value}, str(ws)) == [], value
+            # (1.3.11) with no directory named, each would traverse beside an entry named
+            # for its first part: refused as relative, as step 3 refuses it
+            with pytest.raises(NoBaseDirectory):
+                _facts({"text": value}, "")
         passwd = os.path.realpath("/etc/passwd")
         for value in ("see ../../outside/creds", "../x https://y.io/a", "/etc/passwd https://y"):
             assert _facts({"text": value}, str(ws)), value

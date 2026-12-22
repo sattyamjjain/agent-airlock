@@ -7,12 +7,14 @@ link where the tool opens it (``xy://creds`` opens ``xy:/creds`` beside a link `
 a URL when it names none. Read in the server's own directory, that reading follows the
 server, not the tool: started anywhere else, ``{"document": "xy://creds"}`` was admitted.
 
-So the server refuses such a string, at every place the filesystem step would read it as a
-path if its first part were there, when that first part is shaped like a URL scheme, is no
-known URL scheme, and names nothing in the server's directory. Where it names an entry
-there, the 1.3.10 reading applies. Known schemes (``https``, ``s3``, ``file``...) keep their
-1.3.10 verdicts, and so does every other door, which reads under the directory its host
-names.
+So the server refuses such a string as a relative path no working directory was named for,
+at every place the path check would read it as a path if its first part named an entry,
+whatever that first part says (``https:`` and ``s3:`` too), unless a first part of it surely
+names a directory or a link in the server's directory, where the 1.3.10 reading applies.
+Only that first part is looked up: a relative path whose first part the server's directory
+holds (``./xy://creds``, or ``xy:/creds`` with no ``://``) is still read there. A URL-named
+argument or key and an argument with the ``url`` role keep the 1.3.10 reading, and so does
+every door that reads under the directory its host names.
 """
 
 from __future__ import annotations
@@ -76,8 +78,10 @@ def _behavior(engine: DecisionEngine, tool: str, arguments: dict[str, Any]) -> s
     return str(_answer(engine, tool, arguments)["behavior"])
 
 
-#: The rule the server's new refusal names, as ``_screened`` reports it.
-_NEW_RULE = "screen:door_unknown_scheme"
+#: The rules the server's refusal of a relative path names, as ``_screened`` reports them:
+#: the path check's, or the door's own where only the door reads the value as a path (an
+#: item of a top-level list under a key named for no path).
+_NEW_RULES = ("screen:relative_path", "screen:door_relative_path")
 
 
 def _why(engine: DecisionEngine, tool: str, arguments: dict[str, Any]) -> str:
@@ -93,6 +97,22 @@ _UNPLACED = [
     ("mcp__fs__get", {"document": "\ufeffxy://creds"}),
     ("mcp__fs__get", {"document": "XY://creds"}),
     ("mcp__fs__list", {"documents": ["xy://creds"]}),
+    # (round 2) no first part is exempt by its shape or its name
+    ("mcp__fs__get", {"document": "x_y://creds"}),
+    ("mcp__fs__get", {"document": "1x://creds"}),
+    ("mcp__fs__get", {"document": "xy:://creds"}),
+    ("mcp__fs__get", {"document": "a b://creds"}),
+    ("mcp__fs__get", {"document": "x\udcffy://creds"}),
+    ("mcp__fs__get", {"document": "sub/xy://creds"}),
+    ("mcp__fs__get", {"document": "link/a://creds"}),
+    ("mcp__fs__get", {"document": "https://creds"}),
+    ("mcp__fs__get", {"document": "s3://bucket/key.json"}),
+    ("mcp__fs__get", {"path": "gs://creds"}),
+    ("mcp__fs__get", {"options": {"source": "hf://org/model"}}),
+    ("mcp__fs__get", {"options": {"note": "xy://creds.txt"}}),
+    ("mcp__fs__keys", {"options": {"xy://creds.json": 1}}),
+    ("mcp__fs__name", {"xy://creds": "v"}),
+    ("Read", {"file_path": "https://example.com/a"}),
 ]
 
 
@@ -105,7 +125,7 @@ class TestAStringTheServerCannotPlace:
         engine = _engine(tmp_path, ws)
         monkeypatch.chdir(tmp_path / "elsewhere")
         assert _behavior(engine, tool, arguments) == "deny"
-        assert _why(engine, tool, arguments) == _NEW_RULE
+        assert _why(engine, tool, arguments) in _NEW_RULES
 
     @pytest.mark.parametrize(
         ("tool", "arguments"),
@@ -118,15 +138,18 @@ class TestAStringTheServerCannotPlace:
             ("Write", {"file_path": "xy://new.txt", "content": "x"}),
         ],
     )
-    def test_is_refused_from_a_directory_inside_the_roots(
+    def test_is_refused_from_a_directory_where_its_first_part_names_nothing(
         self, tmp_path: Path, ws: Path, monkeypatch: pytest.MonkeyPatch, tool: str,
         arguments: dict[str, Any],
     ) -> None:  # fmt: skip
-        # read under ws/sub, where nothing is named xy:, each lands inside the roots
+        # ws/sub, inside the roots, holds nothing named xy: or de:, so the first part names
+        # nothing there. Only that first part is looked up: from ws/sub a string whose first
+        # part ws/sub holds (``./xy://creds``), or a relative path with no ``://``
+        # (``xy:/creds``), is still read in ws/sub, the server's own directory
         engine = _engine(tmp_path, ws)
         monkeypatch.chdir(ws / "sub")
         assert _behavior(engine, tool, arguments) == "deny"
-        assert _why(engine, tool, arguments) == _NEW_RULE
+        assert _why(engine, tool, arguments) in _NEW_RULES
 
     def test_the_refusal_says_to_send_an_absolute_path(
         self, tmp_path: Path, ws: Path, monkeypatch: pytest.MonkeyPatch
@@ -135,18 +158,41 @@ class TestAStringTheServerCannotPlace:
         monkeypatch.chdir(tmp_path / "elsewhere")
         answer = _answer(engine, "mcp__fs__get", {"document": "xy://creds"})
         message = answer["message"]
-        assert _why(engine, "mcp__fs__get", {"document": "xy://creds"}) == _NEW_RULE
-        assert message.startswith("AIRLOCK_BLOCK: 'mcp__fs__get'")
-        assert "absolute path" in message
-        assert "xy" not in message  # the value is not repeated to the model
+        assert _why(engine, "mcp__fs__get", {"document": "xy://creds"}) in _NEW_RULES
+        assert message.startswith("AIRLOCK_BLOCK: ") and "'mcp__fs__get'" in message
+        assert "absolute path" in message  # the path check's refusal of a relative path
 
-    def test_an_unknown_scheme_naming_nothing_beside_the_server_is_refused(
-        self, tmp_path: Path, ws: Path, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            {"document": "qq://creds"},
+            {"document": "https://example.com/a.json"},
+            {"path": "https://example.com/a"},
+            {"documents": ["s3://b/k.json"]},
+            {"dataset": "hf://datasets/org/name"},
+            {"dsn": "duckdb:///data.db"},
+            {"object": "r2://bucket/key.json"},
+            {"config": {"source": "hf://org/model/config.json"}},
+        ],
+    )
+    def test_any_first_part_naming_nothing_beside_the_server_is_refused(
+        self, tmp_path: Path, ws: Path, monkeypatch: pytest.MonkeyPatch, arguments: dict[str, Any]
     ) -> None:
-        # the server cannot tell it from xy://creds: the tool may open it as a path
+        # the server cannot tell any of these from xy://creds: the tool may open each as a
+        # path beside a link of that name. A known scheme is no exception at a path place
         engine = _engine(tmp_path, ws)
         monkeypatch.chdir(ws)
-        assert _behavior(engine, "mcp__fs__get", {"document": "qq://creds"}) == "deny"
+        assert _behavior(engine, "mcp__fs__get", arguments) == "deny"
+        assert _why(engine, "mcp__fs__get", arguments) in _NEW_RULES
+
+    def test_a_first_part_that_is_no_directory_or_link_places_nothing(
+        self, tmp_path: Path, ws: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # a regular file named ``qq:`` beside the server: nothing opens a path through it
+        (ws / "sub" / "qq:").write_text("x\n")
+        engine = _engine(tmp_path, ws)
+        monkeypatch.chdir(ws / "sub")
+        assert _why(engine, "mcp__fs__get", {"document": "qq://creds"}) in _NEW_RULES
 
 
 class TestWhatKeepsItsVerdict:
@@ -165,7 +211,7 @@ class TestWhatKeepsItsVerdict:
         engine = _engine(tmp_path, ws)
         monkeypatch.chdir(ws)
         assert _behavior(engine, "mcp__fs__get", arguments) == "deny"
-        assert _why(engine, "mcp__fs__get", arguments) != _NEW_RULE  # the path check's own
+        assert _why(engine, "mcp__fs__get", arguments) not in _NEW_RULES  # the path check's own
 
     def test_an_entry_the_servers_directory_holds_inside_the_roots_is_admitted(
         self, tmp_path: Path, ws: Path, monkeypatch: pytest.MonkeyPatch
@@ -177,12 +223,12 @@ class TestWhatKeepsItsVerdict:
     @pytest.mark.parametrize(
         "arguments",
         [
-            {"document": "https://example.com/a.json"},
-            {"document": "HTTPS://example.com/a.json"},
-            {"document": "s3://bucket/key.json"},
-            {"document": "postgres://db.example.com/app"},
             {"url": "https://example.com/a"},
-            {"document": "see xy://creds in the notes"},
+            {"link": "obsidian://open?vault=v"},
+            {"uri": "vscode://file/home/u/a.py"},
+            {"urls": ["chrome://version"]},
+            {"options": {"url": "s3://bucket/key.json"}},
+            {"source": {"url": "https://example.com/a.json"}},
             {"document": "a sentence with no path"},
             {"options": {"note": "xy://creds"}},
             {"document": "docs/a.txt"},
@@ -201,18 +247,54 @@ class TestWhatKeepsItsVerdict:
             expected = "deny"  # read under elsewhere, outside the roots, as in 1.3.10
         assert _behavior(engine, "mcp__fs__get", arguments) == expected
 
-    @pytest.mark.parametrize("where", ["ws", "sub"])
-    def test_a_known_scheme_under_a_path_name_is_read_as_before(
+    @pytest.mark.parametrize("where", ["ws", "sub", "elsewhere"])
+    def test_a_url_place_keeps_the_1_3_10_reading(
         self, tmp_path: Path, ws: Path, monkeypatch: pytest.MonkeyPatch, where: str
     ) -> None:
-        # 1.3.10 reads it as a relative path under the server's directory: inside the roots
-        monkeypatch.chdir(ws if where == "ws" else ws / "sub")
+        # a URL-named key or argument is read as 1.3.10 read it: beside the server's own
+        # ``xy:`` link a path (refused as a link), elsewhere a URL
+        monkeypatch.chdir({"ws": ws, "sub": ws / "sub", "elsewhere": tmp_path / "elsewhere"}[where])
         engine = _engine(tmp_path, ws)
-        assert _behavior(engine, "mcp__fs__read", {"path": "https://example.com/a"}) == "allow"
-        assert _behavior(engine, "mcp__fs__list", {"documents": ["s3://b/k.json"]}) == "allow"
-        # a file: URI is read as the path it names, and refused for that path
-        why = _why(engine, "mcp__fs__get", {"document": "file:///etc/passwd"})
-        assert why.startswith("screen:") and why != _NEW_RULE
+        for tool, arguments in (("mcp__fs__url", {"url": "xy://creds"}),
+                                ("mcp__fs__link", {"link": "xy://creds"})):  # fmt: skip
+            why = _why(engine, tool, arguments)
+            assert why not in _NEW_RULES
+            assert (why == "screen:allow") is (where != "ws"), (arguments, why)
+        assert _why(engine, "mcp__fs__url", {"url": "file:///etc/passwd"}) not in _NEW_RULES
+
+    def test_a_file_uri_at_a_path_place_is_refused_as_relative(
+        self, tmp_path: Path, ws: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # a tool that opens its argument as a path opens ``file:/...`` beside an entry
+        # named ``file:`` (1.3.9): the server cannot see whether one is there
+        monkeypatch.chdir(ws)
+        engine = _engine(tmp_path, ws)
+        inside = (ws / "docs" / "a.txt").as_uri()
+        for tool, arguments in (("mcp__fs__get", {"document": inside}),
+                                ("mcp__fs__read", {"path": inside}),
+                                ("mcp__fs__list", {"documents": [inside]})):  # fmt: skip
+            assert _why(engine, tool, arguments) in _NEW_RULES, arguments
+        assert _why(engine, "mcp__fs__url", {"url": inside}) not in _NEW_RULES  # as 1.3.10
+
+    @pytest.mark.parametrize("where", ["ws", "elsewhere"])
+    def test_a_drive_rooted_value_keeps_its_reading(
+        self, tmp_path: Path, ws: Path, monkeypatch: pytest.MonkeyPatch, where: str
+    ) -> None:
+        # ``C:/`` is a drive on Windows: read as 1.3.10 read it, never by the new rule
+        monkeypatch.chdir(ws if where == "ws" else tmp_path / "elsewhere")
+        engine = _engine(tmp_path, ws)
+        why = _why(engine, "mcp__fs__get", {"document": "C://Users/a.txt"})
+        assert why not in _NEW_RULES
+
+    def test_where_no_name_holds_a_colon_the_rule_is_off(
+        self, tmp_path: Path, ws: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock import _base_dir
+
+        monkeypatch.setattr(_base_dir, "_COLONS_IN_NAMES", False)  # as on Windows
+        monkeypatch.chdir(tmp_path / "elsewhere")
+        engine = _engine(tmp_path, ws)
+        assert _behavior(engine, "mcp__fs__get", {"document": "xy://creds"}) == "allow"
 
     def test_absolute_paths_keep_their_verdict(
         self, tmp_path: Path, ws: Path, monkeypatch: pytest.MonkeyPatch
