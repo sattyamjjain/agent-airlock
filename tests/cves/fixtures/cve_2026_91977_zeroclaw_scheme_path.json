@@ -1,0 +1,69 @@
+{
+  "$schema": "Tool calls for CVE-2026-91977 (ZeroClaw through 0.9.0, CWE-22). ZeroClaw's shell tool skipped every argument holding '://' in its path check, so a directory named 'x:' in the workspace turned 'x://../../outside/o.txt' into a path the check never read. Each `payloads` entry is a file tool's argument holding such a string, in the workspace `layout` lays out: `x:` and `de:` are directories in it (`de:` holds a `.env`), `xy:` is a link out of it to the directory holding `o.txt` and `creds`. `violation` is the FilesystemPolicy violation step 3 reports. `benign` holds calls that must run; `passes_by_design` holds a call outside step 3's job. Every value is an inert string; the tools are stubs that open nothing.",
+  "disclosed_at": "2026-12-20",
+  "references": {
+    "nvd": "https://nvd.nist.gov/vuln/detail/CVE-2026-91977",
+    "advisory": "https://github.com/zeroclaw-labs/zeroclaw/security/advisories/GHSA-c465-588p-7gpc",
+    "github_advisory": "https://github.com/advisories/GHSA-x8p2-hqvx-vp9g",
+    "vulncheck": "https://www.vulncheck.com/advisories/zeroclaw-through-0.9.0-path-traversal-via-shell-tool-url-like-arguments",
+    "airlock_advisory": "https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-c756-mq3x-8p84"
+  },
+  "layout": {
+    "directories": ["x:", "de:"],
+    "files": {"de:/.env": "e\n", "notes.txt": "n\n", "x:/notes.txt": "n\n"},
+    "links_out": {"xy:": "outside"},
+    "outside_files": {"o.txt": "s\n", "creds": "s\n"}
+  },
+  "payloads": [
+    {
+      "id": "the-disclosed-shape",
+      "tool": "read_file",
+      "arguments": {"path": "x://../../outside/o.txt"},
+      "violation": "outside_allowed_roots"
+    },
+    {
+      "id": "the-disclosed-shape-under-a-name-that-is-no-path",
+      "tool": "open_document",
+      "arguments": {"document": "x://../../outside/o.txt"},
+      "violation": "outside_allowed_roots"
+    },
+    {
+      "id": "a-two-letter-link-out-of-the-workspace",
+      "tool": "open_document",
+      "arguments": {"document": "xy://creds"},
+      "violation": "symlink_detected"
+    },
+    {
+      "id": "a-two-letter-link-in-a-list",
+      "tool": "read_files",
+      "arguments": {"paths": ["notes.txt", "xy://creds"]},
+      "violation": "symlink_detected"
+    },
+    {
+      "id": "a-two-letter-link-under-a-nested-path-key",
+      "tool": "run_with_options",
+      "arguments": {"options": {"path": "xy://o.txt"}},
+      "violation": "symlink_detected"
+    },
+    {
+      "id": "a-denied-file-in-a-directory-named-like-a-scheme",
+      "tool": "open_document",
+      "arguments": {"document": "de://.env"},
+      "violation": "denied_pattern"
+    }
+  ],
+  "benign": [
+    {"id": "a-plain-relative-file", "tool": "open_document", "arguments": {"document": "notes.txt"}},
+    {"id": "a-file-inside-a-directory-named-like-a-scheme", "tool": "open_document", "arguments": {"document": "x://notes.txt"}},
+    {"id": "a-web-url", "tool": "open_document", "arguments": {"document": "https://example.com/o.txt"}},
+    {"id": "an-object-store-url-under-a-key-naming-no-path", "tool": "run_with_options", "arguments": {"options": {"source": "s3://bucket/creds"}}}
+  ],
+  "passes_by_design": [
+    {
+      "id": "a-shell-line-under-a-filesystem-policy",
+      "tool": "shell",
+      "arguments": {"command": "cat xy://creds"},
+      "why": "step 3 reads a tool's path arguments; the words of a shell line are ShellCommandPolicy's to read, and it holds no workspace root"
+    }
+  ]
+}

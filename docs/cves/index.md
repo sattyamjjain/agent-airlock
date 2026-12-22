@@ -108,6 +108,7 @@ catalog and the tests stay in lockstep.
 | [CVE-2026-85620](#cve-2026-85620) | Postgres MCP Pro restricted mode reads files through a FROM-clause function | 8.6 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:N/A:N, CWE-863 (CVSS 4.0: 9.2 CRITICAL) | Partial |
 | [CVE-2026-85787](#cve-2026-85787) | awslabs postgres-mcp-server's read-only denylist missed the dblink functions | 6.5 (MEDIUM) — CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:H/A:N, CWE-184 (CVSS 4.0: 7.1 HIGH) | Partial |
 | [CVE-2026-90898](#cve-2026-90898) | Bifrost MCP client registration spawns an unauthenticated stdio command | 9.8 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H, CWE-284 + CWE-306 | Partial |
+| [CVE-2026-91977](#cve-2026-91977) | ZeroClaw: a path holding ``://`` skipped by the shell tool's path check | 7.1 (HIGH), CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:P/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N, CWE-22 | Strong |
 
 ## Covered inside umbrella modules
 
@@ -2707,3 +2708,42 @@ a new guard**. A deployment that routes registration payloads through
 survives the auth hole; one that does not, does not.
 
 <a id="cve-2026-90898"></a>
+
+### CVE-2026-91977
+
+**ZeroClaw: a path holding ``://`` skipped by the shell tool's path check**
+
+- **CVSS:** 7.1 (HIGH), CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:P/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N, CWE-22
+- **Airlock fit:** strong
+- **NVD:** [https://nvd.nist.gov/vuln/detail/CVE-2026-91977](https://nvd.nist.gov/vuln/detail/CVE-2026-91977)
+- **Advisory:** [https://github.com/zeroclaw-labs/zeroclaw/security/advisories/GHSA-c465-588p-7gpc](https://github.com/zeroclaw-labs/zeroclaw/security/advisories/GHSA-c465-588p-7gpc)
+- **Regression test:** [`tests/cves/test_cve_2026_91977_zeroclaw_scheme_path.py`](https://github.com/sattyamjjain/agent-airlock/blob/main/tests/cves/test_cve_2026_91977_zeroclaw_scheme_path.py)
+
+**Vulnerability**
+
+"ZeroClaw through 0.9.0 contains a path traversal vulnerability in the shell tool's path
+check (SecurityPolicy::forbidden_path_argument_impl), which skips any argument containing
+'://' on the assumption that it is a URL. Attackers who can steer the agent can create a
+workspace directory such as 'x:' and run allowlisted commands like 'cat
+x://../../outside/o.txt' to read files outside the workspace or under forbidden_paths
+without an approval prompt." NVD names no fixed release (its range is "through 0.9.0"),
+and this module cites no upstream fix.
+
+**Airlock mitigation**
+
+**In scope:** a file tool's argument holding ``://`` whose text up to the first ``/``
+names a directory or link where the tool opens it. Step 3 (``FilesystemPolicy``) reads
+such a string as a path, top level, in a list or under a path-named key, against
+``allowed_roots`` and ``deny_patterns``. Airlock's step 3 made the same assumption
+until 1.3.10 (GHSA-c756-mq3x-8p84): the disclosed shape, a one-letter ``x:`` climbing
+with ``..``, was refused before that by its drive-rooted and traversing shape, and a
+longer first part (``xy://creds`` through a link ``xy:``) has been refused since 1.3.10.
+**Out of scope:** the words of a shell line. ``ShellCommandPolicy`` holds no workspace
+root, so ``cat xy://creds`` is admitted, while a read its ``read_deny`` lists name is
+refused (``cat de://.env``); keep file reads in a tool step 3 reads, or deny ``cat`` by
+rule.
+
+An existing control (``FilesystemPolicy``, 1.3.10's reading) already refuses the shape,
+so this is a second-defence fixture, not a new guard.
+
+<a id="cve-2026-91977"></a>
