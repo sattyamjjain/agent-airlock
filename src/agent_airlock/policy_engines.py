@@ -62,7 +62,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from ._arg_walk import iter_argument_values, path_text, url_text
+from ._arg_walk import ArgumentValue, iter_argument_values, path_text, url_text
 from ._base_dir import (
     RELATIVE_PATH_HINT,
     NoBaseDirectory,
@@ -72,6 +72,7 @@ from ._base_dir import (
     file_uri_prose,
     names_a_local_entry,
     path_texts,
+    remembering_entries,
     under_base,
 )
 from ._url_host import (
@@ -182,14 +183,12 @@ def _names_a_place(value: Any, role: str | None) -> bool:
     """(1.3.10) Whether step 3 reads ``value`` as a path under any key, by what the value
     is rather than the key it sits under: a ``file:`` URI (in any text a host reads it as,
     a URL object's included, one no reader can read too), an ``os.PathLike``, or a string
-    whose shape is absolute, home-relative or traversing (``core._is_absolute_or_escaping``,
-    which reads each ``_base_dir.path_texts`` form). A relative value shaped like a path
-    only by a separator or an extension (``owner/name``) is a fact only under a path role
-    or a path-named key, as before, and so is text with whitespace right after ``file:``,
-    which is prose here (``_base_dir.file_uri_prose``); ``free_text`` and ``command``
-    arguments name none."""
-    from .core import _is_absolute_or_escaping
-
+    whose shape is absolute, home-relative or traversing in some ``_base_dir.path_texts``
+    form that is not read as a URL (:func:`_place_text`). A relative value shaped like a
+    path only by a separator or an extension (``owner/name``) is a fact only under a path
+    role or a path-named key, as before, and so is text with whitespace right after
+    ``file:``, which is prose here (``_base_dir.file_uri_prose``); ``free_text`` and
+    ``command`` arguments name none."""
     if role in ("free_text", "command"):
         return False
     if path_text(value) is not None:
@@ -200,7 +199,45 @@ def _names_a_place(value: Any, role: str | None) -> bool:
     if _is_file_url_text(text):
         # (1.3.10) whitespace right after ``file:`` under a key that names no path: prose
         return not (isinstance(value, str) and file_uri_prose(text))
-    return isinstance(value, str) and "://" not in text and _is_absolute_or_escaping(text)
+    return isinstance(value, str) and any(map(_place_text, path_texts(text)))
+
+
+def _place_text(form: str) -> bool:
+    """(1.3.10) Whether one text a host reads a value as is absolute, home-relative or
+    traversing by shape, as step 3 reads it under any key, and not a URL: a URL starts with
+    a scheme and holds ``://``, and its first part names no entry where the tool opens it
+    (``_base_dir.names_a_local_entry``), or the call's host named no directory to look in.
+    So ``/ws/xy://creds``, ``../xy://creds`` and, beside a directory ``de:``,
+    ``de://../../creds`` are places; ``https://x.io/../a`` is a URL."""
+    from .core import _absolute_or_escaping_text
+
+    if not _absolute_or_escaping_text(form.strip()):
+        return False
+    return "://" not in form or scheme_of(form) is None or names_a_local_entry(form) is True
+
+
+def _local_entry(url: str) -> bool | None:
+    """(1.3.10) Whether ``url``, a string holding ``://``, names an entry where the tool
+    opens it in any text a host reads it as (``_base_dir.path_texts``): True when one form
+    does, None when the call's host named no directory to look in, else False."""
+    found = {names_a_local_entry(form) for form in path_texts(url)}
+    return True if True in found else (None if None in found else False)
+
+
+def _local_path(leaf: ArgumentValue, value: Any, url: str, role: str | None) -> bool:
+    """(1.3.10) Whether a string holding ``://`` in a path argument names a path: its first
+    part names an entry where the tool opens it, in any text a host reads it as. Where the
+    call's host named no directory to look in, it does under a ``path`` role or a key
+    step 3 reads as a path's (``core.PATH_PARAM_NAMES``), and is refused as relative
+    (NoBaseDirectory); under any other key it is a URL, as step 3 reads it."""
+    from .core import PATH_PARAM_NAMES
+
+    if not isinstance(value, str):
+        return False
+    local = _local_entry(url)
+    if local is not None:
+        return local
+    return role == "path" or leaf.key.lower() in PATH_PARAM_NAMES
 
 
 def _is_file_url_text(url: str) -> bool:
@@ -222,6 +259,11 @@ def checked_facts(call: GuardCall) -> dict[str, Any]:
             to read it under (``_base_dir``).
         ArgumentNestingError: Input nested too deep, or holding itself.
     """
+    with remembering_entries():  # (1.3.10) each first part looked up once
+        return _checked_facts(call)
+
+
+def _checked_facts(call: GuardCall) -> dict[str, Any]:
     arguments = {str(getattr(k, "key", k)): v for k, v in call.arguments.items()}
     roles = {str(k): str(v) for k, v in call.roles.items()}
     paths: list[str] = []
@@ -246,10 +288,11 @@ def checked_facts(call: GuardCall) -> dict[str, Any]:
                 host = _fact_host(url)
                 if host is not None:
                     hosts.append(host)
-                local = isinstance(value, str) and names_a_local_entry(url)
-                if not (is_path and (scheme == "file" or local)):
+                # (1.3.10) in a path argument a file: URI names a path, a fact too, and so
+                # does a string whose first part names an entry where the tool opens it
+                # (:func:`_local_entry`)
+                if not (is_path and (scheme == "file" or _local_path(leaf, value, url, role))):
                     continue
-                # (1.3.10) a file: URI in a path argument names a path, a fact too
             # (1.3.8) a URL a WHATWG client reads that the reading above does not: one
             # after a leading control character or space (`\x01http://...`), or a web scheme
             # with no `//` (`http:169.254.169.254/`, `ws:127.0.0.1/`). Its scheme is a fact,

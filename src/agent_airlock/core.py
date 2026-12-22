@@ -104,6 +104,7 @@ from ._base_dir import (
     file_uri_prose,
     names_a_local_entry,
     path_texts,
+    remembering_entries,
 )
 from ._coro import is_coroutine_function
 from ._log import structlog
@@ -942,7 +943,7 @@ def _shaped_like_a_path(value: str) -> bool:
     if "/" in value or "\\" in value:
         # Exclude URLs, but (1.3.10) not a string whose first part names an entry where the
         # tool opens it: ``xy://creds`` opens ``xy:/creds`` beside a directory ``xy:``
-        return "://" not in value or names_a_local_entry(value)
+        return "://" not in value or names_a_local_entry(value) is True
 
     # Common file extensions
     return any(
@@ -1036,14 +1037,19 @@ def _looks_like_nested_path(key: str, value: str) -> bool:
 
 def _nested_path_text(key: str, value: str) -> bool:
     """:func:`_looks_like_nested_path`'s separator and extension tests, for one text (1.3.10:
-    each text a host may read the value as). A string holding ``://`` is one when its first
-    part names an entry where the tool opens it (``_base_dir.names_a_local_entry``), with no
-    file extension needed; else it is a URL."""
+    each text a host may read the value as). A string holding ``://`` whose first part names
+    no entry where the tool opens it (``_base_dir.names_a_local_entry``) is a URL; one whose
+    first part does meets these tests as any other string does. Where a door's host named no
+    directory to look in, it is a path under a path-named key, which step 3 refuses as
+    relative, and a URL under any other."""
+    path_key = key.lower() in PATH_PARAM_NAMES
     if "://" in value:
-        return names_a_local_entry(value)
+        entry = names_a_local_entry(value)
+        if not entry:
+            return entry is None and path_key
     has_separator = "/" in value or "\\" in value
     has_extension = value.lower().endswith(_PATH_EXTENSIONS)
-    if key.lower() in PATH_PARAM_NAMES:
+    if path_key:
         return has_separator or has_extension
     return has_separator and has_extension
 
@@ -1274,11 +1280,12 @@ def _bound_path_value(value: Any, path: str, resolved: Path) -> Any:
     A plain path string becomes the absolute path it resolved to, a ``pathlib`` path the
     same, in its own class. None (passed as given): a ``file:`` URI, whose string is not
     the path, any other ``os.PathLike``, whose type cannot be rebuilt, and (1.3.10) an
-    ``http`` or ``https`` URL, read as a path only beside a directory so named: the tool
-    gets the URL. A string of another scheme so read is bound.
+    ``http`` or ``https`` URL in any text a host reads it as (``_base_dir.path_texts``,
+    ``\ufeffhttps://`` among them), read as a path only beside a directory so named: the
+    tool gets the URL. A string of another scheme so read is bound.
     """
     if isinstance(value, str):
-        if _WEB_URL.match(value):
+        if any(_WEB_URL.match(form) for form in path_texts(value)):
             return None
         return str(resolved) if str.__eq__(value, path) is True else None
     if isinstance(value, PurePath):
@@ -3428,9 +3435,10 @@ class Airlock:
             # str or pathlib argument is then rebound to the absolute path it resolved to
             # when checked, so the tool opens what was checked (GHSA-52hc-jp32-qrr3).
             path_bindings: dict[str, tuple[str, Any]] = {}
-            fs_error = self._validate_filesystem_paths(
-                func_name, arguments, path_bindings, call_roles, passed_names=cleaned_kwargs
-            )
+            with remembering_entries():  # (1.3.10) each first part looked up once
+                fs_error = self._validate_filesystem_paths(
+                    func_name, arguments, path_bindings, call_roles, passed_names=cleaned_kwargs
+                )
             if fs_error is not None:
                 context._refused_at = "3:filesystem_paths"
                 if not self._shadowed(func_name, context, resolved_policy, fs_error):

@@ -3,15 +3,20 @@ tool opens it.
 
 On Linux and macOS a directory may be named ``xy:``, and ``open("xy://creds")`` opens
 ``xy:/creds``. Step 3 skipped every string holding ``://`` as a URL. It now reads one as a
-path when the text up to its first ``/`` or ``\\`` exists (a dangling link too) in the
-call's base directory, or this process's working directory when no door set one. Nothing
-else decides: an ordinary URL (``https://``, ``s3://``, ``postgres://``) is read as in 1.3.9.
+path when the text up to its first ``/``, or up to its first ``/`` or ``\\``, is a
+directory or a link (a dangling one too) in the call's base directory, or this process's
+working directory when no door set one, or cannot be looked up for any reason but its
+absence. Nothing else decides: an ordinary URL (``https://``, ``s3://``, ``postgres://``) is
+read as in 1.3.9, and so is one beside a regular file so named. Nested under a key that
+names no path, such a string meets the usual nested rule (a separator and a file
+extension).
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import json
 import os
 import sys
@@ -21,6 +26,7 @@ from typing import Any
 import pytest
 
 from agent_airlock import Airlock, AirlockConfig, SecurityPolicy
+from agent_airlock._base_dir import NoBaseDirectory, names_a_local_entry, reading_under
 from agent_airlock.doors.engine import DecisionEngine
 from agent_airlock.doors.hosts import HOSTS, decide_hook
 from agent_airlock.filesystem import FilesystemPolicy
@@ -33,8 +39,8 @@ _DENY = [".env", "*.pem"]
 
 @pytest.fixture
 def ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """The tool's directory: ``xy:`` and ``link`` are links out of it, ``de:`` a directory in
-    it holding a denied ``.env``, and ``dl:`` a dangling link."""
+    """The tool's directory: ``xy:``, ``a\\b:`` and ``link`` are links out of it, ``de:`` a
+    directory in it holding a denied ``.env``, and ``dl:`` a dangling link."""
     ws = (tmp_path / "ws").resolve()
     outside = (tmp_path / "outside").resolve()
     (ws / "de:").mkdir(parents=True)
@@ -45,6 +51,7 @@ def ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (ws / "o.txt").write_text("o\n")
     os.symlink(outside, ws / "xy:")
     os.symlink(outside, ws / "link")
+    os.symlink(outside, ws / "a\\b:")
     os.symlink(tmp_path / "nowhere", ws / "dl:")
     monkeypatch.chdir(ws)
     return ws
@@ -94,13 +101,34 @@ def _tools(config: AirlockConfig) -> dict[str, Any]:
 
 
 _INTO_A_LINK = ["xy://creds", "de://.env", "link/a://b", " xy://creds", "\ufeffxy://creds"]
+#: The shapes read by the nested rule: a value, or a mapping key, under a key naming no path
+_NESTED = ("nested", "key")
 
 
 class TestAPathStringHoldingASchemeIsReadAsAPath:
-    @pytest.mark.parametrize("value", _INTO_A_LINK)
+    @pytest.mark.parametrize("value", [*_INTO_A_LINK, "a\\b://creds"])
     def test_every_shape_refuses_it(self, ws: Path, value: str) -> None:
         for shape, call in _tools(_config(ws)).items():
-            assert isinstance(call(value), dict), (shape, value)
+            if shape not in _NESTED:
+                assert isinstance(call(value), dict), (shape, value)
+
+    def test_nested_under_a_key_naming_no_path(self, ws: Path) -> None:
+        # the usual nested rule: a separator and a file extension, as for any other string
+        tools = _tools(_config(ws))
+        for shape in _NESTED:
+            for value in ("xy://creds", "link/a://b", "a\\b://creds", "zz://a/b.json"):
+                assert tools[shape](value) == "ran", (shape, value)
+            for value in ("de://.env", "xy://creds.txt", " xy://creds.json"):
+                assert isinstance(tools[shape](value), dict), (shape, value)
+        # the first part names no entry: a URL whatever its shape, as in 1.3.9
+        assert tools["nested"]("zz://a/b.json") == "ran"
+
+    def test_long_prose_beside_a_directory(self, ws: Path) -> None:
+        (ws / "src").mkdir()
+        tools = _tools(_config(ws))
+        prose = "src/core.py: " + "the caller now reads the value and " * 40 + "see https://x.io"
+        assert tools["nested"](prose) == "ran"
+        assert tools["nested"]("src/" + "/".join(["a"] * 80) + " https://x.io") == "ran"
 
     @pytest.mark.parametrize("value", ["xy://creds", "de://.env"])
     def test_bytes(self, ws: Path, value: str) -> None:
@@ -123,9 +151,18 @@ class TestAPathStringHoldingASchemeIsReadAsAPath:
     @pytest.mark.parametrize("symlinks", [False, True])
     def test_allowed_roots_alone(self, ws: Path, symlinks: bool) -> None:
         tools = _tools(_config(ws, deny_patterns=[], allow_symlinks=symlinks))
-        for shape in ("paths", "document", "options", "nested"):
+        for shape in ("paths", "document", "options"):
             assert isinstance(tools[shape]("xy://creds"), dict), shape
+        assert isinstance(tools["nested"]("xy://creds.txt"), dict)
         assert tools["document"]("de://notes.txt") == "ran"
+
+    @pytest.mark.parametrize("value", ["xy\ud800://creds", "xy\x00://creds"])
+    def test_a_first_part_that_cannot_be_looked_up(self, ws: Path, value: str) -> None:
+        # a name the file system cannot encode or hold: read as the path it may be, and
+        # refused as its other spellings are, never as a URL
+        tools = _tools(_config(ws))
+        for shape in ("document", "path", "paths", "options"):
+            assert isinstance(tools[shape](value), dict), (shape, value)
 
 
 _URLS = [
@@ -136,6 +173,117 @@ _URLS = [
     "Read https://example.com/a.json please",
     "see https://x.io/a/b.txt",
 ]
+
+
+class TestTheLookup:
+    @pytest.mark.parametrize(
+        ("error", "found"),
+        [
+            (FileNotFoundError, False),
+            (NotADirectoryError, False),
+            (PermissionError, True),
+            (OSError, True),
+            (ValueError, True),
+            (UnicodeEncodeError, True),
+        ],
+    )
+    def test_what_an_error_means(
+        self, ws: Path, monkeypatch: pytest.MonkeyPatch, error: type[Exception], found: bool
+    ) -> None:
+        def lstat(path: Any) -> Any:
+            if error is UnicodeEncodeError:
+                raise UnicodeEncodeError("utf-8", "x", 0, 1, "surrogates not allowed")
+            raise error(path)
+
+        monkeypatch.setattr(os, "lstat", lstat)
+        assert names_a_local_entry("zz://a") is found
+
+    def test_a_name_too_long_for_any_file_system(
+        self, ws: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sentence = "I read the notes and want the steps for our deployment " * 5 + "see https:"
+        assert len(sentence) > 255
+        assert names_a_local_entry(sentence + "//x.io/a") is False
+        assert names_a_local_entry("é" * 300 + "://x") is False
+        tools = _tools(_config(ws))
+        assert tools["document"](sentence + "//example.com/notes") == "ran"
+        with reading_under(str(ws)):
+            assert names_a_local_entry(sentence + "//x.io/a") is False
+        real = os.lstat
+
+        def lstat(path: Any) -> Any:  # a name joined onto a base too deep: it may be there
+            if os.path.isabs(path):
+                raise OSError(errno.ENAMETOOLONG, "File name too long", path)
+            return real(path)
+
+        monkeypatch.setattr(os, "lstat", lstat)
+        with reading_under(str(ws)):
+            assert names_a_local_entry("zz://a") is True
+            assert names_a_local_entry(sentence + "//x.io/a") is False
+
+    def test_a_directory_or_a_link_only(self, ws: Path) -> None:
+        (ws / "ff:").write_text("")
+        os.mkfifo(ws / "fi:")
+        assert names_a_local_entry("de://a") is True
+        assert names_a_local_entry("xy://a") is True
+        assert names_a_local_entry("dl://a") is True
+        assert names_a_local_entry("ff://a") is False
+        assert names_a_local_entry("fi://a") is False
+        assert names_a_local_entry("zz://a") is False
+
+    def test_each_first_part(self, ws: Path) -> None:
+        assert names_a_local_entry("a\\b://creds") is True  # POSIX: one name, a\\b:
+        assert names_a_local_entry("de:\\x://y") is True  # a Windows reader stops at \\
+        assert names_a_local_entry("zz:\\x://y") is False
+        assert names_a_local_entry("/abs://x") is False
+
+    def test_under_a_base_directory(self, ws: Path, tmp_path: Path) -> None:
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        with reading_under(str(elsewhere)):
+            assert names_a_local_entry("xy://creds") is False
+        with reading_under(str(ws)):
+            assert names_a_local_entry("xy://creds") is True
+        with reading_under(""):
+            assert names_a_local_entry("xy://creds") is None  # nothing to look in
+        with reading_under(str(ws / "o.txt")):
+            assert names_a_local_entry("xy://creds") is False  # NotADirectoryError
+
+    def test_each_first_part_is_looked_up_once_per_call(
+        self, ws: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        looked: list[str] = []
+        real = os.lstat
+
+        def lstat(path: Any, *args: Any, **kwargs: Any) -> Any:
+            if str(path).endswith("https:"):
+                looked.append(str(path))
+            return real(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "lstat", lstat)
+        urls = [f"https://example.com/{i}/a.json" for i in range(300)]
+        tools = _tools(_config(ws))
+        assert tools["paths"](urls[0]) == "ran"
+        looked.clear()
+
+        @Airlock(config=_config(ws))
+        def many(documents: list[str], note: dict[str, int]) -> str:
+            return "ran"
+
+        assert many(documents=urls, note=dict.fromkeys(urls, 1)) == "ran"
+        assert len(looked) == 1, len(looked)
+        looked.clear()
+        from agent_airlock.policy_engines import checked_facts
+
+        call = GuardCall(tool="t", arguments={"files": urls}, session_id=None, metadata={})
+        assert checked_facts(call)["paths"] == []
+        assert len(looked) == 1, len(looked)
+        looked.clear()
+        engine = _engine(tmp_path, ws)
+        payload = _payload("claude-code", "x", ws)
+        payload["tool_input"] = {"documents": urls}
+        assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 0
+        assert 1 <= len(looked) <= 2, len(looked)  # the door's reading and the check's
 
 
 class TestAnOrdinaryUrlIsReadAsBefore:
@@ -166,6 +314,27 @@ class TestAnOrdinaryUrlIsReadAsBefore:
         assert document(document=url) == "ran"
         assert document(document="de://notes.txt") == "ran"
         assert seen == [url, str(ws / "de:" / "notes.txt")]  # another scheme is bound
+        seen.clear()
+        spelled = ["\ufeff" + url, "\xa0" + url, " " + url]
+        for value in spelled:
+            assert document(document=value) == "ran"
+        assert seen == spelled  # in any text a host reads it as
+
+    def test_a_regular_file_so_named_is_no_entry(
+        self, ws: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        home = tmp_path / "home"  # outside the roots, with a stray file ``https:``
+        home.mkdir()
+        (home / "https:").write_text("")
+        (home / "s3:").write_text("")
+        monkeypatch.chdir(home)
+        tools = _tools(_config(ws))
+        for url in _URLS:
+            for shape in ("paths", "document", "nested"):
+                assert tools[shape](url) == "ran", (shape, url)
+        (home / "s3:").unlink()
+        (home / "s3:").mkdir()  # a directory so named is one
+        assert isinstance(tools["document"]("s3://bucket/key"), dict)
 
 
 def _engine(tmp_path: Path, ws: Path, **config: Any) -> DecisionEngine:
@@ -227,8 +396,20 @@ class TestTheDoorsReadItWhereTheHostOpensIt:
         honeypot = HoneypotConfig(strategy=BlockStrategy.SOFT_BLOCK)
         engine = _engine(tmp_path, ws, honeypot_config=honeypot)
         payload = _payload("claude-code", "xy://creds", ws)
-        payload["tool_input"] = {"o": {"note": "xy://creds"}}
+        payload["tool_input"] = {"o": {"note": "xy://creds.txt"}}
         assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 2
+
+    @pytest.mark.parametrize("host", ["claude-code", "codex", "cursor"])
+    @pytest.mark.parametrize("value", ["a\\b://creds", "xy\ud800://creds", "xy\x00://creds"])
+    def test_a_hook_reads_each_first_part(
+        self, ws: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: str, value: str
+    ) -> None:
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        monkeypatch.chdir(elsewhere)
+        engine = _engine(tmp_path, ws)
+        payload = json.loads(json.dumps(_payload(host, value, ws)))  # as the host sends it
+        assert decide_hook(engine, HOSTS[host], payload).exit_code == 2
 
     def test_serve_check_reads_the_cwd_header_base(
         self, ws: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -250,6 +431,29 @@ class TestTheDoorsReadItWhereTheHostOpensIt:
         with reading_under(""):  # no directory named: read as a URL, as in 1.3.9
             assert engine.check(request).decision == "allow"
 
+    @pytest.mark.parametrize(
+        "arguments",
+        [{"path": "xy://creds"}, {"o": {"path": "xy://creds"}}, {"o": {"path": "https://x.io/a"}}],
+    )
+    def test_no_directory_named_and_a_path_key(
+        self, ws: Path, tmp_path: Path, arguments: dict[str, Any]
+    ) -> None:
+        # a door whose host named no directory (a gateway, serve with no X-Airlock-Cwd, a
+        # hook with no cwd): under a path-named key, a relative path it cannot read
+        engine = _engine(tmp_path, ws)
+        schema = {"type": "object", "properties": {"path": {}, "o": {}, "note": {}}}
+        request = {
+            "schema": "airlock.check/v1",
+            "tool": {"name": "get", "input_schema": schema},
+            "arguments": arguments,
+        }
+        with reading_under(""):
+            verdict = engine.check(request)
+            assert verdict.decision == "deny"
+            assert verdict.rule_id == "relative_path", verdict.rule_id
+            for other in ({"note": "xy://creds"}, {"o": {"note": "xy://creds.txt"}}):
+                assert engine.check({**request, "arguments": other}).decision == "allow"
+
     def test_the_permission_prompt_reads_its_session_directory(
         self, ws: Path, tmp_path: Path
     ) -> None:
@@ -260,20 +464,63 @@ class TestTheDoorsReadItWhereTheHostOpensIt:
         assert answer["behavior"] == "deny"
 
 
+def _facts(arguments: dict[str, Any], base: str, roles: dict[str, str] | None = None) -> list[str]:
+    from agent_airlock.policy_engines import checked_facts
+
+    extra: dict[str, Any] = {"roles": roles} if roles else {}
+    call = GuardCall(tool="t", arguments=arguments, session_id=None, metadata={}, **extra)
+    with reading_under(base):
+        return list(checked_facts(call)["paths"])
+
+
 class TestThePathsFact:
     def test_under_a_path_key(self, ws: Path) -> None:
-        from agent_airlock._base_dir import reading_under
-        from agent_airlock.policy_engines import checked_facts
-
         def facts(arguments: dict[str, Any]) -> list[str]:
-            call = GuardCall(tool="t", arguments=arguments, session_id=None, metadata={})
-            with reading_under(str(ws)):
-                return list(checked_facts(call)["paths"])
+            return _facts(arguments, str(ws))
 
         creds = os.path.realpath(ws / "xy:" / "creds")
         assert creds in facts({"path": "xy://creds"})
         assert creds in facts({"files": ["xy://creds"]})
+        assert creds in facts({"path": "a\\b://creds"})
         assert facts({"document": "xy://creds"}) == []  # a non-path key: the decided scope
         assert facts({"path": "https://example.com/a.json"}) == []
         with contextlib.suppress(Exception):
             assert facts({"path": "s3://bucket/key"}) == []
+
+    @pytest.mark.parametrize("value", [" xy://creds", "\txy://creds", "\nxy://creds"])
+    def test_in_each_text_a_host_reads(self, ws: Path, value: str) -> None:
+        creds = os.path.realpath(ws / "xy:" / "creds")
+        assert creds in _facts({"path": value}, str(ws))
+        assert creds in _facts({"files": [value]}, str(ws))
+        assert creds in _facts({"doc": value}, str(ws), roles={"doc": "path"})
+
+    def test_absolute_or_traversing_under_any_key(self, ws: Path, tmp_path: Path) -> None:
+        outside = os.path.realpath(tmp_path / "outside")
+
+        def out(value: str) -> bool:
+            return any(not p.startswith(str(ws) + os.sep) for p in _facts({"d": value}, str(ws)))
+
+        assert out(f"{ws}/xy://creds")
+        assert out("\ufeff" + f"{ws}/xy://creds")
+        assert out("../xy://creds")
+        assert os.path.join(outside, "creds") in _facts({"d": "de://../../outside/creds"}, str(ws))
+        assert _facts({"d": "https://x.io/../a"}, str(ws)) == []  # a URL: no such entry
+        assert _facts({"d": "zz://../../outside/creds"}, str(ws)) == []
+
+    def test_no_directory_named(self, ws: Path) -> None:
+        for arguments in (
+            {"path": "xy://creds"},
+            {"o": {"path": "https://x.io/a"}},
+            {"files": ["s3://bucket/key"]},
+        ):
+            with pytest.raises(NoBaseDirectory):
+                _facts(arguments, "")
+        with pytest.raises(NoBaseDirectory):
+            _facts({"doc": "xy://creds"}, "", roles={"doc": "path"})
+        assert _facts({"document": "xy://creds"}, "") == []  # a key naming no path: a URL
+        assert _facts({"d": "https://x.io/../a"}, "") == []
+        # a key the paths fact reads as a path's but step 3 does not: a URL, as step 3 reads it
+        for key in ("redirect_uri", "profile", "image_file", "download_dir"):
+            assert _facts({key: "https://x.io/a"}, "") == [], key
+        creds = os.path.realpath(ws / "xy:" / "creds")
+        assert creds in _facts({"image_file": "xy://creds"}, str(ws))  # with one named

@@ -23,9 +23,11 @@ Stdlib only, like the other underscore helpers.
 
 from __future__ import annotations
 
+import errno
 import os
 import posixpath
 import re
+import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -47,6 +49,7 @@ __all__ = [
     "names_a_local_entry",
     "path_texts",
     "reading_under",
+    "remembering_entries",
     "trimmed",
     "under_base",
     "usable_directory",
@@ -281,7 +284,8 @@ def reading_under(directory: str | None) -> Iterator[BaseDirectory]:
     base = BaseDirectory(usable_directory(directory))
     token = _BASE.set(base)
     try:
-        yield base
+        with remembering_entries():
+            yield base
     finally:
         _BASE.reset(token)
 
@@ -291,29 +295,100 @@ def current_base() -> BaseDirectory | None:
     return _BASE.get()
 
 
-#: Where the first part of a path ends.
+#: Where the first part of a path ends to a Windows reader; a POSIX one ends it at ``/``.
 _FIRST_SEPARATOR = re.compile(r"[/\\]")
 
+#: (1.3.10) What :func:`names_a_local_entry` found for each directory and first part, kept
+#: for the reading in progress (:func:`remembering_entries`).
+_ENTRIES: ContextVar[dict[tuple[str | None, str], bool] | None] = ContextVar(
+    "airlock_local_entries", default=None
+)
 
-def names_a_local_entry(text: str) -> bool:
-    """(1.3.10) Whether the part of ``text`` up to its first ``/`` or ``\\`` names an entry
-    (a file, a directory, or a link, a dangling one too) where the call's tool opens a
-    relative path: under the call's base directory when a door set one, else in this
-    process's working directory.
 
-    A string holding ``://`` is a path to such a tool when it does, ``xy://creds`` opening
-    ``xy:/creds`` beside a directory named ``xy:``, and a URL when it does not. Nothing else
-    decides: no list of schemes, so ``s3:`` and ``https:`` are read alike. A door whose host
-    named no usable directory leaves nothing to look in, and the string is read as a URL, as
-    in 1.3.9.
+@contextmanager
+def remembering_entries() -> Iterator[None]:
+    """(1.3.10) Look each first part up once in the enclosed reading: a call holding many
+    strings with one first part (``https:``) costs one lookup, not one per string and
+    reader. A reading already remembering keeps its own. Every door call remembers for the
+    call (:func:`reading_under`), and so do step 3 and the ``paths`` fact in process."""
+    if _ENTRIES.get() is not None:
+        yield
+        return
+    token = _ENTRIES.set({})
+    try:
+        yield
+    finally:
+        _ENTRIES.reset(token)
+
+
+def _first_parts(text: str) -> tuple[str, ...]:
+    """The first part of ``text`` to each reader, the empty one dropped: up to its first
+    ``/`` (POSIX, where ``a\\b:`` is one name) and up to its first ``/`` or ``\\``."""
+    posix = text.split("/", 1)[0]
+    windows = _FIRST_SEPARATOR.split(text, maxsplit=1)[0]
+    return tuple(part for part in dict.fromkeys((posix, windows)) if part)
+
+
+def names_a_local_entry(text: str) -> bool | None:
+    """(1.3.10) Whether a first part of ``text`` (up to its first ``/``, and up to its first
+    ``/`` or ``\\``) names a directory or a link (a dangling one too) where the call's
+    tool opens a relative path: under the call's base directory when a door set one, else
+    in this process's working directory. None when a door's host named no usable directory,
+    which leaves nothing to look in.
+
+    A string holding ``://`` is a path to such a tool when one does, ``xy://creds``
+    opening ``xy:/creds`` beside a directory named ``xy:``, and a URL when none does.
+    Nothing else decides: no list of schemes, so ``s3:`` and ``https:`` are read alike. A
+    regular file so named does not count, as nothing opens a path through one. A first
+    part that cannot be looked up for any reason but its absence (a name the file system
+    cannot encode, a directory that cannot be searched) counts, so step 3 reads the string
+    as the path it may be and refuses it as it refuses that path's other spellings. A first
+    part the system finds too long for a name, looked up alone, is absent: a sentence before
+    a URL is not a name.
     """
-    first = _FIRST_SEPARATOR.split(text, maxsplit=1)[0]
-    if not first:
+    parts = _first_parts(text)
+    if not parts:
         return False
     base = _BASE.get()
-    if base is None:
-        return os.path.lexists(first)
-    return bool(base.path) and os.path.lexists(os.path.join(base.path, first))
+    if base is not None and not base.path:
+        return None
+    directory = None if base is None else base.path
+    return any(_names_an_entry(directory, part) for part in parts)
+
+
+def _names_an_entry(directory: str | None, part: str) -> bool:
+    """:func:`names_a_local_entry` for one first part, read under ``directory`` (None: this
+    process's working directory), remembered for the reading in progress."""
+    remembered = _ENTRIES.get()
+    key = (directory, part)
+    if remembered is not None and key in remembered:
+        return remembered[key]
+    try:
+        mode = os.lstat(part if directory is None else os.path.join(directory, part)).st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        found = False
+    except OSError as e:
+        # it may be there, read as a path that step 3 refuses, unless no name is so long
+        found = e.errno != errno.ENAMETOOLONG or not _too_long_for_a_name(part)
+    except ValueError:
+        found = True  # a name the file system cannot encode: read as a path step 3 refuses
+    else:
+        found = stat.S_ISDIR(mode) or stat.S_ISLNK(mode)
+    if remembered is not None:
+        remembered[key] = found
+    return found
+
+
+def _too_long_for_a_name(part: str) -> bool:
+    """Whether the system finds ``part``, one name, too long looked up alone, so that a
+    path too long only once joined onto a deep base directory still counts."""
+    try:
+        os.lstat(part)
+    except OSError as e:
+        return e.errno == errno.ENAMETOOLONG
+    except ValueError:
+        return False
+    return False
 
 
 def under_base(path: str) -> str:
