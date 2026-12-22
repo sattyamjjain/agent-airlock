@@ -320,8 +320,10 @@ class TestAPolicyEngineReadsAPathWhereTheHostOpensIt:
 class TestWithNoWorkingDirectoryAKeyStepThreeReadsNoPathIn:
     """A door whose host named no directory refuses a relative ``paths`` fact, except a
     plain word (letters, digits, ``_``, ``-``) under a key the fact reads as a path's only
-    because a path word sits inside another word (``direction``, ``profile``) or beside
-    ``url`` or ``uri`` (``file_url``, ``redirect_uri``)."""
+    because a path word sits inside a word that names none (``direction``, ``profile``,
+    ``xpath``) or because ``url`` or ``uri`` ends the key (``file_url``, ``redirect_uri``).
+    A word that ends with a path word names one (``keyfile``, ``workdir``), and so does a
+    key that offers a path beside a URL (``path_or_url``)."""
 
     _PLAIN = (
         {"direction": "north"},
@@ -329,6 +331,12 @@ class TestWithNoWorkingDirectoryAKeyStepThreeReadsNoPathIn:
         {"file_url": "report"},
         {"redirect_uri": ["callback"]},
         {"o": {"redirectURI": "callback_2"}},
+        {"fileURL": "report"},
+        {"profiles": "dev"},
+        {"directive": "strict"},
+        {"xpath": "item"},
+        {"filed_at": "monday"},  # a path word that starts a word names no path
+        {"pathology": "benign"},
     )
     _REFUSED = (
         {"key_file": ".netrc"},
@@ -358,6 +366,43 @@ class TestWithNoWorkingDirectoryAKeyStepThreeReadsNoPathIn:
         {"profile": "file:notes.txt"},
         {"profile": "file:notes"},  # a file: URI names a place whatever its shape
         {"file": "xy://creds"},
+        # a path word that ends a word (``keyfile``, ``workdir``), and ``url`` or ``uri``
+        # that does not end the key or sits beside ``or``
+        *(
+            {key: "id_rsa"}
+            for key in (
+                "keyfile",
+                "KEYFILE",
+                "certfile",
+                "pidfile",
+                "logfile",
+                "outfile",
+                "infile",
+                "dotfile",
+                "credsfile",
+                "inputfile",
+                "workdir",
+                "tmpdir",
+                "basedir",
+                "homedir",
+                "datadir",
+                "outdir",
+                "sshdir",
+                "subdir",
+                "fpath",
+                "keypath",
+                "savepath",
+                "dirpath",
+                "filedir",
+                "SSL_KEYFILE",
+                "url_file",
+                "urls_file",
+                "uri_path",
+                "url_dir",
+                "path_or_url",
+                "file_or_uri",
+            )
+        ),
     )
 
     def _check(self, engine: DecisionEngine, arguments: dict[str, Any], i: int) -> str:

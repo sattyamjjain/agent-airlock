@@ -243,29 +243,28 @@ def _local_path(leaf: ArgumentValue, value: Any, url: str, role: str | None) -> 
     return role == "path" or leaf.key.lower() in PATH_PARAM_NAMES
 
 
-#: (1.3.10) The words of a key that name a path whatever the words beside them.
-_PATH_WORDS = frozenset(
+#: (1.3.10) A word of a key names a path when it is, or ends with, one of these
+#: (``keyfile``, ``workdir``, ``fpath``, ``pathname``).
+_PATH_WORD = re.compile(
+    r"(?:files?|dirs?|paths?|folders?|filenames?|director(?:y|ies)|pathnames?|dirnames?)\Z"
+)
+#: (1.3.10) Words that end like a path word and name none.
+_NOT_PATH_WORDS = frozenset(
     {
-        "path",
-        "paths",
-        "pathname",
-        "pathnames",
-        "file",
-        "files",
-        "filename",
-        "filenames",
-        "filepath",
-        "filepaths",
-        "dir",
-        "dirs",
-        "dirname",
-        "directory",
-        "directories",
-        "folder",
-        "folders",
+        "profile",
+        "profiles",
+        "direction",
+        "directions",
+        "directive",
+        "directives",
+        "redirect",
+        "redirects",
+        "xpath",
+        "jsonpath",
     }
 )
-#: (1.3.10) The words of a key that make it name a URL (``file_url``, ``redirect_uri``).
+#: (1.3.10) The words that make a key name a URL when they end it (``file_url``,
+#: ``redirect_uri``, ``fileURL``).
 _URL_WORDS = frozenset({"url", "urls", "uri", "uris"})
 #: (1.3.10) A word in a key: split on ``_``, ``-`` and any other mark, and where the case
 #: changes (``keyFile``, ``SSHDir``).
@@ -274,15 +273,26 @@ _KEY_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
 _PLAIN_WORD = re.compile(r"[A-Za-z0-9_-]+")
 
 
+def _key_names_a_path(key: str) -> bool:
+    """(1.3.10) Whether a word of ``key`` names a path (:data:`_PATH_WORD`, bar
+    :data:`_NOT_PATH_WORDS`) and the key does not name a URL: a URL word
+    (:data:`_URL_WORDS`) ends it, and no ``or`` among its words offers a path as an
+    alternative (``path_or_url``)."""
+    words = [word.lower() for word in _KEY_WORD.findall(key)]
+    if not any(_PATH_WORD.search(word) and word not in _NOT_PATH_WORDS for word in words):
+        return False
+    return not (words[-1] in _URL_WORDS and "or" not in words)
+
+
 def _unread_without_a_base(leaf: ArgumentValue, role: str | None, text: str) -> bool:
     """(1.3.10) Whether ``text`` is no ``paths`` fact although the fact reads its key as a
     path's (``_PATH_NAME``): a door's host named no directory to read relative paths under,
-    the argument has no ``path`` role, the key is no ``core.PATH_PARAM_NAMES`` name and none
-    of its words names a path (:data:`_PATH_WORDS`) unless one names a URL
-    (:data:`_URL_WORDS`), and ``text`` is a plain word (:data:`_PLAIN_WORD`).
-    ``{"direction": "north"}``, ``{"profile": "dev"}`` and ``{"file_url": "report"}`` are
-    then no fact, where they were refused as relative; ``{"key_file": "id_rsa"}``,
-    ``{"ssh_dir": ".ssh"}`` and ``{"home_dir": "~root"}`` are still read, and refused."""
+    the argument has no ``path`` role, the key is no ``core.PATH_PARAM_NAMES`` name and
+    none of its words names a path (:func:`_key_names_a_path`), and ``text`` is a plain
+    word (:data:`_PLAIN_WORD`). ``{"direction": "north"}``, ``{"profile": "dev"}`` and
+    ``{"file_url": "report"}`` are then no fact, where they were refused as relative;
+    ``{"key_file": "id_rsa"}``, ``{"keyfile": "id_rsa"}``, ``{"workdir": "tmp"}`` and
+    ``{"url_file": "list"}`` are still read, and refused."""
     from .core import PATH_PARAM_NAMES
 
     base = current_base()
@@ -290,8 +300,7 @@ def _unread_without_a_base(leaf: ArgumentValue, role: str | None, text: str) -> 
         return False
     if role == "path" or leaf.key.lower() in PATH_PARAM_NAMES:
         return False
-    words = {word.lower() for word in _KEY_WORD.findall(leaf.key)}
-    if words & _PATH_WORDS and not words & _URL_WORDS:
+    if _key_names_a_path(leaf.key):
         return False
     return _PLAIN_WORD.fullmatch(text) is not None
 
