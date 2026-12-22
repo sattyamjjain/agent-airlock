@@ -32,8 +32,8 @@ or it holds more than `--max-skills` skills.
 | SCAN014 | fail | YAML anchors, aliases, tags or merge keys in the frontmatter, which skill metadata never needs and some YAML loaders expand or execute |
 | SCAN015 | fail | invisible characters, an override directive ("ignore previous instructions"), or a concealment directive ("don't tell the user that you ..."). A directive in quotation marks, quoted as text to refuse, passes. |
 | SCAN016 | warn | `allowed-tools` (a list, a string, or a YAML flow list such as `[Bash, Read]`) pre-approves every shell command, an interpreter, a network fetcher or unscoped writes; or the skill registers `hooks` that run on agent events |
-| SCAN017 | fail / warn | a bundled script downloads and runs code, decodes and runs code, opens a reverse shell, installs persistence or destroys data (fail; a warning in a markdown file, which may only show the command); any file reads credentials, posts to a request-capture service or uses `sudo` (warn). `SKILL.md`'s own body and frontmatter (hook commands included) meet the same patterns, at warn |
-| SCAN018 | fail / warn | a symlink out of the skill (fail); a native binary, compiled Python (`.pyc`) or a body link outside the skill root (warn). A file not read (over 1 MB, not UTF-8, unreadable) or more than 5,000 bundled files, past which the rest are not read: a fail when an unread file is a script or an executable, else a warn (see below). A file that starts with a binary's magic bytes but decodes as text is read as text |
+| SCAN017 | fail / warn | a bundled script downloads and runs code, decodes and runs code, opens a reverse shell, installs persistence or destroys data (fail; a warning in a markdown file, which may only show the command); any file reads credentials, posts to a request-capture service or uses `sudo` (warn). `SKILL.md`'s own body and frontmatter (hook commands included) meet the same patterns, at warn. A JavaScript or Python file that decodes data and runs a string as code fails when it also holds an encoded string of 512 characters or more, and warns without one (see below) |
+| SCAN018 | fail / warn | a symlink out of the skill (fail); a native binary, compiled Python (`.pyc`), a body link outside the skill root, or a `node_modules` or `site-packages` folder holding a script, reported once per skill (warn). A file not read (over 1 MB, not UTF-8, unreadable) or more than 5,000 bundled files, past which the rest are not read: a fail when an unread file is a script or an executable, else a warn (see below). A file that starts with a binary's magic bytes but decodes as text is read as text |
 
 ### A file the scan could not read
 
@@ -47,10 +47,43 @@ it, so padding a skill with harmless files does not hide the script after them. 
 0.18.0 every unread file was a warning, which `scan-skills` reports as exit 1 and the
 [GitHub Action](../distribution/github-action.md)'s default `fail-on: fail` passes.
 
+### A script that unpacks text and runs it
+
+Since 1.4.0 each JavaScript (`.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`) and Python
+(`.py`, `.pyw`) file is read for two calls, anywhere in the file, in that file's language:
+
+- one that runs a string as code: in JavaScript `runInThisContext`, `runInNewContext`,
+  `runInContext`, `new Script` or `new vm.Script`, `new Function`, a bare `eval(` or
+  `._compile(`; in Python a bare `exec(` or `eval(`, or `marshal.loads(`;
+- one that decodes: in JavaScript `Buffer.from(..., "base64")` (or `"base64url"`, `"hex"`),
+  `atob(`, or zlib's `inflate`, `inflateRaw`, `gunzip`, `unzip` or `brotliDecompress`,
+  with or without `Sync`; in Python `b64decode`, `b85decode`, `b32decode`, `b16decode`,
+  `a85decode`, `unhexlify`, `fromhex` or `decompress(`.
+
+A file with both fails the skill when it also holds an unbroken run of 512 or more
+characters of the base64, base64url and hex alphabets (`A-Z`, `a-z`, `0-9`, `+`, `/`, `_`,
+`=`, `-`), and warns without one. The finding names the file and the string's length,
+never the string. This is the loader in the fake skills
+[JFrog reported](https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/)
+on 21 December 2026: `SKILL.md` tells the agent to run a bundled script, the script loads a
+helper from a `node_modules` folder inside the skill, and the helper inflates a base64
+string of about 6,000 characters and passes the result to `vm.runInThisContext`. Names and
+the string change from one wave to the next, so the check reads the calls, not a name or a
+hash.
+
+A skill that ships a `node_modules` or `site-packages` folder holding a script (a file
+with one of the script suffixes above or an execute bit) gets one SCAN018 warning naming
+the first such folder: few reviewers read an installed folder, and the skills above hid
+their loader in one. Declare the dependency (`package.json`, `requirements.txt`) and let
+the user install it. The scan reads the skill's folder on disk, so a skill you ran
+`npm install` in yourself gets the warning too, even when git ignores the folder, and the
+[pre-commit hook](../distribution/pre-commit.md) fails on a warning.
+
 ## What it is and is not
 
 Pattern checks over text, run before install. A clean result means none of these shapes was
 found, not that the skill is safe: a skill that asks for something harmful in plain,
 unremarkable words passes. It executes nothing and fetches nothing, and it does not re-check
-a skill after it is installed. A security tool's own test fixtures (attack strings it tests
-against) trip the script checks; read the finding before acting on it.
+a skill after it is installed. The encoded-string check reads one file at a time, so it
+grades a loader by what each file holds. A security tool's own test fixtures (attack strings
+it tests against) trip the script checks; read the finding before acting on it.
