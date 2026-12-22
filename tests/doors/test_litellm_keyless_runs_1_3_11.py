@@ -132,6 +132,20 @@ class TestAKeyedCallIsUnchanged:
         assert _key_session(data) == (f"litellm-key:{KEY[:32]}", "own")
 
 
+class _Recorder:
+    """Stands in for the engine module's logger (the stdlib shim's methods are read-only),
+    keeping each event a method was called with."""
+
+    def __init__(self) -> None:
+        self.events: list[tuple[str, str, dict[str, object]]] = []
+
+    def __getattr__(self, level: str) -> object:
+        def log(event: str, **kw: object) -> None:
+            self.events.append((level, event, kw))
+
+        return log
+
+
 class _Auth:
     """What LiteLLM hands the hook as ``user_api_key_dict``: here only its key."""
 
@@ -349,10 +363,8 @@ class TestAKeylessCallKeepsNoGuardState:
         from agent_airlock.doors import engine as engine_module
 
         monkeypatch.setattr(engine_module, "_WARNED_UNKEPT", set())
-        events: list[dict[str, object]] = []
-        monkeypatch.setattr(
-            engine_module.logger, "warning", lambda event, **kw: events.append({"e": event, **kw})
-        )
+        recorder = _Recorder()
+        monkeypatch.setattr(engine_module, "logger", recorder)
         policy = SecurityPolicy(
             allowed_tools=["*"], run_guard=RunGuard(loop_repeats=3, max_loop_period=1)
         )
@@ -360,8 +372,11 @@ class TestAKeylessCallKeepsNoGuardState:
         for _ in range(3):
             _through_litellm(guardrail, "read", READ, {"x": "v"}, NO_KEY)
         _through_litellm(guardrail, "read", READ, {"x": "v"}, KEY)
-        warned = [e for e in events if e["e"] == "door_call_in_no_kept_run"]
+        warned = [kw for _, e, kw in recorder.events if e == "door_call_in_no_kept_run"]
         assert len(warned) == 1 and warned[0]["guards"] == ["run_guard"]
+        assert [level for level, e, _ in recorder.events if e == "door_call_in_no_kept_run"] == [
+            "warning"
+        ]
 
     def test_no_warning_without_run_scoped_guards(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -369,10 +384,8 @@ class TestAKeylessCallKeepsNoGuardState:
         from agent_airlock.doors import engine as engine_module
 
         monkeypatch.setattr(engine_module, "_WARNED_UNKEPT", set())
-        events: list[str] = []
-        monkeypatch.setattr(
-            engine_module.logger, "warning", lambda event, **kw: events.append(event)
-        )
+        recorder = _Recorder()
+        monkeypatch.setattr(engine_module, "logger", recorder)
         guardrail = _litellm(_engine(tmp_path, SecurityPolicy(allowed_tools=["*"])), monkeypatch)
         _through_litellm(guardrail, "read", READ, {"x": "v"}, NO_KEY)
-        assert "door_call_in_no_kept_run" not in events
+        assert "door_call_in_no_kept_run" not in [e for _, e, _ in recorder.events]
