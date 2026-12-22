@@ -189,7 +189,8 @@ def _names_a_place(value: Any, role: str | None) -> bool:
     is rather than the key it sits under: a ``file:`` URI (in any text a host reads it as,
     a URL object's included, one no reader can read too), an ``os.PathLike``, or a string
     whose shape is absolute, home-relative or traversing in some ``_base_dir.path_texts``
-    form that is not read as a URL (:func:`_place_text`). A relative value shaped like a
+    form (``core._is_absolute_or_escaping``), ``://`` in it or not, as step 3 tests that
+    shape before any other: ``https://x.io/../a`` is one. A relative value shaped like a
     path only by a separator or an extension (``owner/name``) is a fact only under a path
     role or a path-named key, as before, and so is text with whitespace right after
     ``file:``, which is prose here (``_base_dir.file_uri_prose``); ``free_text`` and
@@ -204,21 +205,18 @@ def _names_a_place(value: Any, role: str | None) -> bool:
     if _is_file_url_text(text):
         # (1.3.10) whitespace right after ``file:`` under a key that names no path: prose
         return not (isinstance(value, str) and file_uri_prose(text))
-    return isinstance(value, str) and any(map(_place_text, path_texts(text)))
+    from .core import _is_absolute_or_escaping
+
+    return isinstance(value, str) and _is_absolute_or_escaping(text)
 
 
-def _place_text(form: str) -> bool:
-    """(1.3.10) Whether one text a host reads a value as is absolute, home-relative or
-    traversing by shape, as step 3 reads it under any key, and not a URL: a URL starts with
-    a scheme and holds ``://``, and its first part names no entry where the tool opens it
-    (``_base_dir.names_a_local_entry``), or the call's host named no directory to look in.
-    So ``/ws/xy://creds``, ``../xy://creds`` and, beside a directory ``de:``,
-    ``de://../../creds`` are places; ``https://x.io/../a`` is a URL."""
-    from .core import _absolute_or_escaping_text
+def _read_by_step_3(leaf: ArgumentValue, role: str | None) -> bool:
+    """(1.3.10) Whether step 3 reads ``leaf`` as a path (``core._filesystem_path``), so a
+    string holding ``://`` in a path argument stays a fact as step 3 reads it:
+    ``{"path": "zz://../../x"}`` and ``https://x.io/../a`` under any key."""
+    from .core import _filesystem_path
 
-    if not _absolute_or_escaping_text(form.strip()):
-        return False
-    return "://" not in form or scheme_of(form) is None or names_a_local_entry(form) is True
+    return _filesystem_path(leaf, role) is not None
 
 
 def _local_entry(url: str) -> bool | None:
@@ -348,8 +346,12 @@ def _checked_facts(call: GuardCall) -> dict[str, Any]:
                     hosts.append(host)
                 # (1.3.10) in a path argument a file: URI names a path, a fact too, and so
                 # does a string whose first part names an entry where the tool opens it
-                # (:func:`_local_entry`)
-                if not (is_path and (scheme == "file" or _local_path(leaf, value, url, role))):
+                # (:func:`_local_entry`), and one step 3 reads as a path
+                if not is_path or not (
+                    scheme == "file"
+                    or _local_path(leaf, value, url, role)
+                    or _read_by_step_3(leaf, role)
+                ):
                     continue
             # (1.3.8) a URL a WHATWG client reads that the reading above does not: one
             # after a leading control character or space (`\x01http://...`), or a web scheme

@@ -1694,7 +1694,6 @@ class TestThePathsFactReadsAFileUriUnderAnyKey:
         for index, arguments in enumerate(
             (
                 {"uri": "https://example.com/a/b.txt"},
-                {"uri": "http://169.254.169.254/x/../y"},
                 {"repo": "owner/name"},
                 {"query": "react/redux"},
                 {"opts": {"note": "see docs/a.txt"}},
@@ -1713,6 +1712,29 @@ class TestThePathsFactReadsAFileUriUnderAnyKey:
             for scope in (reading_under(str(work)), reading_under(""), contextlib.nullcontext()):
                 with scope:
                     assert engine.check(request).decision == "allow", arguments
+
+    def test_a_url_that_traverses_is_read_as_step_3_reads_it(
+        self, tmp_path: Path, work: Path
+    ) -> None:
+        # step 3 tests the traversing shape first, ``://`` in it or not: a path under the
+        # call's base directory, relative where the host named none
+        from agent_airlock._base_dir import reading_under
+
+        engine = self._engine(tmp_path, work)
+        request = {
+            "schema": "airlock.check/v1",
+            "tool": {
+                "name": "t",
+                "input_schema": {"type": "object", "properties": {"uri": {"type": "string"}}},
+            },
+            "arguments": {"uri": "http://169.254.169.254/x/../y"},
+        }
+        with reading_under(str(work)):
+            assert engine.check(request).decision == "allow"  # work/http:/169.254.169.254/y
+        with reading_under(""):
+            verdict = engine.check(request)
+        assert (verdict.decision, verdict.rule_id) == ("deny", "ExternalPolicyGuard:relative_path")
+        assert engine.check(request).decision == "deny"  # this process's directory: elsewhere
 
 
 _PROSE = (

@@ -15,7 +15,6 @@ extension).
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import errno
 import json
 import os
@@ -483,9 +482,13 @@ class TestThePathsFact:
         assert creds in facts({"files": ["xy://creds"]})
         assert creds in facts({"path": "a\\b://creds"})
         assert facts({"document": "xy://creds"}) == []  # a non-path key: the decided scope
-        assert facts({"path": "https://example.com/a.json"}) == []
-        with contextlib.suppress(Exception):
-            assert facts({"path": "s3://bucket/key"}) == []
+        assert facts({"document": "https://example.com/a.json"}) == []
+        assert facts({"o": {"image_file": "https://example.com/a.png"}}) == []
+        # step 3 reads any string under a path name as a path: so does the fact
+        assert facts({"path": "https://example.com/a.json"}) == [
+            str(ws / "https:" / "example.com" / "a.json")
+        ]
+        assert facts({"path": "s3://bucket/key"}) == [str(ws / "s3:" / "bucket" / "key")]
 
     @pytest.mark.parametrize("value", [" xy://creds", "\txy://creds", "\nxy://creds"])
     def test_in_each_text_a_host_reads(self, ws: Path, value: str) -> None:
@@ -504,8 +507,25 @@ class TestThePathsFact:
         assert out("\ufeff" + f"{ws}/xy://creds")
         assert out("../xy://creds")
         assert os.path.join(outside, "creds") in _facts({"d": "de://../../outside/creds"}, str(ws))
-        assert _facts({"d": "https://x.io/../a"}, str(ws)) == []  # a URL: no such entry
-        assert _facts({"d": "zz://../../outside/creds"}, str(ws)) == []
+        # read as step 3 reads them, the traversing shape first, whatever the first part
+        assert _facts({"d": "https://x.io/../a"}, str(ws)) == [str(ws / "https:" / "a")]
+        assert os.path.join(outside, "creds") in _facts({"d": "zz://../../outside/creds"}, str(ws))
+        assert out("x:\t//..\t/..\t/outside/creds")  # a tab a URL parser drops
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            {"path": "zz://../../outside/creds"},
+            {"path": "https://x.io/../../../outside/creds"},
+            {"files": ["zz://../../outside/creds"]},
+        ],
+    )
+    def test_under_a_path_key_whatever_the_first_part(
+        self, ws: Path, tmp_path: Path, arguments: dict[str, Any]
+    ) -> None:
+        creds = os.path.realpath(tmp_path / "outside" / "creds")
+        assert creds in _facts(arguments, str(ws))
+        assert _facts({"path": "zz://.env"}, str(ws)) == [str(ws / "zz:" / ".env")]
 
     def test_no_directory_named(self, ws: Path) -> None:
         for arguments in (
@@ -518,7 +538,9 @@ class TestThePathsFact:
         with pytest.raises(NoBaseDirectory):
             _facts({"doc": "xy://creds"}, "", roles={"doc": "path"})
         assert _facts({"document": "xy://creds"}, "") == []  # a key naming no path: a URL
-        assert _facts({"d": "https://x.io/../a"}, "") == []
+        for traversing in ("https://x.io/../a", "de://../../outside/creds"):
+            with pytest.raises(NoBaseDirectory):  # traversing, step 3 refuses it as relative
+                _facts({"d": traversing}, "")
         # a key the paths fact reads as a path's but step 3 does not: a URL, as step 3 reads it
         for key in ("redirect_uri", "profile", "image_file", "download_dir"):
             assert _facts({key: "https://x.io/a"}, "") == [], key
