@@ -25,13 +25,11 @@ from ..._base_dir import (
     file_uri_paths,
     path_texts,
     reading_under,
-    supposing_entries,
-    unplaceable,
     usable_directory,
 )
 from ..._base_dir import trimmed as _trimmed
 from ..._log import structlog
-from ...core import URL_PARAM_NAMES, _filesystem_path, _looks_like_path
+from ...core import _filesystem_path, _looks_like_path
 from ...exceptions import AirlockError
 from ...filesystem import PathValidationError, validate_path
 from ...honeypot import should_soft_block
@@ -77,14 +75,6 @@ class HookCall:
         tool_call_id: The host's id for this call.
         cwd: The directory relative paths are read from.
         derived: Arguments the adapter added for the check only (never sent back).
-        cwd_assumed: (1.3.11) The door chose ``cwd`` itself because the host names none
-            (``airlock permission-prompt`` reads under its own directory), so where the
-            tool opens a relative path is not known. Set by the door's code, never read
-            from the payload. A string holding ``://`` after one token that is no scheme
-            word, whose first part names nothing
-            under ``cwd`` is then refused wherever it would be read as a path if that first
-            part were there (``_base_dir.unplaceable``), as it is where the hook names no
-            usable ``cwd``.
     """
 
     tool: str
@@ -93,7 +83,6 @@ class HookCall:
     tool_call_id: str | None = None
     cwd: str | None = None
     derived: dict[str, Any] = field(default_factory=dict)
-    cwd_assumed: bool = False
 
 
 @dataclass(frozen=True)
@@ -248,27 +237,14 @@ def _relative_path_argument(key: str, value: Any, role: Any) -> bool:
     with no role at all, one shaped like a path (as step 3 reads it), alone or in a list.
     ``free_text``, ``command``, ``url``, ``secret_ok`` and ``path_segment`` arguments are not
     paths. With no absolute ``cwd`` to read it under, such a call is refused before the
-    engine (``door_relative_path``), as in 1.3.8, and (1.3.11) so is a string holding
-    ``://`` under an argument not named for a URL (:func:`_unplaced_text`)."""
+    engine (``door_relative_path``), as in 1.3.8."""
     if role == "path":
         return _relative(value)
     if role is not None:
         return False
-    values = value if isinstance(value, list) else [value]
-    return any(
-        _relative(item) and (_looks_like_path(key, item) or _unplaced_text(key, item))
-        for item in values
-    )
-
-
-def _unplaced_text(key: str, text: Any) -> bool:
-    """(1.3.11) Whether a top-level string (or an item of a top-level list) under ``key``
-    holds ``://`` the door cannot place (``_base_dir.unplaceable``) where it would read it as
-    a path if its first part named an entry; never under a URL-named key."""
-    if not isinstance(text, str) or key.lower() in URL_PARAM_NAMES or not unplaceable(text):
-        return False
-    with supposing_entries():
-        return _looks_like_path(key, text)
+    if isinstance(value, list):
+        return any(_relative(item) and _looks_like_path(key, item) for item in value)
+    return _relative(value) and _looks_like_path(key, value)
 
 
 # (1.3.9) The walker stops here: the value gates refuse input nested deeper than 32.
@@ -332,14 +308,8 @@ class _Anchoring:
     names and as written; and a ``~`` path, which is also kept in ``homes`` to be read under
     ``cwd``. A relative ``file:`` URI is refused: the check cannot say which of its readings
     the tool opens. A path string step 3 itself reads as written under ``cwd``
-    (``step3_roles``) is left to it (1.3.10). Where the door cannot see where the tool
-    opens a relative path (no usable ``cwd``, or one the door chose itself, 1.3.11), a
-    string holding ``://`` after one token that is no scheme word, whose first part names
-    nothing under ``cwd``, is refused, outside
-    a URL place, wherever it would be read as a path if that first part were there
-    (``_base_dir.unplaceable``, ``door_relative_path``). The door's refusals
-    (``refusals``, ``own_reads``, ``homes``) apply only to a call the engine admits
-    (:func:`hook_verdict`).
+    (``step3_roles``) is left to it (1.3.10). The door's refusals (``refusals``,
+    ``own_reads``, ``homes``) apply only to a call the engine admits (:func:`hook_verdict`).
     """
 
     cwd: str
@@ -361,24 +331,11 @@ class _Anchoring:
 
         Raises:
             _Unanchorable: A string the door cannot read as a path (``file://[x``, which
-                no URL parser reads, or a relative ``file:`` URI), or (1.3.11) one holding
-                ``://`` that the door cannot place (``_base_dir.unplaceable``) where it
-                would read it as a path if its first part named an entry, outside a URL
-                place (``door_relative_path``).
+                no URL parser reads, or a relative ``file:`` URI).
         """
-        url_place = role == "url" or any(
-            name.lower() in URL_PARAM_NAMES for name in (argument, key)
-        )
         for form in path_texts(text):
             # (1.3.10) each text a host reads it as, read as one of its own: trimmed, and
             # as a WHATWG URL parser prepares it (``\x01file:///etc/passwd``)
-            if not url_place and unplaceable(form):
-                there = self._read_if_there(
-                    form, argument=argument, key=key, depth=depth, is_key=is_key, role=role,
-                    legacy=legacy, in_object=in_object,
-                )  # fmt: skip
-                if there:
-                    raise _Unanchorable("door_relative_path")
             try:
                 readings = _path_reading(
                     form, argument=argument, key=key, depth=depth, is_key=is_key, role=role,
@@ -393,25 +350,6 @@ class _Anchoring:
                 self._reading(reading, form, is_key=is_key, role=role, sent=sent,
                               argument=argument, key=key, depth=depth,
                               in_object=in_object)  # fmt: skip
-
-    @staticmethod
-    def _read_if_there(
-        form: str, *, argument: str, key: str, depth: int, is_key: bool, role: Any,
-        legacy: bool, in_object: bool,
-    ) -> bool:  # fmt: skip
-        """(1.3.11) Whether the door would read ``form`` as a path at this place if its first
-        part named an entry where the tool opens it (``_base_dir.supposing_entries``): under
-        a ``path`` role, a path-named key, at the top level, or nested with a file
-        extension, as step 3 and the door's own readings read it."""
-        with supposing_entries():
-            try:
-                readings = _path_reading(
-                    form, argument=argument, key=key, depth=depth, is_key=is_key, role=role,
-                    legacy=legacy, in_object=in_object,
-                )  # fmt: skip
-            except ValueError:  # a file: URI the reading below refuses
-                return False
-        return bool(readings)
 
     def _reading(
         self, reading: str, text: str, *, is_key: bool, role: Any, sent: str, argument: str,
@@ -804,9 +742,8 @@ def _hook_verdict(
     anchor = engine.checks_paths()
     step3 = _step3_roles(engine, call, schema) if anchor else None
     # (1.3.10) the door reads under the hook's cwd too: whether a string holding ``://``
-    # names an entry there (``_base_dir.names_a_local_entry``) never reads its own directory.
-    # (1.3.11) A cwd the door chose itself is read as one: ``_base_dir.unplaceable``.
-    with reading_under(call.cwd or "", assumed=call.cwd_assumed):
+    # names an entry there (``_base_dir.names_a_local_entry``) never reads its own directory
+    with reading_under(call.cwd or ""):
         checked = _checked_arguments(call, schema, anchor=anchor, step3_roles=step3)
     if isinstance(checked, str):
         refused = _ANCHOR_REFUSALS[checked](call)
@@ -833,7 +770,7 @@ def _hook_verdict(
     # it through the route. The in-process CLI gives the engine the host name it was run for.
     # The base directory is set around the call, not passed in, so an engine subclass that
     # overrides check() reads relative paths under it too, whatever it passes on.
-    with reading_under(call.cwd or "", assumed=call.cwd_assumed):
+    with reading_under(call.cwd or ""):
         verdict = engine.check(request, principal=principal or engine.agent_id)
     if verdict.decision != "deny":
         door = _door_reading_refusal(engine, call, anchoring, clash)
