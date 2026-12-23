@@ -231,12 +231,14 @@ class TestCost:
             best = min(best, time.perf_counter() - start)
         return best
 
+    @pytest.mark.timing
     def test_a_long_continued_line_stays_linear(self) -> None:
         small = " ".join(f"echo {i} {NL}" for i in range(500)) + " true"
         large = " ".join(f"echo {i} {NL}" for i in range(2000)) + " true"
         ratio = self._best_of(large) / max(self._best_of(small), 1e-6)
         assert ratio < (16 if coverage_active() else 10), ratio
 
+    @pytest.mark.timing
     def test_words_split_out_of_text_with_a_carriage_return_stay_linear(self) -> None:
         # eval's text is split twice, the carriage return read as a break and as a word
         # character, and each word kept once: 16 times the words take about 16 times as long
@@ -926,11 +928,13 @@ class TestNestedStarterCost:
     def test_readings_past_the_budget_are_refused(self, levels: int) -> None:
         _denied(NO_TOUCH, _nested_starters(levels), "unanalyzable")
 
+    @pytest.mark.timing
     def test_more_levels_take_no_longer(self) -> None:
         first = self._best_of(_nested_starters(3))
         worst = max(self._best_of(_nested_starters(levels)) for levels in range(4, 11))
         assert worst / max(first, 1e-6) < (16 if coverage_active() else 10), (first, worst)
 
+    @pytest.mark.timing
     def test_a_long_line_of_nested_starters_is_refused_fast(self) -> None:
         words = " ".join(f"w{i}" for i in range(700))
         nested = _nested_starters(3, f"echo {words}")
@@ -1307,6 +1311,7 @@ class TestHeredocCost:
             best = min(best, time.perf_counter() - start)
         return best
 
+    @pytest.mark.timing
     @pytest.mark.parametrize("end", ["\n", "\r\n"])
     def test_a_long_body_stays_linear(self, end: str) -> None:
         def body(rows: int) -> str:
