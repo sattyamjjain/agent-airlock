@@ -43,6 +43,21 @@ words. A run of operator characters is read as the operators a shell reads in it
 `ls ;>x rm -rf /` is `ls`, then `rm -rf /` writing to `x`. Every command of the line is
 judged.
 
+Since 1.3.11 a line is also judged as bash, zsh and dash read it where they part from the
+reading above, and the stricter verdict stands: a line holding a backslash-newline with each
+pair deleted (`$\`, a newline and `(` make `$(`); a line holding a carriage return with no
+line feed after it with that carriage return read as the word character those shells read,
+so a `#` after one starts no comment (CRLF text reads as before); a line holding `$'` with an escaped quote as dash reads it (a
+`$` before a single-quoted string); a line holding `&>` as dash reads it (`&`, then a `>`
+redirection, so dash runs `touch m` in `echo x &>o touch m`); and a line where a quote
+follows a heredoc's first line break with each heredoc body blanked, ending each body where
+bash and dash end it. On a line of that last kind, and on a line holding a backslash-newline,
+a heredoc whose delimiter word holds `${`, `$(`, `$[` or a backtick, or runs into a `(`, is
+refused as unanalyzable. On a line of that last kind a heredoc whose body never reaches its
+delimiter line in bash or dash (a space after the closing word, or `<<-` with the closing
+word indented by spaces) is refused as unanalyzable too; on any other line such a body is
+read as commands.
+
 Since 0.10.35 the policy also reads where a command writes. A redirection that writes
 (`>`, `>>`, `>|`, `&>`, `&>>`, `<>`, and `>&` to a file) has its target checked against
 `redirect_deny` and `redirect_allow` (below), after the deny rules and whatever `default`
@@ -78,6 +93,8 @@ Wrappers are followed to the command they launch, and both are judged:
 | `sort --compress-program`, `split --filter`, `sdiff` and `diff3 --diff-program`, `cpio --rsh-command`, `dpkg --pre-invoke` / `--post-invoke`, apt's `-o` `Pre-Invoke` / `Post-Invoke` / `Pre-Install-Pkgs` keys, an `strace` or `ltrace -o` that starts with a pipe (1.3.1) | that command |
 | `SYSTEMD_PAGER=`, `SYSTEMD_EDITOR=` in front of a command (1.3.1) | the program the variable names |
 | `PAGER=`, `MANPAGER=`, `BROWSER=`, `EDITOR=`, `VISUAL=` in front of a command | the program the variable names |
+| `GH_PAGER=`, `AWS_PAGER=`, `KUBE_EDITOR=`, `SVN_SSH=`, `BORG_PASSCOMMAND=` and the other variables a tool reads its pager, editor, browser, ssh or password command from, in front of a command (1.3.11) | the program the variable names; `BORG_PASSCOMMAND` also as the words borg splits it into. `SHELL=` in front of kubectl is refused |
+| `uv run`, `uvx`, `conda run`, `pipenv run`, `poetry run`, `bundle exec`, `npx`, `npm exec`, `pnpm dlx` / `exec`, `yarn dlx` / `exec`, `direnv exec`, `nix-shell`, `nix run` / `shell` / `develop`, `lxc exec`, `vagrant ssh`, `xcrun`, GNU `parallel` (1.3.11) | the command they start, walked beside them |
 | the time program (`/usr/bin/time`) and `toybox`; `eval`, the line `trap` sets and the text `alias` defines; `rbash`, `ksh93`, `bash5.2` and the other shells below (1.2.1) | what they run, walked beside them: they are still commands judged by their own rules |
 | `unshare`, `nsenter`, `flock`, `taskset`, `chrt`, `prlimit`, `setpriv`, `setarch` (and `linux32`, `linux64`), `numactl`, `cpulimit`, `cgexec`, `caffeinate`, `arch`, `sandbox-exec`, `bwrap`, `firejail`, `systemd-run`, `pkexec`, `fakeroot`, `faketime`, `torsocks`, `proxychains`, `sshpass`, `ssh-agent`, `xvfb-run`, `dbus-run-session`, `dbus-launch`, `valgrind`, `gosu`, `su-exec`, `s6-setuidgid`, `eatmydata`, `nocache`, `unbuffer`, `catchsegv`; `script -c` and BSD `script FILE COMMAND` (1.3.3) | the command they run, walked beside them, again in a directory an option names (`unshare -w`, `bwrap --chdir`, `systemd-run -p WorkingDirectory=`, and for a path written with systemd's leading `-` also where the command runs when that directory is missing); the files their options write (`script`'s typescript, `valgrind --log-file` and its other output files, `firejail --dbus-log`, `systemd-run -p StandardOutput=file:`) are write targets, and so are the places `bwrap` and `firejail` bind or make writable (`bwrap --bind .git /x`, `firejail --private=DIR`, `--mkfile`, `--put`, `--get`). A write into `~/.config/firejail`, where firejail looks for a profile first, is held on a line that runs firejail without `--noprofile`. A program an option starts (`fakeroot --faked`, `dbus-run-session --dbus-daemon`, `faketime --date-prog`) is judged as a command. An option a program's table does not know is refused, and so are a library or config file an option loads (`fakeroot -l`, `dbus-run-session --config-file`, a `firejail --profile` outside `/etc/firejail`), `firejail --join`, a `bwrap --symlink` beside a writable bind and a `systemd-run -p` property that is neither one of these nor a resource limit, a sandboxing setting or a timer |
 
@@ -102,6 +119,20 @@ version after the name (`bash5.2`, `zsh-5.9`). Those added in 1.2.1 are not foll
 them by name through `su -s` is still refused, as in 1.2.0. `time`, `eval`, `trap` and
 `alias` work the same way: an allow rule for `eval` admits `eval 'ls'` only when `ls` is
 allowed too.
+
+Since 1.3.11 a package or environment runner's command is walked beside it, so an allow rule
+naming only the runner no longer admits what it starts: `uv run pytest -q` needs
+`pytest *` beside `uv *`, and `allow=("uv *",)` refuses `uv run app.py`. A runner that
+starts an interpreter's inline code is refused as that inline code is on its own
+(`uv run python -c '...'`, `poetry run python -c '...'`,
+`conda run -n base python -c '...'`). What a runner would start out of the policy's sight
+is refused: `nix-shell`, `nix shell` and `nix develop` with no command, jobs queued with
+`at` and `batch`, crontab installs and `crontab -e`, `parallel` reading its lines from
+stdin or a file or given options that run code or name an ssh command, and the
+`PARALLEL`, `PARALLEL_SHELL`, `npm_config_call` and `npm_config_script_shell` assignments
+(`npm_config_call='touch m' npx` runs `touch m`). The commands runners start are spent
+from one budget per decision (8 characters per character of the line, at least 4,096),
+shared by every reading; past it the line is refused as unanalyzable.
 
 The last five rows are options that name a program (0.10.39). The command itself is still
 judged by its own rules, and what the option runs by its rules too, so
