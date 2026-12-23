@@ -806,3 +806,196 @@ class TestRunnersStartTheirCommand:
     def test_the_install_checks_read_a_line_it_runs(self) -> None:
         leaves = [leaf for leaf, _ in _innermost_argvs("npx -c 'npm i evil'", strict=True)]
         assert ["npm", "i", "evil"] in leaves, leaves
+
+
+# --------------------------------------------------------------------------- heredoc bodies
+
+_BODY = "it's"
+
+
+class TestTextAfterAHeredocBody:
+    """A heredoc's body is read as commands by the first reading, where a quote in it pairs
+    with one after the body. Each shell ends the body at its delimiter line and reads what
+    follows as commands: the line is judged again with each body blanked, as bash and as dash
+    find its end. Each case ran ``touch m`` in bash 5.3 and 3.2 and dash (zsh too where the
+    line parses whole)."""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param(f"cat <<A\n{_BODY}\nA\ntouch m\ncat <<B\n{_BODY}\nB\n", id="unquoted"),
+            pytest.param(
+                "cat <<'A'\nsay \"hi\nA\ntouch m\ncat <<'B'\nsay \"bye\nB\n", id="double-quote"
+            ),
+            pytest.param(
+                f'cat <<"A"\n{_BODY}\nA\ntouch m\ncat <<\\B\n{_BODY}\nB\n', id="quoted-delimiters"
+            ),
+            pytest.param(
+                f"cat <<-A\n\t{_BODY}\n\tA\ntouch m\ncat <<B\n{_BODY}\nB\n", id="tabs-stripped"
+            ),
+            pytest.param(
+                f"cat <<A <<C\n{_BODY}\nA\nx\nC\ntouch m\ncat <<B\n{_BODY}\nB\n", id="two-on-a-line"
+            ),
+            pytest.param(
+                f"cat <<A\r\n{_BODY}\r\nA\r\ntouch m\r\ncat <<B\r\n{_BODY}\r\nB\r\n", id="crlf"
+            ),
+            pytest.param(
+                # dash ends the body at `$E` and runs touch; bash and zsh end it at `E`
+                f"cat <<$'E'\n{_BODY}\n$E\ntouch m\ncat <<F\n{_BODY}\nF\nE\n",
+                id="dash-ends-it-sooner",
+            ),
+            pytest.param(
+                # bash's body never ends, so its text runs nothing; dash's ends at `$E`
+                f"<<$'E'\n{_BODY}\n$E\ntouch m\necho 'x\n",
+                id="only-dash-ends-it",
+            ),
+            pytest.param(
+                f"cat <<A\n{_BODY} \\x\nA\ntouch m\ncat <<B\n{_BODY}\nB\n", id="a-backslash-in-it"
+            ),
+        ],
+    )
+    def test_a_quote_in_a_body_pairs_with_nothing_after_it(self, command: str) -> None:
+        _denied(NO_TOUCH, command, "touch")
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param(f"cat -n <<EOF\n{_BODY}\nEOF\ntouch m\necho 'x", id="unquoted"),
+            pytest.param("cat -n <<'EOF'\nsay \"hi\nEOF\ntouch m\necho \"x", id="double-quote"),
+            pytest.param("cat <<'EOF'\n$'x\nEOF\ntouch m\necho '", id="ansi-c-in-body"),
+            pytest.param(f"cat <<EOF |\n{_BODY}\nEOF\ncat; touch m\necho 'x", id="pipeline"),
+            pytest.param(f"(cat <<EOF\n{_BODY}\nEOF\n); touch m\necho 'x", id="subshell"),
+            pytest.param(f"cat <<$'E'\n{_BODY}\nE\ntouch m\necho 'x\n$E\n", id="bash-ends-it"),
+        ],
+    )
+    def test_a_line_that_ends_in_an_open_quote_is_refused(self, command: str) -> None:
+        # bash and dash run `touch m` before they reach the quote that never closes
+        _denied(NO_TOUCH, command, "unanalyzable")
+
+    @pytest.mark.parametrize(
+        ("command", "rule"),
+        [
+            pytest.param(
+                f"cat <<A\n{_BODY}\nA\nrm -rf /tmp/x\ncat <<B\n{_BODY}\nB\n",
+                "rm -*[rR]*",
+                id="rm",
+            ),
+            pytest.param(
+                f"cat <<A\n{_BODY}\nA\ngit push --force\ncat <<B\n{_BODY}\nB\n",
+                "git push --force*",
+                id="push",
+            ),
+            pytest.param(
+                f"cat -n <<EOF\n{_BODY}\nEOF\nrm -rf /tmp/x\necho 'x", "unanalyzable", id="open"
+            ),
+        ],
+    )
+    def test_the_preset_reads_it(self, command: str, rule: str) -> None:
+        _denied(PRESET, command, rule)
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "cat <<'EOF' > notes.txt\nsay \"hi\" and 'bye'\nEOF\n",
+            "cat <<EOF\nhello\nEOF\necho done",
+            "cat <<-EOF\n\tindented\n\tEOF\n",
+            "cat <<EOF\r\nrow 1\r\nrow 2\r\nEOF\r\necho done\r\n",
+            "git log --oneline <<<x",
+            "cat <<A; cat <<B\none\nA\ntwo\nB\nls",
+            'cat <<\'A\'\nsay "hi"\nA\necho "bye"\n',
+            "<<'EOF'\nsay \"hi\"\nEOF\n",
+        ],
+    )
+    def test_ordinary_heredocs_keep_their_verdict(self, command: str) -> None:
+        assert NO_TOUCH.decide(command).verdict == "allow", command
+
+    @pytest.mark.parametrize(
+        ("line", "bash", "dash"),
+        [
+            pytest.param(
+                "cat <<E\nit's\nE\nls\n", "cat <<E\n\n\nls\n", "cat <<E\n\n\nls\n", id="body"
+            ),
+            pytest.param(
+                "cat <<-E\n\tx\n\tE\nls", "cat <<-E\n\n\nls", "cat <<-E\n\n\nls", id="tabs"
+            ),
+            pytest.param(
+                "cat <<$'E'\nx\nE\nls\n$E\n",
+                "cat <<$'E'\n\n\nls\n$E\n",
+                "cat <<$'E'\n\n\n\n\n",
+                id="dollar-quote",
+            ),
+            pytest.param("cat <<E\nx\n", "cat <<E\n\n", "cat <<E\n\n", id="never-ends"),
+            pytest.param("echo '<<E'\nx\nE\n", None, None, id="quoted-operator"),
+            pytest.param("echo x # <<E\nx\nE\n", None, None, id="comment"),
+            pytest.param("cat <<<E\nx\nE\n", None, None, id="here-string"),
+            pytest.param("cat <<E\r\nx\r\nE\r\nls\r\n", "cat <<E\r\n\n\nls\r\n", None, id="crlf"),
+        ],
+    )
+    def test_each_shell_blanks_the_body(
+        self, line: str, bash: str | None, dash: str | None
+    ) -> None:
+        bash = line if bash is None else bash
+        assert scp._joined(line, blank=True) == bash
+        assert scp._joined(line, dash=True, blank=True) == (bash if dash is None else dash)
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            pytest.param(
+                f"cat <<A\n{_BODY}\nA\nnpm install evil\ncat <<B\n{_BODY}\nB\n", id="bash"
+            ),
+            pytest.param(
+                f"cat <<$'E'\n{_BODY}\n$E\nnpm install evil\ncat <<F\n{_BODY}\nF\nE\n", id="dash"
+            ),
+            pytest.param(f"<<$'E'\n{_BODY}\n$E\nnpm install evil\necho 'x\n", id="only-dash"),
+        ],
+    )
+    def test_the_install_checks_read_the_command_after_it(self, line: str) -> None:
+        leaves = [leaf for leaf, _ in _innermost_argvs(line, strict=True)]
+        assert ["npm", "install", "evil"] in leaves, leaves
+
+    def test_the_install_checks_read_a_line_whose_text_runs_nothing(self) -> None:
+        leaves = [leaf for leaf, _ in _innermost_argvs("<<'EOF'\nsay \"hi\"\nEOF\n", strict=True)]
+        assert ["say", "hi"] in leaves, leaves
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            pytest.param(f"cat <<A\n{_BODY}\nA\nsqlite3 db\ncat <<B\n{_BODY}\nB\n", id="bash"),
+            pytest.param(
+                f"cat <<$'E'\n{_BODY}\n$E\nsqlite3 db\ncat <<F\n{_BODY}\nF\nE\n", id="dash"
+            ),
+            pytest.param(f"<<$'E'\n{_BODY}\n$E\nsqlite3 db\necho 'x\n", id="only-dash"),
+        ],
+    )
+    def test_text_a_remote_shell_runs_is_read_with_its_bodies_blanked(self, text: str) -> None:
+        # ssh hands the text to the remote shell on the line's stdin, which sqlite3 reads
+        _denied(NO_READS, f"echo x | ssh host {scp.shlex.quote(text)}", "unanalyzable")
+
+    def test_a_line_a_tool_runs_is_read_with_its_bodies_blanked(self) -> None:
+        # split hands its filter to $SHELL -c; sqlite3 there reads its commands from stdin
+        line = f"cat <<A\n{_BODY}\nA\nsqlite3 db\ncat <<B\n{_BODY}\nB\n"
+        _denied(NO_TOUCH, f"split --filter={scp.shlex.quote(line)} x", "unanalyzable")
+
+
+class TestHeredocCost:
+    """The blanked texts run only for a line with a heredoc body, and a long body stays
+    linear: its blanked text is a line break per body line."""
+
+    @staticmethod
+    def _best_of(command: str) -> float:
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            NO_TOUCH.decide(command)
+            best = min(best, time.perf_counter() - start)
+        return best
+
+    @pytest.mark.parametrize("end", ["\n", "\r\n"])
+    def test_a_long_body_stays_linear(self, end: str) -> None:
+        def body(rows: int) -> str:
+            lines = "".join(f'row {i} it\'s "q"{end}' for i in range(rows))
+            return f"cat <<EOF{end}{lines}EOF{end}echo done{end}"
+
+        ratio = self._best_of(body(2000)) / max(self._best_of(body(500)), 1e-6)
+        assert ratio < (16 if coverage_active() else 10), ratio

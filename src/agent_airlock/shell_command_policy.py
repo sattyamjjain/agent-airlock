@@ -306,8 +306,9 @@ class _EmptyLine(_Unanalyzable):
 
 class _DashRunsNothing(Exception):
     """(1.3.11) dash's text of a line runs no command: dash cannot parse the first command
-    it would run. Raised only for that text's own walk, never for a further reading of it,
-    so the reading adds nothing rather than a refusal."""
+    it would run; or a text with its heredoc bodies blanked runs none. Raised only for that
+    text's own walk, never for a further reading of it, so the reading adds nothing rather
+    than a refusal."""
 
 
 class _SetsVariable(_Unanalyzable):
@@ -1240,6 +1241,14 @@ class _Line:
 #: delete each backslash-newline, and the line dash reads.
 _JOINED_BASH = 1
 _JOINED_DASH = 2
+#: (1.3.11) Two more texts of a line holding a heredoc: bash's and dash's, each with the body
+#: of every heredoc blanked once its end is found as that shell finds it, the line count
+#: kept, so a quote in a body is not read as one that pairs with text after it.
+_BLANK_BASH = 3
+_BLANK_DASH = 4
+#: The texts read as dash reads a line, and the texts that blank heredoc bodies.
+_DASH_TEXTS = frozenset({_JOINED_DASH, _BLANK_DASH})
+_BLANK_TEXTS = frozenset({_BLANK_BASH, _BLANK_DASH})
 #: The characters that may change the joined text in command text, and inside double quotes.
 _JOIN_COMMAND = re.compile(r"[\\'\"$#<\n}]")
 _JOIN_DOUBLE = re.compile(r'[\\"$}]')
@@ -1269,7 +1278,7 @@ def _without_continuations(text: str) -> str:
     return text.replace("\\\n", "") if "\\\n" in text else text
 
 
-def _joined(line: str, *, dash: bool = False) -> str:
+def _joined(line: str, *, dash: bool = False, blank: bool = False) -> str:
     """``line`` as the shell reads it once it deletes each backslash-newline (1.3.11).
 
     bash, dash and zsh delete the pair in command text, inside double quotes and ``${...}``,
@@ -1281,18 +1290,19 @@ def _joined(line: str, *, dash: bool = False) -> str:
     unquoted body at the first line that is the delimiter once joined, dash at the first
     that is the delimiter as written (:meth:`_Joiner._body_line`); with ``dash`` the
     heredocs are read as dash reads them and a ``$'`` is a ``$`` before a single-quoted
-    string."""
+    string. With ``blank`` each line of a heredoc's body, its delimiter line included, is
+    left empty, its line break kept: a shell reads none of it as commands."""
     ansi_c = dash and "$" in line and _QUOTE_IN_ANSI_C.search(line) is not None
-    if "\\\n" not in line and not ansi_c:
+    if "\\\n" not in line and not ansi_c and not (blank and "<<" in line):
         return line
-    return _Joiner(line, dash, ansi_c).text()
+    return _Joiner(line, dash, ansi_c, blank).text()
 
 
 class _Joiner:
     """One pass of :func:`_joined` over a line (1.3.11)."""
 
-    def __init__(self, line: str, dash: bool, ansi_c: bool = False) -> None:
-        self.line, self.dash, self.ansi_c, self.at = line, dash, ansi_c, 0
+    def __init__(self, line: str, dash: bool, ansi_c: bool = False, blank: bool = False) -> None:
+        self.line, self.dash, self.ansi_c, self.blank, self.at = line, dash, ansi_c, blank, 0
         self.out: list[str] = []
         self.size = 0  # the length of the text emitted
         #: the contexts open, innermost last: ``"`` double quotes, ``{`` a ``${...}`` in
@@ -1324,6 +1334,12 @@ class _Joiner:
         self.out.append(text)
         self.size += len(text)
         self.at = upto
+
+    def _body(self, text: str, upto: int) -> None:
+        """Emit a line of a heredoc's body; with ``blank`` only its line break."""
+        if self.blank:
+            text = "\n" if text.endswith("\n") else ""
+        self._emit(text, upto)
 
     def _push(self, context: str) -> None:
         self.open.append(context)
@@ -1535,7 +1551,7 @@ class _Joiner:
         written = line[start : len(line) if stop == -1 else stop]
         if quoted or "\\" not in written:
             end = start + len(written)
-            self._emit(line[start : end + 1], min(end + 1, len(line)))
+            self._body(line[start : end + 1], min(end + 1, len(line)))
             read = written
         else:
             pieces: list[str] = []
@@ -1549,7 +1565,7 @@ class _Joiner:
                 pieces.append(line[index])
                 index += 1
             read = "".join(pieces)
-            self._emit(read + line[index : index + 1], min(index + 1, len(line)))
+            self._body(read + line[index : index + 1], min(index + 1, len(line)))
             if self.dash:
                 read = written if strip else _past_leading_joins(line, start)
         if strip:
@@ -1822,7 +1838,12 @@ def _segments(
     ``within`` places a line ``eval`` runs at ``eval``'s own place, and whether that is
     plain, and the scope its values reach; any other line is numbered on ``walk``."""
     mode = walk.decode if walk is not None else 0
-    if walk is not None and ("\\\n" in line or "$'" in line or "\r" in line):
+    if walk is not None and (
+        "\\\n" in line
+        or "$'" in line
+        or "\r" in line
+        or (walk.joined in _BLANK_TEXTS and "<<" in line)
+    ):
         line = _shell_text(line, walk)  # (1.3.11)
     scanned = _Line.scan(
         line,
@@ -1838,6 +1859,8 @@ def _segments(
         # `cat <<EOF` then `'`id`'` runs id: the shell reads the body, not this scanner.
         _refuse_substitution_in([line])
     if walk is not None:
+        # (1.3.11) a quote in a heredoc's body may pair with one after it (_BLANK_BASH)
+        walk.bodies = walk.bodies or (scanned.body_heredoc and _quote_after_heredoc(line))
         walk.expands = walk.expands or scanned.expands
         walk.dollar |= scanned.dollar
         walk.split |= scanned.split
@@ -7006,6 +7029,15 @@ def _commands_of(line: Inner) -> list[list[str]]:
     if _dash_differs(readings):
         with contextlib.suppress(_EmptyLine):  # dash's text running nothing adds nothing
             readings.append(_Walk.of(line, joined=_JOINED_DASH))
+    if _has_bodies(readings):  # each text with its heredoc bodies blanked
+        dash = True
+        with contextlib.suppress(_EmptyLine):
+            blanked = _Walk.of(line, joined=_BLANK_BASH)
+            readings.append(blanked)
+            dash = blanked.blank_dash_differs
+        if dash:
+            with contextlib.suppress(_EmptyLine):
+                readings.append(_Walk.of(line, joined=_BLANK_DASH))
     return [argv for reading in readings for argv in reading.everything]
 
 
@@ -17353,6 +17385,12 @@ class ShellCommandPolicy:
                     decision = _worse(decision, found)
                 except _DashRunsNothing:
                     pass
+            # (1.3.11) a heredoc's body is read as commands above, where a quote in it pairs
+            # with one after the body (`cat <<EOF` / `it's` / `EOF` / `touch m` / `echo 'x`
+            # hid `touch m`): the line is judged again with each body blanked, as bash and
+            # as dash find its end
+            if decision.verdict != "deny" and _has_bodies(readings):
+                decision = self._blanked(command, argument, depth, budget, fed, decision)
             return decision
         except _Unanalyzable as why:
             unread = self._walked_unreadable_url(why, argument)
@@ -17371,6 +17409,29 @@ class ShellCommandPolicy:
                 "the command cannot be checked: it cannot be read",
             )
 
+    def _blanked(
+        self,
+        command: Any,
+        argument: str,
+        depth: int,
+        budget: list[int],
+        fed: bool,
+        decision: ShellCommandDecision,
+    ) -> ShellCommandDecision:
+        """(1.3.11) ``decision`` with bash's text of ``command`` judged, its heredoc bodies
+        blanked, and dash's where that differs or bash's runs nothing; the worse stands."""
+        try:
+            found, readings = self._read(command, argument, depth, budget, fed, _BLANK_BASH)
+            decision = _worse(decision, found)
+            dash = any(reading.blank_dash_differs for reading in readings)
+        except _DashRunsNothing:
+            dash = True
+        if dash and decision.verdict != "deny":
+            with contextlib.suppress(_DashRunsNothing):
+                found, _ = self._read(command, argument, depth, budget, fed, _BLANK_DASH)
+                decision = _worse(decision, found)
+        return decision
+
     def _read(
         self, command: Any, argument: str, depth: int, budget: list[int], fed: bool, joined: int
     ) -> tuple[ShellCommandDecision, list[_Walk]]:
@@ -17380,7 +17441,7 @@ class ShellCommandPolicy:
         try:
             walk = _Walk.of(command, stdin_fed=fed, joined=joined)
         except _EmptyLine as empty:
-            if joined == _JOINED_DASH:
+            if joined in _DASH_TEXTS or joined in _BLANK_TEXTS:
                 raise _DashRunsNothing from empty
             raise
         decision = self._judge(walk, argument)
@@ -18771,7 +18832,8 @@ class _Walk:
     rerun_code: bool = False
     #: (1.3.11) Which text of each line the walk scans (:func:`_segments`): as written (0),
     #: or with its backslash-newlines deleted as bash and zsh (:data:`_JOINED_BASH`) or dash
-    #: (:data:`_JOINED_DASH`) delete them; and whether a line it scanned holds one.
+    #: (:data:`_JOINED_DASH`) delete them, or that text with its heredoc bodies blanked
+    #: (:data:`_BLANK_BASH`, :data:`_BLANK_DASH`); and whether a line it scanned holds one.
     joined: int = 0
     continued: bool = False
     #: (1.3.11) in the bash text, whether dash's text of a line it scanned differs
@@ -18779,6 +18841,11 @@ class _Walk:
     #: (1.3.11) whether a line it scanned holds a carriage return no line feed follows,
     #: which the joined texts read as a word character (:attr:`_Line.cr_word`)
     carriage: bool = False
+    #: (1.3.11) whether a line it scanned starts a heredoc body with a quote after it
+    #: (:func:`_quote_after_heredoc`, :data:`_BLANK_BASH`), and in bash's text with the
+    #: bodies blanked, whether dash's differs
+    bodies: bool = False
+    blank_dash_differs: bool = False
 
     def next_line(self) -> int:
         """A number for the next line the walk scans (1.2.1)."""
@@ -18835,7 +18902,7 @@ class _Walk:
                 forms = [*forms, *(value for value in given if value not in forms)]
             if self.joined:
                 # (1.3.11) `eval "$X"` reads the value as a line, deleting its pairs
-                dash = self.joined == _JOINED_DASH
+                dash = self.joined in _DASH_TEXTS
                 joined = [_joined(form, dash=dash) for form in forms if _continues(form)]
                 forms = [*forms, *(form for form in dict.fromkeys(joined) if form not in forms)]
             for form in forms:
@@ -20475,7 +20542,14 @@ def _shell_text(line: str, walk: _Walk) -> str:
     """(1.3.11) The text of ``line`` that ``walk`` scans (:attr:`_Walk.joined`): as written,
     or as bash or dash reads it (:func:`_joined`). It notes on ``walk`` whether the line
     holds a backslash-newline (a value it gives may hold one that ``eval`` deletes) or a
-    carriage return no line feed follows, and whether dash's text differs from bash's."""
+    carriage return no line feed follows, and whether dash's text differs from bash's. The
+    texts that blank heredoc bodies (:data:`_BLANK_BASH`) note whether dash's differs."""
+    if walk.joined in _BLANK_TEXTS:
+        dash = walk.joined == _BLANK_DASH
+        text = _joined(line, dash=dash, blank=True)
+        if not dash and not walk.blank_dash_differs:
+            walk.blank_dash_differs = _joined(line, dash=True, blank=True) != text
+        return text
     if walk.joined == _JOINED_DASH:
         return _joined(line, dash=True)
     bash = _joined(line)
@@ -20495,6 +20569,21 @@ def _bash_differs(readings: list[_Walk]) -> bool:
 def _dash_differs(readings: list[_Walk]) -> bool:
     """(1.3.11) Whether dash's text of a line the readings scanned differs from bash's."""
     return any(reading.dash_differs for reading in readings)
+
+
+def _quote_after_heredoc(line: str) -> bool:
+    """(1.3.11) Whether a quote follows the first line break after a ``<<`` in ``line``:
+    where a heredoc's body may hold one, which the first reading may pair with a quote after
+    the body. A body with none is read there as each shell reads what follows it."""
+    start = line.find("<<")
+    newline = line.find("\n", start) if start != -1 else -1
+    return newline != -1 and (line.find("'", newline) != -1 or line.find('"', newline) != -1)
+
+
+def _has_bodies(readings: list[_Walk]) -> bool:
+    """(1.3.11) Whether a line the readings scanned starts a heredoc body, which the texts
+    that blank the bodies leave out."""
+    return any(reading.bodies for reading in readings)
 
 
 def _further_readings(walk: _Walk) -> list[int]:
@@ -20626,7 +20715,9 @@ def _further_leaves(
             fed=inner_fed,
             lenient_vars=lenient_vars,
         )
-    if not walk.joined and (_bash_differs(readings) or _dash_differs(readings)):
+    if not walk.joined and (
+        _bash_differs(readings) or _dash_differs(readings) or _has_bodies(readings)
+    ):
         found += _joined_leaves(
             command, readings, depth, budget, strict=strict, fed=fed, lenient_vars=lenient_vars
         )
@@ -20644,23 +20735,33 @@ def _joined_leaves(
     lenient_vars: bool,
 ) -> list[tuple[list[str], bool]]:
     """(1.3.11) The leaves of the texts :meth:`ShellCommandPolicy.decide` adds when
-    ``readings`` note them (:func:`_shell_text`), bash's and dash's, with their own further
-    readings. With ``strict`` a text that fails raises, as the first does; dash's text
-    running no command adds none."""
+    ``readings`` note them (:func:`_shell_text`), bash's and dash's, and each with its
+    heredoc bodies blanked, with their own further readings. With ``strict`` a text that
+    fails raises, as the first does; dash's text, or a blanked one, running no command adds
+    none."""
     found: list[tuple[list[str], bool]] = []
     readings = list(readings)
-    for joined in (_JOINED_BASH, _JOINED_DASH):
+    blank_empty = False
+    for joined in (_JOINED_BASH, _JOINED_DASH, _BLANK_BASH, _BLANK_DASH):
         if joined == _JOINED_BASH and not _bash_differs(readings):
             continue
         if joined == _JOINED_DASH and not _dash_differs(readings):
+            continue
+        if joined == _BLANK_BASH and not _has_bodies(readings):
+            continue
+        if joined == _BLANK_DASH and not (
+            blank_empty or any(reading.blank_dash_differs for reading in readings)
+        ):
             continue
         try:
             walk = _Walk.of(command, stdin_fed=fed, lenient_vars=lenient_vars, joined=joined)
             if strict and walk.input_program:
                 raise _Unanalyzable("it runs a program its input names")
         except _Unanalyzable as why:
-            if strict and not (isinstance(why, _EmptyLine) and joined == _JOINED_DASH):
-                raise  # dash's text running no command adds none
+            empty = isinstance(why, _EmptyLine) and joined != _JOINED_BASH
+            blank_empty = blank_empty or (empty and joined == _BLANK_BASH)
+            if strict and not empty:
+                raise  # dash's text, or a blanked one, running no command adds none
             continue
         readings.append(walk)
         found += zip(walk.leaves, walk.fed, strict=True)
