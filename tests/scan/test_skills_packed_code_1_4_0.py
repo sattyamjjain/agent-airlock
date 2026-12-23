@@ -590,7 +590,6 @@ class TestWhichFilesAreRead:
             ("a.wav", b"RIFF\x10\x00\x00\x00WAVE"),
             ("a.pdf", b"%PDF-1.7\n"),
             ("favicon.ico", b"\x89PNG\r\n\x1a\n"),
-            ("photo.jpg", b"RIFF\x10\x00\x00\x00WEBP"),
         ],
     )
     def test_media_that_starts_with_its_signature_and_holds_no_script_passes(
@@ -626,11 +625,23 @@ class TestWhichFilesAreRead:
         assert found == {("SCAN018", Grade.WARN), ("SCAN017", Grade.FAIL)}
 
     def test_a_media_name_holding_bytes_that_are_not_utf_8_is_read(self, tmp_path: Path) -> None:
-        """Since 1.3.11 a media file is read with each invalid byte replaced, whatever it
-        starts with, so the loader after two bytes that are not UTF-8 fails the skill."""
+        """Since 1.3.11 a file with a media suffix that does not start with its format's
+        signature is read as any bundled file is, each invalid byte replaced, so the loader
+        after two bytes that are not UTF-8 fails the skill and the file warns as not UTF-8."""
         directory = _skill(tmp_path, {})
         (directory / "logo.png").write_bytes(b"\xc0\xff" + _js().encode())
-        assert [(code, grade) for code, grade, _ in _found(directory)] == [("SCAN017", Grade.FAIL)]
+        found = {(code, grade) for code, grade, _ in _found(directory)}
+        assert found == {("SCAN017", Grade.FAIL), ("SCAN018", Grade.WARN)}
+
+    def test_another_formats_signature_under_a_media_name_warns(self, tmp_path: Path) -> None:
+        """Since 1.3.11's second review media is the format its suffix names: a ``.jpg``
+        that starts as WebP is read as any bundled file is and warns as not UTF-8."""
+        directory = _skill(tmp_path, {})
+        lead = b"RIFF\x10\x00\x00\x00WEBP\xc0\xff"
+        (directory / "photo.jpg").write_bytes(lead + random.Random(1).randbytes(3000))
+        [(code, grade, message)] = _found(directory)
+        assert (code, grade) == ("SCAN018", Grade.WARN)
+        assert message.startswith(f"photo.jpg {NOT_UTF_8}")
 
     def test_the_older_pattern_still_reports_its_own_finding(self, tmp_path: Path) -> None:
         """``exec(base64.b64decode(...))`` was a SCAN017 fail before 1.4.0; it stays one."""
