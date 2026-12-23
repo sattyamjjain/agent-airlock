@@ -95,18 +95,24 @@ decides it in the proxy's process under the policy file, which reloads when it c
   the server would get: an earlier guardrail's `modified_arguments`, else the call's own. LiteLLM ignores an empty
   `modified_arguments`, so a call the checks would strip every argument from is refused.
 - **An escalation** is refused: no person can be asked.
-- **Identity**: `airlock_agent_id`; the LiteLLM key's user and team ids go into the call's
-  metadata. Since 1.3.10 each virtual key is a tenant of its own (`litellm-key:<hash>`):
-  its runs, their bounds, its halts and its effect records are its own, so no key's traffic
-  refuses or replays another's, while the policy and the audit record still see
-  `airlock_agent_id`.
+- **Identity**: `airlock_agent_id`; the caller is read from the hook's `UserAPIKeyAuth`
+  only, never from the call's data (1.3.11), and its user and team ids go into the call's
+  metadata. Each caller is a tenant of its own, which follows the authenticated user, so a
+  rotating credential (an OAuth2 access token, a CLI session token) keeps its runs: the
+  user; else a key LiteLLM issued; else the team; else a JWT's issuer and subject; else a
+  bearer LiteLLM verified. Each is kept as a tagged 128-bit SHA-256, so no key or token
+  text is stored or logged. A tenant's runs, their bounds, its halts and its effect records
+  are its own, so no caller's traffic refuses or replays another's, while the policy and the
+  audit record still see `airlock_agent_id`. A hook caller that is not a `UserAPIKeyAuth`,
+  or that holds a field of another type, is refused.
 - **Sessions** (1.3.10): a call whose request names a session (the `x-litellm-session-id`
   header, else `mcp-session-id`; one over 160 characters by its SHA-256) is decided in that
-  session's run under its key, so a [run guard](../guide/run-guard.md#in-a-door) halts it
+  session's run under its caller, so a [run guard](../guide/run-guard.md#in-a-door) halts it
   and loops count across its calls; the guardrail's own refusals there
   (`litellm_check_failed`, `litellm_all_arguments_stripped`) halt it as a gate's do. A call
-  naming no session is decided in a run of its own, as in 1.3.9, so nothing it does halts
-  or carries to another call.
+  naming no session, or naming no caller whatever session it names (1.3.11), is decided as
+  the first call of a new run that is never stored, so nothing it does halts or carries to
+  another call; rate limits still count every one.
 - **Results are not masked** by this guardrail. Use LiteLLM's own `post_mcp_call`
   guardrails for that, or run the server under [`airlock run`](mcp-run.md).
 
@@ -152,12 +158,17 @@ is skipped and the gateway runs without it.
   `isError` result: `tool_pre_invoke blocked by plugin AirlockPolicy: <code> - <reason>`.
 - **An escalation** is refused, and so is a call Airlock cannot read or check; a hook other
   than `tool_pre_invoke` is an error, which fails the call under `on_error: fail`.
-- **Identity**: `--agent-id` (default `contextforge`); ContextForge's authenticated user
-  goes into the call's metadata and keys the per-run limits (sequence rules, the
-  amplification ledger, effect records), so they count per user. The plug-in's context
-  carries no session, so each call is decided in a run of its own, as in 1.3.9: a
+- **Identity**: `--agent-id` (default `contextforge`); ContextForge's authenticated user,
+  read as cpex reads it (a string user; else a dict user's `email`, `user_id`, `username`
+  or `sub`; else `user_context`'s `email` or `user_id`; 1.3.11), goes into the call's
+  metadata and keys the per-run limits (sequence rules, the amplification ledger, effect
+  records), so they count per user, per tenant. A user that names no one, a `context` or
+  `global_context` that is not an object and a `tenant_id` that is not text are refused. A
+  call that names no user is judged on state of its own that is never stored. The plug-in's
+  context carries no session, so each call is decided in a run of its own, as in 1.3.9: a
   [run guard](../guide/run-guard.md#in-a-door)'s halt and loops do not carry from one call
-  to the next.
+  to the next. A tool with no schema is pinned only by a call made as a user the checks
+  admit.
 
 Checked against cpex 0.1.4, the framework ContextForge 1.1.2 runs: its own
 `PluginManager` started the plugin, which allowed a call, stripped a ghost argument and

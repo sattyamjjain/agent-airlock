@@ -559,6 +559,27 @@ out: they reach internal addresses as routine work.
   change under several policies (an open default, deny rules, an allow list, the preset),
   plus every `(policy, command)` the shell and install test modules decide, replayed on both
   trees. Any verdict that drops is a bug.
+- Since 1.3.11 a line is also walked as each shell reads it where they part from the
+  scanner, and every reading's commands are judged (`_commands_of`): with its
+  backslash-newlines deleted and a lone carriage return (`_LONE_CR`) read as a word
+  character, as bash and zsh do (`_JOINED_BASH`), and as dash does, `$'` and `&>` included
+  (`_JOINED_DASH`), and, on a line where a quote follows a heredoc's
+  first line break, with each body blanked (`_BLANK_BASH`, `_BLANK_DASH`). A reading is
+  made only where it differs from the scanner's, so a line without those characters costs
+  nothing more. An extra reading only adds commands: never let it replace the scanner's,
+  and never drop one that raises `_Unanalyzable` (only an `_EmptyLine` from a dash or
+  blanked text, which runs nothing, is skipped). A heredoc delimiter the joiner cannot end
+  (`_UNREAD_DELIMITER`) refuses only on the lines those readings cover; widening it to
+  every line refuses ordinary heredocs 1.3.10 admitted. CRLF text makes no extra reading.
+- Since 1.3.11 the command a package or environment runner starts (`_STARTERS`, read by a
+  `_Starter`) is walked beside it, so an allow rule naming only the runner (`uv *`) no
+  longer admits what it starts. That moved verdicts users relied on: keep it, and name the
+  started program in tests and docs (`uv *` and `pytest *`). An option a starter does not
+  know may start the subcommand at more than one word; past `_MAX_STARTS` places the line
+  is refused. Every command runners start is charged to one budget per decision
+  (`_start_budget`: 8 characters per character of the line, at least `_START_WORK_FLOOR`),
+  shared by every reading and every text a reader walks on its own: a budget per reading
+  let nested runners grow the work with the square of the line.
 - Since 1.3.10 a reading with unset variables empty (`_read_unset`) refuses the line for
   every refusal it meets, as the line written that way is refused. It passes over only a
   stdin program on a line that feeds none and Python's own `-m` naming no module

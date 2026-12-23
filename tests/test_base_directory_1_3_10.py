@@ -903,10 +903,12 @@ class TestStepThreeReadsEveryFormAToolOpens:
         for target in ("lnk", "out"):
             value = f"{work}/{target}{tail}"
             assert engine.check(_check(value)).decision == "deny", value
+            # the context as cpex sends it (1.3.11 refuses one with no global_context)
+            tool = {"name": "read", "input_schema": _PATH_SCHEMA}
+            context = {"state": {}, "global_context": {"request_id": "r", "user": "alice",
+                                                       "metadata": {"tool": tool}}}  # fmt: skip
             _, verdict = contextforge._decide(
-                engine,
-                {"name": "read", "args": {"path": value}},
-                {"tool_metadata": {"input_schema": _PATH_SCHEMA}},
+                engine, {"name": "read", "args": {"path": value}}, context
             )
             assert not isinstance(verdict, str) and verdict.decision == "deny", value
 

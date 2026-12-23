@@ -118,16 +118,31 @@ class TestARefusalInCheck:
         assert len(engine._runs) == 0
 
 
+class _StandInAuth:
+    """LiteLLM's ``UserAPIKeyAuth`` where LiteLLM is not installed: the fields the guardrail
+    reads, each None (or False) unless given."""
+
+    def __init__(self, **fields: Any) -> None:
+        for name in ("api_key", "token", "user_id", "team_id", "user_email", "jwt_claims"):
+            setattr(self, name, fields.pop(name, None))
+        self.is_session_token = fields.pop("is_session_token", False)
+        self.via_virtual_key = False
+        self.authenticated_by_custom_auth = False
+        for name, value in fields.items():
+            setattr(self, name, value)
+
+
 def _litellm(engine: DecisionEngine, monkeypatch: pytest.MonkeyPatch) -> Any:
-    """The LiteLLM guardrail on ``engine``, with LiteLLM's refusal class stubbed when
-    LiteLLM is not installed (the guardrail's own logic is what is checked here)."""
+    """The LiteLLM guardrail on ``engine``, with LiteLLM's refusal class and its
+    ``UserAPIKeyAuth`` stood in for when LiteLLM is not installed (the guardrail's own logic
+    is what is checked here)."""
     import importlib.util
     import sys
     import types
 
     from agent_airlock.integrations.litellm_guardrail import AirlockGuardrail
 
-    if importlib.util.find_spec("litellm") is None:
+    if "litellm" not in sys.modules and importlib.util.find_spec("litellm") is None:
 
         class GuardrailRaisedException(Exception):
             def __init__(self, guardrail_name: Any = None, message: str = "", **_: Any) -> None:
@@ -135,14 +150,44 @@ def _litellm(engine: DecisionEngine, monkeypatch: pytest.MonkeyPatch) -> Any:
 
         exceptions = types.ModuleType("litellm.exceptions")
         exceptions.GuardrailRaisedException = GuardrailRaisedException  # type: ignore[attr-defined]
+        proxy_types = types.ModuleType("litellm.proxy._types")
+        proxy_types.UserAPIKeyAuth = _StandInAuth  # type: ignore[attr-defined]
+        proxy = types.ModuleType("litellm.proxy")
+        proxy._types = proxy_types  # type: ignore[attr-defined]
         package = types.ModuleType("litellm")
         package.exceptions = exceptions  # type: ignore[attr-defined]
+        package.proxy = proxy  # type: ignore[attr-defined]
         monkeypatch.setitem(sys.modules, "litellm", package)
         monkeypatch.setitem(sys.modules, "litellm.exceptions", exceptions)
+        monkeypatch.setitem(sys.modules, "litellm.proxy", proxy)
+        monkeypatch.setitem(sys.modules, "litellm.proxy._types", proxy_types)
     guardrail = AirlockGuardrail.__new__(AirlockGuardrail)
     guardrail.airlock_engine = engine
     guardrail.guardrail_name = "airlock"
     return guardrail
+
+
+def _caller(key: str | None = None, *, issued: bool = True, **fields: Any) -> Any:
+    """The ``UserAPIKeyAuth`` LiteLLM hands the hook (LiteLLM's own class when installed;
+    call :func:`_litellm` first otherwise). ``key`` is the caller's ``api_key``; ``issued``
+    marks it a key LiteLLM issued, ``via_virtual_key``, which LiteLLM sets after building
+    the object, as its virtual-key path does."""
+    import importlib
+
+    auth_class = importlib.import_module("litellm.proxy._types").UserAPIKeyAuth
+    auth = auth_class(api_key=key or None, **fields)
+    if key and issued:
+        auth.via_virtual_key = True
+    return auth
+
+
+def _key_tenant(key: str) -> str:
+    """The tenant the guardrail keeps a LiteLLM-issued key's calls under."""
+    from agent_airlock.integrations.litellm_guardrail import _tenant
+
+    tenant = _tenant(_caller(key))
+    assert tenant is not None and tenant.startswith("litellm-key:")
+    return tenant
 
 
 def _through_litellm(
@@ -152,20 +197,24 @@ def _through_litellm(
     arguments: Any,
     key: str,
     headers: dict[str, str] | None = None,
+    *,
+    data: dict[str, Any] | None = None,
 ) -> str:
-    """One call through the guardrail, as LiteLLM 1.112.2 hands it over: the key's hash,
-    and the request's headers (credentials taken out) under ``metadata``."""
+    """One call through the guardrail, as LiteLLM's MCP ``tools/call`` path hands it over:
+    the caller on the hook's ``user_api_key_dict`` (a key LiteLLM issued, or none when
+    ``key`` is empty), the request's headers (credentials taken out) under ``metadata``,
+    and ``data``'s entries added to the call's data."""
     import asyncio
 
-    data = {
+    call = {
         "mcp_tool_name": tool,
         "mcp_arguments": arguments,
         "mcp_input_schema": schema,
-        "user_api_key_hash": key,
         "metadata": {"headers": headers or {}},
+        **(data or {}),
     }
     try:
-        asyncio.run(guardrail.async_pre_call_hook(None, None, data, "call_mcp_tool"))
+        asyncio.run(guardrail.async_pre_call_hook(_caller(key), None, call, "call_mcp_tool"))
     except Exception as exc:  # noqa: BLE001 - LiteLLM's refusal
         return str(exc)
     return "allow"
@@ -191,7 +240,7 @@ class TestARefusalOfTheGatewaysOwn:
             guardrail, "transfer", schema, arguments, "k" * 40, one
         )
         assert "halted" in _through_litellm(guardrail, "read", READ, {"x": "v"}, "k" * 40, one)
-        assert engine._runs.run(f"litellm-key:{'k' * 32}", "S1").halted
+        assert engine._runs.run(_key_tenant("k" * 40), "S1").halted
         other = {"mcp-session-id": "S2"}
         assert _through_litellm(guardrail, "read", READ, {"x": "v"}, "k" * 40, other) == "allow"
         assert _through_litellm(guardrail, "read", READ, {"x": "v"}, "k" * 40) == "allow"
@@ -224,7 +273,7 @@ class TestARefusalOfTheGatewaysOwn:
         session = {"x-litellm-session-id": "S1"}
         refused = _through_litellm(guardrail, "send", schema, arguments, "k" * 40, session)
         assert "AIRLOCK_BLOCK" in refused
-        assert engine._runs.run(f"litellm-key:{'k' * 32}", "S1").halted is halted
+        assert engine._runs.run(_key_tenant("k" * 40), "S1").halted is halted
 
     def test_the_hook_doors_failed_check_halts_the_session(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -582,15 +631,17 @@ class TestAHaltAsksTheResolverAsTheCallDid:
         engine = DecisionEngine(
             _by_metadata("litellm_user_id", "u1", self.WIPE), agent_id="litellm", state_dir=tmp_path
         )
+        from agent_airlock.integrations.litellm_guardrail import _tenant
+
         guardrail = _litellm(engine, monkeypatch)
+        caller = _caller("k" * 40, user_id="u1")
         data = {
             "mcp_tool_name": "wipe",
             "mcp_arguments": ["not", "an", "object"],
             "mcp_input_schema": READ,
-            "user_api_key_hash": "k" * 40,
             "user_api_key_user_id": "u1",
             "metadata": {"headers": {"mcp-session-id": "S1"}},
         }
         with pytest.raises(Exception, match="AIRLOCK_BLOCK"):
-            asyncio.run(guardrail.async_pre_call_hook(None, None, data, "call_mcp_tool"))
-        assert engine._runs.run(f"litellm-key:{'k' * 32}", "S1").halted
+            asyncio.run(guardrail.async_pre_call_hook(caller, None, data, "call_mcp_tool"))
+        assert engine._runs.run(str(_tenant(caller)), "S1").halted

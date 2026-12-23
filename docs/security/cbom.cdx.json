@@ -333,6 +333,9 @@
             "location": "src/agent_airlock/corpus/__init__.py"
           },
           {
+            "location": "src/agent_airlock/doors/contextforge.py"
+          },
+          {
             "location": "src/agent_airlock/doors/contract.py"
           },
           {

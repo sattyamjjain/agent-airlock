@@ -67,8 +67,12 @@ Junie and Warp get guidance pages only. Roo Code was skipped (shut down 15 May 2
   for another's traffic: only a principal whose own halts fill its bound is refused
   (`door_runs_full`). A gateway whose `session_id` names an identity, not a run
   (ContextForge's user, a LiteLLM call naming no session), passes
-  `session_names_identity=True` and gets a run of its own per call; a LiteLLM virtual key
-  is a `tenant` of its own. A door's own refusals reach the run guard
+  `session_names_identity=True` and gets a run of its own per call. A LiteLLM caller is a
+  `tenant` of its own, read from the hook's `UserAPIKeyAuth` only, never from the call's
+  `data`, which a client's request body can fill. A call that names no caller (LiteLLM with
+  no tenant, ContextForge with no user) passes `keep_run=False`: its session-scoped guard
+  state is its own and never stored, so one such caller never refuses or evicts another's.
+  ContextForge pins a schema-less tool only from a call made as a user the checks admit. A door's own refusals reach the run guard
   (`halt_on_refusal`), and under an effect guard a door keys records by principal
   (`runs.effect_scope`, `door:` and a SHA-256) and gives one back for a call refused after
   the gates. `data_flow_policy` is refused in every door (`NOT_APPLIED_IN_A_DOOR`) and

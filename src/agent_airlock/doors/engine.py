@@ -330,6 +330,37 @@ def _without_unapplied(
 #: policy is (``frozen_policy_digest``), never frozen afresh over the change.
 _CHANGED_AFTER_FREEZE = "changed-after-freeze:"
 
+#: (1.3.11) The (host, run-scoped guards) pairs already warned that a call the host keeps
+#: in no run (``check(keep_run=False)``) came under a policy setting those guards: once per
+#: pair, so a reload that adds a guard is warned about again.
+_WARNED_UNKEPT: set[tuple[str | None, tuple[str, ...]]] = set()
+
+#: The policy fields whose state carries from call to call within a run or session.
+_RUN_SCOPED = ("amplification_budget", "sequence_guard", "action_contradiction_gate", "run_guard")
+
+
+def _warn_unkept(host: str | None, policy: SecurityPolicy | None) -> None:
+    """Log once per host and set of run-scoped guards that a call kept in no run met them:
+    each such call is judged as the first call of a new run that is never stored, so
+    nothing they count accumulates across such calls."""
+    if policy is None:
+        return
+    guards = tuple(name for name in _RUN_SCOPED if getattr(policy, name, None) is not None)
+    if not guards or (host, guards) in _WARNED_UNKEPT:
+        return
+    _WARNED_UNKEPT.add((host, guards))
+    logger.warning(
+        "door_call_in_no_kept_run",
+        host=host,
+        guards=list(guards),
+        note=(
+            "a call naming no caller is judged as the first call of a new run that is never "
+            "stored: per-run budgets, loop detection, halts, sequence traces and the learned "
+            "sequence baseline do not accumulate across such calls; rate limits still count "
+            "every one"
+        ),
+    )
+
 
 def _rebuilt(source: SecurityPolicy, **changes: Any) -> SecurityPolicy:
     """A copy of ``source`` with ``changes`` to its public fields, built as ``source``'s own
@@ -1061,6 +1092,7 @@ class DecisionEngine:
         tenant: str | None = None,
         resumed: bool = False,
         base_dir: str | None = None,
+        keep_run: bool = True,
     ) -> Verdict:
         """Decide one call.
 
@@ -1107,6 +1139,20 @@ class DecisionEngine:
                 set (``airlock check``, ``airlock run``, the in-process adapters) a relative
                 path is read from this process's working directory, as ``@Airlock`` reads
                 it.
+            keep_run: False (1.3.11) for a call that names no one to keep a run under
+                (a LiteLLM call whose caller names no user, issued key, team, JWT subject
+                or verified bearer, a ContextForge call naming no user), with
+                ``session_names_identity``: besides its run of its own, its session-scoped
+                guards (amplification, sequence, contradiction) judge it as the first call
+                of a new run, on state of its own that is never stored, so one such
+                caller's calls refuse no other's and evict no kept run's state. So nothing
+                a run accumulates accumulates across such calls: the amplification budget
+                sees one call, the run guard finds no loop and its halt reaches no later
+                call, and a learned sequence baseline learns nothing from them (it judges
+                them only by a first-call row stored under the door's own key, which no
+                1.3.11 call writes, so in practice it never flags one). The policy's rate
+                limits still count every such call, in the buckets the policy shares.
+                Logged once per host and set of run-scoped guards in the policy.
 
         Raises:
             pydantic.ValidationError: ``request`` is not an ``airlock.check/v1`` request.
@@ -1125,6 +1171,7 @@ class DecisionEngine:
                 tenant=tenant,
                 resumed=resumed,
                 base_dir=base_dir,
+                keep_run=keep_run,
             )
 
     def _check(
@@ -1138,6 +1185,7 @@ class DecisionEngine:
         tenant: str | None,
         resumed: bool,
         base_dir: str | None,
+        keep_run: bool = True,
     ) -> Verdict:
         own_run = session_names_identity  # with no session, no run at all
         request_id = request.request_id or uuid.uuid4().hex
@@ -1154,7 +1202,10 @@ class DecisionEngine:
             return refused
         recorded = call.agent_id
         call._door_tenant = tenant
+        call._door_unkept = own_run and not keep_run
         answer = self._ask(call)
+        if call._door_unkept:
+            _warn_unkept(request.host, answer.policy)
         self._refresh_config(answer)
         unapplied = self._unapplied_refusal(answer, request_id, input_digest)
         if unapplied is not None:

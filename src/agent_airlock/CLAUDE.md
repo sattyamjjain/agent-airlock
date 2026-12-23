@@ -898,7 +898,17 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      Python's `-m` naming no module (`_NamesNoModule`), recording what runs first. What a
      command runs is walked item by item (`_Walk._walk_item`): a refusal, or a reader's
      exception (`_READER_ERRORS`, refused as "it cannot be read"), leaves the rest walked
-     and the first is raised after, as `_Walk.of` does for the line's segments. An
+     and the first is raised after, as `_Walk.of` does for the line's segments. Since
+     1.3.11 `_commands_of` also walks the line as the shells read it where they part from
+     the scanner (`_joined` / `_Joiner`: `_JOINED_BASH` with backslash-newlines deleted and
+     a lone carriage return a word character, `_JOINED_DASH` with dash's `$'` and `&>`,
+     `_BLANK_BASH` / `_BLANK_DASH` with heredoc bodies blanked where a quote follows a
+     body's first line break; a delimiter they cannot end is `_UNREAD_DELIMITER`), each made
+     only where it differs; `_STARTERS` (`_Starter`) walks the command a package or
+     environment runner starts beside it, refused past `_MAX_STARTS` places or past one
+     `_start_budget` per decision; `_FOLLOWED_ENV_VARS` holds each tool's own pager, editor
+     and browser variables, `_FOLLOWED_PROGRAM_VARS` the password commands, and
+     `_NPM_LINE_SETTINGS` and `SHELL=` before a `_SHELL_PREFIX_PROGRAMS` name are refused. An
      interpreter's script or preload matching `_STDIN_FILE` is refused; `_python_module`
      follows `runpy`, `trace --module` and the profilers, and `_python_stdin_scripts` refuses
      `-` or a descriptor as their script. `_dangerous_assignment` refuses `_CODE_TABLES`

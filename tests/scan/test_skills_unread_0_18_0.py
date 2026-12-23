@@ -48,7 +48,7 @@ class TestAnUnreadScriptFails:
         (directory / "scripts" / name).write_bytes(NOT_UTF8)
         [(grade, message)] = _scan018(directory)
         assert grade is Grade.FAIL
-        assert f"scripts/{name} was not read (not UTF-8 text)" in message
+        assert f"scripts/{name} is not UTF-8 text: it was read with each invalid byte" in message
 
     def test_a_suffix_is_matched_whatever_its_case(self, tmp_path: Path) -> None:
         directory = _skill(tmp_path)
@@ -63,7 +63,7 @@ class TestAnUnreadScriptFails:
     def test_a_script_over_the_size_limit_fails(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(module, "MAX_FILE_BYTES", 10)
+        monkeypatch.setattr(module, "MAX_CHECKED_BYTES", 10)
         directory = _skill(tmp_path)
         (directory / "setup.sh").write_text("echo nothing to see here\n", encoding="utf-8")
         [(grade, message)] = _scan018(directory)

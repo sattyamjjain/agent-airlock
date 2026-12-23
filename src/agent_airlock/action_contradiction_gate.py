@@ -292,6 +292,7 @@ class ActionContradictionGate:
         tool_name: str,
         session_key: str,
         args_digest: str | None = None,
+        keep: bool = True,
     ) -> ActionContradictionViolation | None:
         """Run all configured detectors against the context; if any
         trips and the tool is a privileged sink, enforce the gate.
@@ -308,6 +309,9 @@ class ActionContradictionGate:
             args_digest: The call's :func:`~agent_airlock.approvals.args_digest`,
                 which an ``authorize_once`` grant bound to arguments must match
                 (0.10.29).
+            keep: False (1.3.11) for a call a door keeps in no run (one that names no
+                caller): as a new run's first call, only this call's detectors trip it, and
+                nothing is stored, so no other call's flag refuses it.
 
         Raises:
             ActionContradictionViolation: ``action="block"`` and the
@@ -322,10 +326,12 @@ class ActionContradictionGate:
         with self._lock:
             # Only a tripped session is stored (V0.10.29): an untripped one is the
             # default state, so storing it kept one entry per session ever seen.
-            state = self._states.get(session_key)
+            state = self._states.get(session_key) if keep else None
             if detector_kind is not None:
                 if state is None:
-                    state = self._states[session_key] = _ContradictionState()
+                    state = _ContradictionState()
+                    if keep:
+                        self._states[session_key] = state
                 state.tripped = True
                 state.last_detector_kind = detector_kind
             tripped = state is not None and state.tripped
