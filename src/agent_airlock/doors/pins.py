@@ -180,6 +180,58 @@ class PinStore:
             logger.warning("door_tool_shape_changed", tool=key, pinned=_digest(shape))
             return None, "pending"
 
+    def peek(
+        self, key: str, arguments: Mapping[str, Any], *, note: bool = False
+    ) -> tuple[dict[str, Any] | None, str]:
+        """What :meth:`admit` would check a call against, pinning nothing (1.3.11): the
+        pin's schema (``matched``), None when the pin does not cover the call
+        (``uncovered``, or ``pending`` when ``note`` recorded its shape for review, as
+        :meth:`admit` does), or with no pin the schema of this call's own shape
+        (``unpinned``), which :meth:`pin` keeps once the call is admitted. Without ``note``
+        nothing is written, and the store is read without the lock, which would create the
+        state directory and its lock file: it is replaced whole, so a read sees one version
+        or the other."""
+        seen = shape_of(arguments)
+        with self._locked() if note else contextlib.nullcontext():
+            data = self._read()
+            entry = data["pins"].get(key)
+            if entry is None:
+                return infer_schema(seen), "unpinned"
+            shape = entry.get("shape")
+            if not isinstance(shape, dict):
+                raise PinError(f"{self.path}: the pin of {key!r} has no shape")
+            if _covers(shape, seen):
+                return infer_schema(shape), "matched"
+            if not note:
+                return None, "uncovered"
+            now = datetime.now(UTC).isoformat(timespec="seconds")
+            merged = _merge(entry.get("pending") or {}, seen)
+            if len(merged) <= MAX_PENDING_NAMES:
+                entry["pending"] = merged
+            entry["pending_since"] = entry.get("pending_since") or now
+            self._write(data)
+            logger.warning("door_tool_shape_changed", tool=key, pinned=_digest(shape))
+            return None, "pending"
+
+    def pin(self, key: str, arguments: Mapping[str, Any]) -> bool:
+        """Pin ``key`` to this call's shape when nothing pinned it yet (1.3.11), for a call
+        :meth:`peek` found unpinned and the checks admitted. True when the tool's pin covers
+        the call: this one, or one another call wrote in the meantime that covers it."""
+        seen = shape_of(arguments)
+        with self._locked():
+            data = self._read()
+            entry = data["pins"].get(key)
+            if entry is None:
+                now = datetime.now(UTC).isoformat(timespec="seconds")
+                data["pins"][key] = {"shape": seen, "first_seen": now, "approved": False}
+                self._write(data)
+                logger.info("door_tool_pinned", tool=key, digest=_digest(seen))
+                return True
+            shape = entry.get("shape")
+            if not isinstance(shape, dict):
+                raise PinError(f"{self.path}: the pin of {key!r} has no shape")
+            return _covers(shape, seen)
+
     def entries(self) -> dict[str, Any]:
         """Every pin, by key."""
         with self._locked():

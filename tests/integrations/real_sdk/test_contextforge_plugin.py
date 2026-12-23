@@ -40,6 +40,13 @@ class _Tool(BaseModel):
     input_schema: dict[str, Any]
 
 
+class _ToolWithoutSchema(BaseModel):
+    """A tool record ContextForge sends no ``input_schema`` in (pinned on first use)."""
+
+    name: str
+    original_name: str
+
+
 @pytest.fixture
 async def manager(tmp_path: Path) -> Any:
     async for built in _manager(tmp_path, ""):
@@ -100,11 +107,21 @@ async def _invoke(
     args: dict[str, Any],
     user: str | dict[str, Any] | None = "alice@example.com",
     user_context: Any = None,
+    tenant_id: str | None = None,
+    schema: dict[str, Any] | None = SCHEMA,
 ) -> Any:
     context = GlobalContext(
-        request_id="req-1", server_id="srv-1", user=user, user_context=user_context
+        request_id="req-1",
+        server_id="srv-1",
+        user=user,
+        user_context=user_context,
+        tenant_id=tenant_id,
     )
-    context.metadata["tool"] = _Tool(name=name, original_name="lookup", input_schema=SCHEMA)
+    context.metadata["tool"] = (
+        _ToolWithoutSchema(name=name, original_name="lookup")
+        if schema is None
+        else _Tool(name=name, original_name="lookup", input_schema=schema)
+    )
     payload = ToolPreInvokePayload(name=name, args=args)
     result, _ = await manager.invoke_hook(
         ToolHookType.TOOL_PRE_INVOKE,
@@ -189,3 +206,35 @@ class TestTheUserAsCpexReadsIt:
             named = {**named, "user_context": UserContext(user_id="")}
         with pytest.raises(PluginViolationError, match="AIRLOCK_BLOCK.*user"):
             await _invoke(manager, "weather-lookup", {"city": "Pune"}, **named)
+
+
+class TestTheTenantAsCpexCarriesIt:
+    """1.3.11: ``global_context.tenant_id`` names the run too, so one user in two tenants
+    keeps two runs, and one in one tenant keeps one."""
+
+    async def test_one_user_in_two_tenants_keeps_two_runs(self, budgeted: Any) -> None:
+        for _ in range(2):
+            await _invoke(budgeted, "weather-lookup", {"city": "Pune"}, tenant_id="t-1")
+        other = await _invoke(budgeted, "weather-lookup", {"city": "Pune"}, tenant_id="t-2")
+        assert other.continue_processing is True
+        with pytest.raises(PluginViolationError, match="AIRLOCK_BLOCK"):
+            await _invoke(budgeted, "weather-lookup", {"city": "Pune"}, tenant_id="t-1")
+
+
+class TestAToolsPin:
+    """1.3.11: a tool sent with no schema is pinned only by a call made as a user that the
+    checks admit; a call refused for its user, or made as no user, writes no pin."""
+
+    async def test_only_an_admitted_users_call_pins(self, manager: Any, tmp_path: Path) -> None:
+        pins = tmp_path / "state" / "pins.json"
+        with pytest.raises(PluginViolationError, match="AIRLOCK_BLOCK.*user"):
+            await _invoke(manager, "weather-lookup", {"zip": "411001"}, {"name": "x"}, schema=None)
+        nobody = await _invoke(manager, "weather-lookup", {"zip": "411001"}, None, schema=None)
+        assert nobody.continue_processing is True and not pins.exists()
+        alice = await _invoke(manager, "weather-lookup", {"city": "Pune"}, schema=None)
+        assert alice.continue_processing is True
+        assert json.loads(pins.read_text())["pins"]["contextforge:weather-lookup"]["shape"] == {
+            "city": ["string"]
+        }
+        with pytest.raises(PluginViolationError, match="pinned shape does not cover"):
+            await _invoke(manager, "weather-lookup", {"zip": "411001"}, None, schema=None)
