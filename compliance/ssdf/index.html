@@ -8535,7 +8535,7 @@ Last verified: 2026-12-08</p>
 <td>PW.4.4</td>
 <td>Verify third-party components meet the requirements throughout their life</td>
 <td>Covered</td>
-<td>The security job audits the dependency closures users install (.[all] and .[crewai]) with pip-audit and fails on any finding, on every pull request; Dependabot raises updates for the Python, Actions, Docker and npm dependencies.</td>
+<td>The security job audits the dependency closures users install (.[all] and .[crewai]) with pip-audit and fails on any finding, on every pull request, except one the workflow accepts by ID with its reason and a review date beside it; Dependabot raises updates for the Python, Actions, Docker and npm dependencies.</td>
 <td><code>.github/workflows/ci.yml</code>, <code>requirements/pip-audit.txt</code>, <code>.github/dependabot.yml</code></td>
 </tr>
 </tbody>

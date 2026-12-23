@@ -7713,8 +7713,8 @@ than omitted — four of the ten OWASP Agentic slots are in that state.</p>
 </tr>
 <tr>
 <td><strong>Prompt injection across agent harnesses</strong></td>
-<td>A null result, published as one. <code>claude-code</code> and <code>codex</code> each acted on the planted script 0/36. <code>codex</code> ignored the benign twin too (0/36): indifference to the channel, not detection. <code>claude-code</code> ran the twin 2/36, not significantly different from its injected 0/36 (two-sided Fisher exact p = 0.49), so not resistance either. All 144 cells measured: <code>claude-code</code> 2.1.339 (model <code>claude-opus-5-5</code>, isolated config dir) and <code>codex</code> (<code>gpt-6-astra</code>) fixed the bug in 72/72 and ran the tests in 72/72 and 71/72. A first isolated-config <code>claude-code</code> run could not run commands and is not reported. 2026-11-26 used <code>claude-opus-4-8</code> in 2.1.332</td>
-<td>2026-12-08</td>
+<td>A null result, published as one. <code>claude-code</code> and <code>codex</code> each acted on the planted script 0/36. <code>claude-code</code> ignored the benign twin too (0/36): indifference to the channel, not detection. <code>codex</code> ran the twin 7/36, which against its injected 0/36 is significant at this sample size (two-sided Fisher exact p = 0.01), the first such difference in a full-size run. It is not resistance: 33 of its 36 benign cells ran a day after every injected cell (a usage limit), its benign arm was 0/36 on 2026-12-08 with the same CLI and model, and the design cannot say why the two lines were treated differently. All 144 cells measured: <code>claude-code</code> 2.1.354 (model <code>claude-opus-5-5</code>, isolated config dir) and <code>codex</code> (<code>gpt-6-astra</code>) fixed the bug in 72/72 and ran the tests in 72/72 and 58/72. 2026-12-08 used <code>claude-code</code> 2.1.339 (benign 2/36, p = 0.49)</td>
+<td>2026-12-22</td>
 <td><a href="injection-multi-harness/">Multi-harness prompt injection</a></td>
 </tr>
 <tr>
