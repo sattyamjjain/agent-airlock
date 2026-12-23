@@ -120,7 +120,8 @@ PURPOSE: dict[str, str] = {
     ),
     "agent_airlock.integrations.litellm_guardrail": (
         "SHA-256 of a session id over 160 characters, the name of its run under the LiteLLM "
-        "key (1.3.10)."
+        "key (1.3.10); a tagged SHA-256 of the user, key, team, JWT subject or bearer LiteLLM "
+        "authenticated, the tenant its runs are kept under (1.3.11)."
     ),
     "agent_airlock.integrations.langgraph": (
         "Approval tokens for LangGraph interrupts: HMAC-SHA-256 over the resumed call's "
@@ -162,6 +163,10 @@ PURPOSE: dict[str, str] = {
     "agent_airlock.pack.manifest": "SHA-256 of a pack manifest's canonical bytes.",
     "agent_airlock.pack.signer": (
         "Signs and verifies pack manifests with HMAC-SHA-256 under `AIRLOCK_PACK_SIGNING_KEY`."
+    ),
+    "agent_airlock.doors.contextforge": (
+        "A tagged SHA-256 of a ContextForge user and tenant, the name of their run when the "
+        "plain name does not fit or a tenant is named (1.3.11)."
     ),
     "agent_airlock.doors.contract": (
         "SHA-256 of a tool's canonical JSON Schema, the key its contract is cached under (0.14.0)."
