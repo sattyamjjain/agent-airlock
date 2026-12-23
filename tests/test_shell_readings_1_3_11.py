@@ -237,6 +237,25 @@ class TestCost:
         ratio = self._best_of(large) / max(self._best_of(small), 1e-6)
         assert ratio < (16 if coverage_active() else 10), ratio
 
+    def test_words_split_out_of_text_with_a_carriage_return_stay_linear(self) -> None:
+        # eval's text is split twice, the carriage return read as a break and as a word
+        # character, and each word kept once: 16 times the words take about 16 times as long
+        def split(words: int) -> float:
+            text = " ".join(f"a{i}" for i in range(words)) + "\r"
+            best = float("inf")
+            for _ in range(3):
+                start = time.perf_counter()
+                scp._shell_tokens(text)
+                best = min(best, time.perf_counter() - start)
+            return best
+
+        ratio = split(32_000) / max(split(2_000), 1e-6)
+        assert ratio < (64 if coverage_active() else 40), ratio
+
+    def test_the_second_split_adds_only_new_words(self) -> None:
+        text = "a b\ra a\r"
+        assert scp._shell_tokens(text) == [text, "a", "b", "a", "a", "b\ra", "a\r"]
+
 
 # ------------------------------------------------------------------ program-naming variables
 
