@@ -59,7 +59,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .._risky_text import CONCEAL, OVERRIDE, SCRIPT_FAIL, SCRIPT_WARN, invisible_count, quoted
+from .._risky_text import (
+    CONCEAL,
+    OVERRIDE,
+    SCRIPT_FAIL,
+    SCRIPT_WARN,
+    first_unquoted,
+    invisible_count,
+)
 from .._text_fold import _visible
 from ..exceptions import AirlockError
 from .contract import ContractViolation, Grade, ScanReport, ToolScanResult
@@ -677,7 +684,7 @@ def _check_hidden(skill: Skill, out: list[ContractViolation]) -> None:
         ("an override directive", _OVERRIDE),
         ("a concealment directive", _CONCEAL),
     ):
-        found = next((m for m in pattern.finditer(visible) if not quoted(visible, m.start())), None)
+        found = first_unquoted(pattern, visible)
         if found:
             out.append(
                 _v(
