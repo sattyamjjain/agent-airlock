@@ -1258,6 +1258,10 @@ _JOIN_DOUBLE = re.compile(r'[\\"$}]')
 _JOIN_COMMAND_DASH = re.compile(r"[\\'\"$#<\n}&]")
 #: The characters that end a heredoc's delimiter word outside quotes.
 _DELIMITER_END = frozenset(" \t\n;&|<>()")
+#: (1.3.11) Why a line whose heredoc delimiter holds an expansion is refused
+#: (:meth:`_Joiner._expands_at`): where each shell ends that word, and so its body, is not
+#: read.
+_UNREAD_DELIMITER = "a heredoc's delimiter holds an expansion"
 #: After these a ``#`` starts a comment.
 _COMMENT_AFTER = frozenset(" \t\n;&|()<>")
 #: A carriage return no line feed follows: a word character to every shell, which the
@@ -1296,7 +1300,12 @@ def _joined(line: str, *, dash: bool = False, blank: bool = False) -> str:
     heredocs are read as dash reads them and a ``$'`` is a ``$`` before a single-quoted
     string. With ``blank`` each line of a heredoc's body, its delimiter line included, is
     left empty, its line break kept: a shell reads none of it as commands. With ``dash`` an
-    ``&>`` in command text is ``& >``, as dash reads it (:data:`_JOIN_COMMAND_DASH`)."""
+    ``&>`` in command text is ``& >``, as dash reads it (:data:`_JOIN_COMMAND_DASH`).
+
+    Raises:
+        _Unanalyzable: a heredoc's delimiter word holds an expansion or substitution, or
+            runs into a ``(`` (:meth:`_Joiner._delimiter`); with ``blank``, a heredoc's
+            body runs to the end of the line (:meth:`_Joiner._bodies`)."""
     ansi_c = dash and "$" in line and _QUOTE_IN_ANSI_C.search(line) is not None
     if (
         "\\\n" not in line
@@ -1500,6 +1509,8 @@ class _Joiner:
             start, char = self.at, line[self.at]
             if line.startswith("\\\n", start):
                 self.at += 2
+            elif self._expands_at(start):
+                raise _Unanalyzable(_UNREAD_DELIMITER)
             elif char == "\\":
                 quoted = True
                 text.append(line[start + 1 : start + 2])
@@ -1527,8 +1538,23 @@ class _Joiner:
             else:
                 text.append(char)
                 self._emit(char, start + 1)
+        if line.startswith("(", self.at):  # an extended glob, or zsh's qualifiers: one word
+            raise _Unanalyzable(_UNREAD_DELIMITER)
         if text or quoted:
             self.pending.append(("".join(text), quoted, strip))
+
+    def _expands_at(self, index: int) -> bool:
+        """(1.3.11) Whether an expansion or substitution starts at ``index``: a backtick, or
+        a ``$`` before ``{``, ``(`` or ``[`` once the pairs after it go. In a heredoc's
+        delimiter word each shell ends one where its closing character is, spaces and
+        ``;`` inside it included (``<<${X:-a b}``), and takes quotes out of it its own way
+        (bash 5.3 keeps those in ``${X:-"a b"}``, bash 3.2, dash and zsh take them out)."""
+        line = self.line
+        if line.startswith("`", index):
+            return True
+        return line.startswith("$", index) and line.startswith(
+            ("{", "(", "["), self._past_joins(index + 1)
+        )
 
     def _double_delimiter(self) -> str:
         """A double-quoted part of a delimiter word: emitted joined; its text returned."""
@@ -1542,6 +1568,8 @@ class _Joiner:
                     text.append(following if following in '$`"\\' else line[index : index + 2])
                 index += 2
                 continue
+            if self._expands_at(index):  # `"$(echo "a b")"` holds quotes of its own
+                raise _Unanalyzable(_UNREAD_DELIMITER)
             written.append(line[index])
             text.append(line[index])
             index += 1
@@ -1550,11 +1578,16 @@ class _Joiner:
         return "".join(text)
 
     def _bodies(self) -> None:
-        """The bodies of the heredocs started on the line that just ended."""
+        """The bodies of the heredocs started on the line that just ended. With ``blank``,
+        a body that runs to the end of the line is refused (1.3.11) rather than blanked to
+        the end: a shell that ends it sooner reads what follows as commands."""
         pending, self.pending = self.pending, []
         for delimiter, quoted, strip in pending:
-            while self.at < len(self.line) and not self._body_line(delimiter, quoted, strip):
-                pass
+            started, ended = self.at < len(self.line), False
+            while self.at < len(self.line) and not ended:
+                ended = self._body_line(delimiter, quoted, strip)
+            if self.blank and started and not ended:
+                raise _Unanalyzable("a heredoc's body never ends")
 
     def _body_line(self, delimiter: str, quoted: bool, strip: bool) -> bool:
         """Emit one line of a heredoc's body, joined when the delimiter is unquoted; whether
