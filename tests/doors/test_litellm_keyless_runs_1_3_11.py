@@ -179,22 +179,16 @@ class TestTheKeyOnTheHook:
     """1.3.11: LiteLLM's MCP ``tools/call`` path leaves ``user_api_key_hash`` empty and
     passes the key on the hook's ``user_api_key_dict``; the call is kept under that key."""
 
-    def test_a_hashed_key_names_the_tenant(self) -> None:
-        from agent_airlock.integrations.litellm_guardrail import _tenant
-
-        assert _tenant({}, _Auth(HASHED)) == f"litellm-key:{HASHED[:32]}"
-        jwt = "hashed-jwt-" + HASHED
-        assert _tenant({}, _Auth(jwt)) == f"litellm-key:{jwt[:32]}"
-
-    def test_a_key_that_may_be_the_key_itself_is_hashed(self) -> None:
+    def test_the_key_names_the_tenant(self) -> None:
         import hashlib
 
         from agent_airlock.integrations.litellm_guardrail import _tenant
 
-        raw = "litellm-internal-service-key"
-        tenant = _tenant({}, _Auth(raw))
-        assert tenant == "litellm-key:" + hashlib.sha256(raw.encode()).hexdigest()[:32]
-        assert raw not in str(tenant)
+        # a tagged digest of the key whatever its shape (test_litellm_caller_identity_1_3_11)
+        tag = b"agent-airlock/litellm-key\0"
+        for key in (HASHED, "hashed-jwt-" + HASHED, "litellm-internal-service-key"):
+            digest = hashlib.sha256(tag + key.encode()).hexdigest()[:32]
+            assert _tenant({}, _Auth(key)) == f"litellm-key:{digest}"
 
     def test_the_datas_hash_comes_first(self) -> None:
         from agent_airlock.integrations.litellm_guardrail import _tenant

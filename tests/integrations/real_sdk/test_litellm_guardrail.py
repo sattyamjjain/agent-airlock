@@ -75,16 +75,18 @@ async def _call(
     schema: dict[str, Any] = SCHEMA,
     headers: dict[str, str] | None = None,
     key: str = KEY,
+    auth: UserAPIKeyAuth | None = None,
 ) -> dict[str, Any]:
     """One MCP ``tools/call`` through LiteLLM's own pre-call check, made with the virtual
-    key ``key``; the arguments it would send. ``headers`` are the client's request headers,
-    which LiteLLM passes on without its credentials."""
+    key ``key`` (or as ``auth``, 1.3.11); the arguments it would send. ``headers`` are the
+    client's request headers, which LiteLLM passes on without its credentials."""
     from litellm.proxy.mcp_server.mcp_server_manager import MCPServerManager
     from litellm.types.mcp_server.mcp_server_manager import MCPServer
     from mcp.types import Tool as MCPTool
 
     proxy = ProxyLogging(user_api_key_cache=DualCache())
-    auth = UserAPIKeyAuth(user_id="u-1", team_id="t-1", api_key=key)
+    if auth is None:
+        auth = UserAPIKeyAuth(user_id="u-1", team_id="t-1", api_key=key)
     server = MCPServer(
         server_id="fixture", name="fixture", url="http://127.0.0.1:9/mcp", transport="http"
     )
@@ -97,8 +99,12 @@ async def _call(
 
 
 def _tenant(key: str) -> str:
-    """The tenant Airlock keeps ``key``'s calls under: the hash LiteLLM keeps it as."""
-    return "litellm-key:" + str(UserAPIKeyAuth(api_key=key).api_key)[:32]
+    """The tenant Airlock keeps ``key``'s calls under (1.3.11): a tagged digest of what
+    LiteLLM keeps the key as."""
+    import hashlib
+
+    kept = str(UserAPIKeyAuth(api_key=key).api_key).encode()
+    return "litellm-key:" + hashlib.sha256(b"agent-airlock/litellm-key\0" + kept).hexdigest()[:32]
 
 
 class TestAirlockGuardrail:
@@ -185,6 +191,99 @@ class TestARunThroughLiteLLMsOwnPath:
         assert "AIRLOCK_BLOCK" in await self._refused("delete_repo", "conv-9")
         assert await self._refused("lookup", "conv-9", key="sk-tenant-b") == "allow"
         assert "halted" in await self._refused("lookup", "conv-9")
+
+
+@pytest.fixture
+def bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AirlockGuardrail:
+    """(1.3.11) A halt, a loop and a three-call budget per session, as a caller LiteLLM
+    authenticates without a key meets them."""
+    from litellm.proxy.mcp_server.mcp_server_manager import MCPServerManager
+
+    async def granted(*_args: Any, **_kwargs: Any) -> None:
+        return None  # a user's grant is read from LiteLLM's database, which the test has not
+
+    monkeypatch.setattr(MCPServerManager, "check_tool_permission_for_key_team", granted)
+    return _guardrail(
+        tmp_path,
+        monkeypatch,
+        'allowed_tools = ["*"]\ndenied_tools = ["delete_repo"]\n[run_guard]\n'
+        'irreversible_tools = ["delete_repo"]\nloop_repeats = 3\nmax_loop_period = 1\n'
+        "[amplification_budget]\nmax_calls_per_run = 3\n",
+    )
+
+
+def _jwt_caller(user: str) -> UserAPIKeyAuth:
+    """A caller as LiteLLM's JWT auth builds it (``auth_from_result``): no key."""
+    return UserAPIKeyAuth(api_key=None, user_id=user, team_id="t-1")
+
+
+def _admitted(user: str) -> UserAPIKeyAuth:
+    """A user LiteLLM's MCP gateway admits (``reload_admitted_user``): no key."""
+    auth = UserAPIKeyAuth(user_id=user)
+    auth.mcp_admitted_user_subject = True
+    return auth
+
+
+class TestACallerWithNoKey:
+    """(1.3.11) A JWT caller and an admitted user carry a user id and no key: their sessions
+    are kept under the user, so the halt, the loop and the budget still bound them."""
+
+    async def _answer(self, name: str, session: str, auth: UserAPIKeyAuth, city: str = "P") -> str:
+        try:
+            await _call(name, {"city": city}, headers={"mcp-session-id": session}, auth=auth)
+        except Exception as exc:  # noqa: BLE001 - LiteLLM's refusal
+            return str(exc)
+        return "allow"
+
+    @pytest.mark.parametrize("caller", [_jwt_caller, _admitted], ids=["jwt", "admitted"])
+    async def test_a_refusal_halts_the_users_session(
+        self, bounded: AirlockGuardrail, caller: Any
+    ) -> None:
+        alice = caller("alice@example.com")
+        assert alice.api_key is None
+        assert "AIRLOCK_BLOCK" in await self._answer("delete_repo", "conv-1", alice)
+        assert "halted" in await self._answer("lookup", "conv-1", alice)
+        assert await self._answer("lookup", "conv-1", caller("bob@example.com")) == "allow"
+
+    @pytest.mark.parametrize("caller", [_jwt_caller, _admitted], ids=["jwt", "admitted"])
+    async def test_a_loop_is_refused(self, bounded: AirlockGuardrail, caller: Any) -> None:
+        alice = caller("alice@example.com")
+        polls = [await self._answer("poll", "conv-2", alice) for _ in range(3)]
+        assert polls[:2] == ["allow", "allow"] and "AIRLOCK_BLOCK" in polls[2]
+
+    @pytest.mark.parametrize("caller", [_jwt_caller, _admitted], ids=["jwt", "admitted"])
+    async def test_the_budget_counts(self, bounded: AirlockGuardrail, caller: Any) -> None:
+        alice = caller("alice@example.com")
+        calls = [await self._answer("lookup", "conv-3", alice, city=f"c{i}") for i in range(4)]
+        assert calls[:3] == ["allow"] * 3 and "AIRLOCK_BLOCK" in calls[3]
+
+
+class TestAKeyLiteLLMLeavesUnhashed:
+    """(1.3.11) LiteLLM hashes only ``sk-`` keys and JWTs; a custom auth's opaque 64-hex
+    token stays as sent on ``UserAPIKeyAuth.api_key``. No part of it is kept."""
+
+    async def test_no_part_of_it_is_kept(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        raw = "9f" * 32
+        assert UserAPIKeyAuth(api_key=raw).api_key == raw
+        baseline = tmp_path / "baseline.json"
+        built = _guardrail(
+            tmp_path,
+            monkeypatch,
+            'allowed_tools = ["*"]\ndenied_tools = ["delete_repo"]\n[run_guard]\n'
+            'irreversible_tools = ["delete_repo"]\n[sequence_guard]\nmode = "baseline"\n'
+            f'baseline_path = "{baseline}"\n',
+        )
+        headers = {"mcp-session-id": "conv-1"}
+        auth = UserAPIKeyAuth(api_key=raw)
+        await _call("lookup", {"city": "Pune"}, headers=headers, auth=auth)
+        with pytest.raises(Exception, match="AIRLOCK_BLOCK"):
+            await _call("delete_repo", {"city": "Pune"}, headers=headers, auth=auth)
+        assert baseline.exists()
+        written = "".join(p.read_text() for p in tmp_path.rglob("*") if p.is_file())
+        kept = written + repr(built.airlock_engine._runs._order)
+        assert not any(raw[i : i + 8] in kept for i in range(0, 57, 2))
 
 
 class TestTheConfigLoader:
