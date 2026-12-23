@@ -28,7 +28,7 @@ the correction for each.
 One factual sentence, reused verbatim across every list that takes a free-form bullet:
 
 > **agent-airlock**: in-process least-privilege decorator for AI tool calls;
-> strict argument validation, PII masking, per-CVE presets, 30,171 tests.
+> strict argument validation, PII masking, per-CVE presets, 31,359 tests.
 
 The longer form, for lists that take a sentence or two:
 
@@ -39,14 +39,14 @@ The longer form, for lists that take a sentence or two:
 
 > [!NOTE]
 > **Refresh the test count** to the current README **TEST-BADGE** value at the
-> moment you submit each PR (badge is regenerated every release). As of v1.3.10
-> it is **30,171**.
+> moment you submit each PR (badge is regenerated every release). As of v1.3.11
+> it is **31,359**.
 
 ## PyPI description (already on-message)
 
-The `[project].description` in `pyproject.toml` already reflects this wedge:
+The `[project].description` in `pyproject.toml`, which the GitHub About text copies:
 
-> A type-checker and contract layer for AI agent tool calls: in-process, Pydantic-only. Strict argument validation, ghost-argument stripping, and self-healing retries for MCP servers and agent frameworks.
+> Checks every AI agent tool call before it runs: strict argument validation, policy, and path, URL and shell checks, with a fix hint the model can retry against. In-process for Python tools, and the same decision in front of Claude Code, Codex and other coding agents, MCP servers and gateways. Pydantic-only core.
 
 Keep them aligned: if you sharpen one, sharpen the other.
 

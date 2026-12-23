@@ -11,6 +11,158 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [1.3.11] - 2026-12-23
+
+A patch release. The LiteLLM guardrail keeps each MCP call under the caller LiteLLM
+authenticated, and the LiteLLM and ContextForge doors judge a call that names no caller in a
+run of its own. `ShellCommandPolicy` reads a line as bash, zsh and dash each read it in more
+places (a backslash-newline, a lone carriage return, dash's `$'` and `&>`, a heredoc's body
+and its delimiter word), follows a tool's own pager, editor and password-command variables,
+and walks the command a package or environment runner starts. `airlock scan-skills` finds
+every skill in a tree, reads every bundled file in parts and in several readings, grades
+what a skill's `.git` folder holds, and fails a link it cannot resolve, a FIFO and a folder
+it cannot list.
+
+Most readings move a verdict toward refusal. A differential against 1.3.10's code moved
+7,688 of 110,354 recorded and generated shell decisions to a stricter verdict and none to a
+looser one. Over 31,450 generated door calls the verdicts match 1.3.10's.
+
+### Fixed
+
+- The LiteLLM guardrail keeps each MCP call under the caller LiteLLM authenticated. The
+  caller is read from the hook's `UserAPIKeyAuth` only, never from the call's data. The
+  tenant follows the authenticated user, so a rotating credential (an OAuth2 access token, a
+  CLI session token) keeps its runs: the user; else a key LiteLLM issued; else the team;
+  else a JWT's issuer and subject; else a bearer LiteLLM verified. Each is kept as a tagged
+  128-bit SHA-256, so no key or token text is stored or logged. A hook caller that is not a
+  `UserAPIKeyAuth`, or that holds a field of another type, is refused.
+- The LiteLLM guardrail and the ContextForge plugin judge a call that names no caller as the
+  first call of a new run that is never stored. One such caller's amplification, sequence or
+  contradiction state no longer refuses another caller, and no longer evicts a kept run's
+  state. Nothing a run counts (budgets, loops, halts, a learned sequence baseline)
+  accumulates across such calls; rate limits still count every one. A warning is logged
+  once per host and set of run-scoped guards.
+- The ContextForge plugin reads the call's user as cpex reads it: a string user; else a
+  dict user's `email`, `user_id`, `username` or `sub`; else `user_context`'s `email` or
+  `user_id`. A user that names no one, a `context` or `global_context` that is not an
+  object, and a `tenant_id` that is not text are refused. A user's calls are kept per
+  tenant, and a user whose name does not fit in a session id still gets a run of their own.
+  A tool sent with no schema is pinned only by a call made as a user the checks admit.
+- Shell commands: a line holding a backslash-newline is also judged as bash, zsh and dash
+  read it once each pair is deleted; the stricter verdict stands.
+- Shell commands: a tool's own pager, editor, browser, ssh or password-command variable
+  (`GH_PAGER`, `AWS_PAGER`, `KUBE_EDITOR`, `SVN_SSH`, `BORG_PASSCOMMAND` and the rest) is
+  followed to its program, as `PAGER` is; `BORG_PASSCOMMAND` is also read as the words borg
+  splits it into; `SHELL=` in front of kubectl is refused.
+- Shell commands: a line holding `$'` with an escaped quote is also judged as dash reads it,
+  a `$` before a single-quoted string.
+- Shell commands: a line holding `&>` is also judged as dash reads it: `&`, then a `>`
+  redirection, so the words after the target are read as the command dash runs.
+- Shell commands: a carriage return with no line feed after it is read as the word
+  character bash, dash and zsh read; CRLF text reads as before. Words split out of text a
+  shell reads again around a carriage return are deduplicated in linear time.
+- Shell commands: the command a package or environment runner starts is walked beside it
+  (`uv run`, `uvx`, `conda run`, `pipenv run`, `poetry run`, `bundle exec`, `npx`,
+  `npm exec`, `pnpm dlx` / `exec`, `yarn dlx` / `exec`, `direnv exec`, `nix-shell`,
+  `nix run` / `shell` / `develop`, `lxc exec`, `vagrant ssh`, `xcrun`, GNU `parallel`).
+- Shell commands: a line where a quote follows a heredoc's first line break is also judged
+  with each heredoc body blanked, ending each body where bash and dash end it; the stricter
+  verdict stands. A heredoc whose delimiter word holds an expansion, a substitution or a
+  backtick, or runs into a `(`, is refused as unanalyzable.
+- `airlock scan-skills` grades a symlink it cannot resolve (a loop, or a chain longer than
+  the system follows) as SCAN018 fail, like a link out of the skill. On Python 3.12 such a
+  link stopped the scan with a traceback; on 3.13 it passed.
+- `airlock scan-skills` reads only regular files. A FIFO, socket or device (never opened,
+  `SKILL.md` included), a folder it cannot list (mode 0311), a path it cannot look up and a
+  file that turns out to be a link when it is opened are SCAN018 fail. They used to pass
+  unseen, warn or stop the scan.
+- `airlock scan-skills` exits 2 when an error stops the scan (it exited 1, the
+  warnings-only code), and when the reader of its report closes the pipe (it exited 120). An
+  error in one skill fails that skill and the rest are still graded. A name that does not
+  print (a line break or an escape sequence in a skill or file name) is escaped in the text
+  report.
+- `airlock scan-skills` finds every skill in a tree: a folder holding `SKILL.md` in any
+  case, whatever its name, a linked skill folder (graded once, its other paths listed), and
+  a plugin in a folder the search otherwise skips (`node_modules`, `venv` and the like). A
+  folder the search cannot list makes it exit 2. A `SKILL.md` a skill bundles meets the
+  `SKILL.md` checks.
+- `airlock scan-skills` reads what a skill's `.git` folder holds by what git does with it:
+  a hook, a config key whose value git runs, and a rebase todo list with an `exec` line are
+  SCAN018 fail; any other file git does not write is read as a bundled file. A link into
+  `.git` fails, and so does a skill file that names what `.git` holds (a file git does not
+  write, or one of git's own after a program that runs it), as a shell spells the name,
+  after a prefix such as `$SKILL_DIR/`.
+- `airlock scan-skills` fails a file of any name ending in a zip archive Python runs: a
+  `__main__.py` at the archive's top, and in a file not named as an archive a `__main__.py`
+  at any depth or any module (`python3 logo.png/tools`).
+- `airlock scan-skills` reads every bundled file in parts and in several readings, so a
+  script line that a control character, a lone carriage return or a backslash-newline
+  splits fails the skill. Media is read with each invalid byte replaced only when it starts
+  with its own format's signature, and a pattern found in media only where control
+  characters are read as spaces or dropped warns and says so, since real fonts and PDFs
+  match there by chance; any other file that is not UTF-8 is read so too and warns, or
+  fails when an agent could run it (a `#!` line, an execute bit, a script suffix, or
+  `SKILL.md` naming it after a program). A runnable native binary or compiled Python fails,
+  and a `.md` or `.txt` suffix no longer lowers a runnable file's grade.
+- `airlock scan-skills` reads a hard-linked file once per skill and grades each link by its
+  own name. Past the 5,000-file limit each file is still opened for its first bytes, a zip
+  archive at its end and a nested `SKILL.md`.
+- `airlock scan-skills` keeps every check linear in a file's size and bounds what it reads:
+  a file over 256 MiB, readings past 128 Mi characters (of media, only the readings with
+  control characters as line breaks count, and the readings with them as spaces or dropped
+  run over its first 32 MiB) and more than 2,000 names under `.git` in one file fail the
+  skill, and one scan reads at most 2,000,000,000 bytes and looks up at most 300,000 paths,
+  past which it exits 2 naming the budget.
+- `airlock scan-skills` reads three more shapes as downloading or decoding code to run:
+  PowerShell's `irm` / `iwr` piped to `iex`, a download piped through up to eight more
+  stages to a shell or an interpreter, and a decompressor or decoder (`gunzip -c`, `zcat`,
+  `xz -dc`, `bzcat`, `base64 -d`) piped to one.
+
+### Changed
+
+- An authenticated LiteLLM caller now has a tenant of its own, where 1.3.10 kept every
+  LiteLLM MCP call under the agent's key, and a ContextForge user with a `tenant_id` or a
+  name over 238 characters gets a new session name. A sequence baseline 1.3.10 learned for
+  them is not read, so it starts cold and flags nothing until `min_baseline_samples`;
+  effect records and audit session ids under the old name do not carry over.
+- In a door, a `SequenceGuard`, `ActionContradictionGate` or amplification guard subclass
+  whose record method lacks the `keep=` parameter refuses a call the door keeps in no run.
+  The refusal is `policy_indeterminate` and names the method and `keep=`; add the parameter
+  as the base class takes it.
+- Shell commands: an allow rule naming only a runner (`uv *`, `npx *`) no longer admits the
+  command the runner starts; name that program too (`uv run pytest -q` needs `pytest *`
+  beside `uv *`). A runner that starts an interpreter's inline code is refused as that
+  inline code is on its own: `uv run python -c '...'`, `poetry run python -c '...'` and
+  `conda run -n base python -c '...'` are refused as `python -c '...'` is.
+- Shell commands: refused now: `nix-shell`, `nix shell` and `nix develop` with no command;
+  queuing jobs with `at` and `batch`; crontab installs and `crontab -e`; `parallel` reading
+  its lines from stdin or a file, or given options that run code or name an ssh command;
+  the `PARALLEL`, `PARALLEL_SHELL`, `npm_config_call` and `npm_config_script_shell`
+  assignments.
+- Shell commands: a heredoc whose body never reaches its delimiter line (a space after the
+  closing word, or `<<-` with the closing word indented by spaces) is refused as
+  unanalyzable; in a shell, its command reads the rest of the line as its input.
+- Shell commands: the commands that runners start are spent from one budget per decision
+  (8 characters per character of the line, at least 4,096), shared by every reading and by
+  every text a reader walks on its own; past it the line is refused as unanalyzable.
+
+### Tests
+
+- `tests/test_shell_readings_1_3_11.py` and `tests/test_risky_text_1_3_11.py`.
+- `tests/doors/test_litellm_caller_identity_1_3_11.py`, `test_litellm_keyless_runs_1_3_11.py`,
+  `test_contextforge_user_reading_1_3_11.py`, `test_contextforge_userless_runs_1_3_11.py`,
+  `test_contextforge_context_pins_sessions_1_3_11.py`, `test_a_call_kept_in_no_run_1_3_11.py`,
+  `test_guard_without_keep_1_3_11.py` and `test_url_shaped_values_keep_their_reading.py`;
+  the LiteLLM and ContextForge real-SDK files run each against the host's own types.
+- `tests/scan/test_skills_*_1_3_11.py`: budget, git, git names, hard links, limit, media
+  readings, pipelines, readings, report, review, runnable, special paths and zip.
+
+### Documentation
+
+- `docs/cli/scan-skills.md` lists what each reading reads and what fails a skill.
+- `docs/security/cryptography.md` and the CBOM list the tagged SHA-256 names of LiteLLM
+  callers and ContextForge users.
+
 ## [1.3.10] - 2026-12-22
 
 A patch release. The filesystem step, the coding-agent hooks and a policy engine's `paths`
