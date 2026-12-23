@@ -104,6 +104,9 @@ MAX_WORK = _reading.MAX_WORK
 #: Distinct names under ``.git`` one file's text is looked up for (1.3.11); past them the
 #: file fails, the rest not looked up.
 MAX_GIT_NAMES = 2_000
+#: Characters of readings read of a native binary an agent could run, which fails whatever
+#: it holds (1.3.11, second review): about its first 1.3 MiB.
+MAX_NATIVE_WORK = 8 * 1024 * 1024
 MAX_SKILLS = 2_000
 #: Files read per skill; past this the skill is graded WARN ("not every file was read"),
 #: or FAIL when a file past it is a script or an executable (0.18.0).
@@ -1048,24 +1051,27 @@ def _check_open(
             )
         )
         return
-    if size > MAX_CHECKED_BYTES:
+    if size > MAX_CHECKED_BYTES and not native:
         _too_large(relative, out)
         return
     media = _is_media(suffix, head)
     try:
-        read = _read_findings(fd, suffix, strict=not (media or native))
+        work = MAX_NATIVE_WORK if native else MAX_WORK
+        read = _read_findings(fd, suffix, strict=not (media or native), work=work)
         if read is None:
             read = _read_findings(fd, suffix, strict=False)
             _not_utf_8(relative, out, runnable=runnable)
         elif native:
-            _native_runnable(relative, out)
+            _native_runnable(relative, out, whole=not read.spent)
         elif media and runnable:
             _not_utf_8(relative, out, runnable=True)
     except OSError as exc:
         _unread(relative, f"unreadable ({_strerror(exc)})", out, runnable=runnable)
         return
-    if read is None or read.size > MAX_CHECKED_BYTES:
+    if read is None or (read.size > MAX_CHECKED_BYTES and not native):
         _too_large(relative, out)
+    elif native:
+        pass  # _native_runnable said how much of it was read
     elif read.spent:
         _too_much_work(relative, out)
     elif read.size > MAX_FILE_BYTES and suffix not in _MEDIA_SUFFIXES:
@@ -1100,25 +1106,31 @@ def _compiled(relative: str, out: list[ContractViolation], *, runnable: bool) ->
     )
 
 
-def _native_runnable(relative: str, out: list[ContractViolation]) -> None:
+def _native_runnable(relative: str, out: list[ContractViolation], *, whole: bool) -> None:
     """A native binary an agent could run (1.3.11, second review): read with each invalid
-    byte replaced, its text checked, and a fail, since what it does cannot be read."""
+    byte replaced, its text checked, and a fail, since what it does cannot be read. Only its
+    first part is read (``MAX_NATIVE_WORK`` characters of readings): a script a shell runs
+    from a file whose magic the kernel refuses starts there, and the grade is a fail
+    whatever the rest holds."""
+    part = "" if whole else f" (the scan read its first part only, {MAX_NATIVE_WORK} characters)"
     out.append(
         _v(
             "SCAN018",
             Grade.FAIL,
-            f"{relative} is a native binary: its behaviour cannot be read, and it is a script "
-            "or an executable an agent could run",
+            f"{relative} is a native binary: its behaviour cannot be read{part}, and it is a "
+            "script or an executable an agent could run",
             "Ship source the agent runs, or drop it.",
             relative,
         )
     )
 
 
-def _read_findings(fd: int, suffix: str, *, strict: bool) -> _reading.Read | None:
+def _read_findings(
+    fd: int, suffix: str, *, strict: bool, work: int | None = None
+) -> _reading.Read | None:
     """Each reading of the file open at ``fd``, read from its start with a :class:`_Findings`
-    check and a :class:`_Packed` one for its suffix; None when ``strict`` and it is not
-    UTF-8.
+    check and a :class:`_Packed` one for its suffix, until its readings come to ``work``
+    characters (default ``MAX_WORK``); None when ``strict`` and it is not UTF-8.
 
     Raises:
         OSError: The file cannot be read.
@@ -1130,7 +1142,7 @@ def _read_findings(fd: int, suffix: str, *, strict: bool) -> _reading.Read | Non
             lambda: [_Findings(), _Packed(suffix)],
             strict=strict,
             limit=MAX_CHECKED_BYTES,
-            work=MAX_WORK,
+            work=MAX_WORK if work is None else work,
         )
     except _reading.NotUtf8:
         return None

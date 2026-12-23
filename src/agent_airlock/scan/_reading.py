@@ -257,6 +257,9 @@ def read_stream(
         spent += _feed(streams, part, final)
         if final or spent > budget:
             distinct = {id(stream): stream for stream in streams.values()}
+            if not final:  # what was fed is checked, as if the file ended there
+                for stream in distinct.values():
+                    stream.feed("", True)
             return Read(size, [stream.checks for stream in distinct.values()], spent > budget)
 
 
