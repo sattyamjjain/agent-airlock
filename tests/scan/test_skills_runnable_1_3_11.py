@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from agent_airlock.scan import _reading
 from agent_airlock.scan import skills as module
 from agent_airlock.scan.contract import Grade
 from agent_airlock.scan.skills import load_skills, scan_skill
@@ -175,6 +176,23 @@ class TestARunnableFile:
             ("SCAN017", Grade.FAIL, f"run.sh {DOWNLOADS}"),
             ("SCAN018", Grade.FAIL, "run.sh is a native binary"),
         ]
+
+    def test_only_the_first_part_of_a_runnable_binary_is_read(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A runnable binary fails whatever it holds, so the scan reads its first part:
+        reading every 60 MB executable a skill ships took minutes."""
+        monkeypatch.setattr(module, "MAX_NATIVE_WORK", 60_000)
+        monkeypatch.setattr(_reading, "CHUNK_BYTES", 4096)
+        data = b"MZ\xff\n" + PAYLOAD + b"x\n" * 50_000 + b"rm -rf /\n"
+        directory = _skill(tmp_path, {"run": data}, executable=("run",))
+        found = sorted((c, g, m.split(":")[0]) for c, g, m in _graded(directory))
+        assert found == [
+            ("SCAN017", Grade.FAIL, f"run {DOWNLOADS}"),
+            ("SCAN018", Grade.FAIL, "run is a native binary"),
+        ]
+        [message] = [m for c, _, m in _graded(directory) if c == "SCAN018"]
+        assert "(the scan read its first part only, 60000 characters)" in message
 
     @pytest.mark.parametrize("magic", [b"MZ\xff\n", b"\x7fELF\xff\n"], ids=["mz", "elf"])
     def test_a_binary_nothing_runs_warns_as_before(self, tmp_path: Path, magic: bytes) -> None:
