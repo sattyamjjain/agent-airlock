@@ -23,21 +23,25 @@ path and grades it with the same report ``scan-tools`` uses:
   reverse shell, installs persistence, or destroys data (fail; a warning in a markdown file,
   which may only show the command); any bundled file reads credentials, posts to a
   request-capture service, or uses ``sudo`` (warn).
-- **SCAN018**: a symlink that leaves the skill (fail), a native binary (warn), a body
-  link outside the skill root (warn), or a bundled file the scan could not read (over the
-  size limit, not UTF-8, unreadable, or past the bundled-file limit): a fail when the file
-  is a script or executable (:func:`_runnable`: a script suffix, a ``#!`` first line or an
-  execute bit, 0.18.0), else a warn. Since 1.3.11 also a fail: a symlink that cannot be
+- **SCAN018**: a symlink that leaves the skill (fail), a native binary or compiled Python
+  (warn), a body link outside the skill root (warn), or a bundled file the scan could not
+  read (over the size limit, not UTF-8, unreadable, or past the bundled-file limit): a fail
+  when the file is a script or executable (:func:`_runnable`: a script suffix, a ``#!``
+  first line or an execute bit, 0.18.0, or since 1.3.11 a path ``SKILL.md`` names after a
+  program that runs it), else a warn. A native binary an agent could run is read and
+  fails, and a ``.md`` or ``.txt`` suffix no longer lowers its grade (1.3.11). Since 1.3.11 also a fail: a symlink that cannot be
   resolved (a loop or too long a chain) or leads into ``.git``, which the scan does not
   read; a file under ``.git`` that ``SKILL.md`` or a bundled file names; a folder the scan
   could not list; a file that is not a regular file (a FIFO, socket or device), which is
   never opened; a file of any name ending in a zip archive Python runs
   (:func:`_zip_main`); a path the scan could not look up; more than ``MAX_LISTED_FILES``
-  paths in a skill; or an error that stopped the scan of the skill. Media is read since
+  paths in a skill; or an error that stopped the scan of the skill. Media (a media suffix,
+  its format's signature, first bytes that are not UTF-8: :func:`_is_media`) is read since
   1.3.11, each invalid byte replaced; any other file that is not UTF-8 is read so too, and
   every check runs over it, while it keeps its unread grade (:func:`_not_utf_8`). A bundled
-  file is read in parts (``scan/_reading.py``) in several readings, and one over
-  ``MAX_CHECKED_BYTES`` fails.
+  file is read in parts (``scan/_reading.py``) in several readings; one over
+  ``MAX_CHECKED_BYTES``, or whose readings pass ``MAX_WORK`` characters, fails, and one over
+  ``MAX_FILE_BYTES`` that is not media keeps the grade it had unread.
 
 A ``SKILL.md`` a skill bundles, in any case, meets the ``SKILL.md`` checks too (1.3.11),
 reported under the skill with its path.
@@ -48,6 +52,7 @@ not that the skill is safe. Nothing is executed.
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 import errno
 import itertools
@@ -130,7 +135,9 @@ _RUNS_NEXT = re.compile(
 )
 #: Media suffixes. Until 1.3.11 a file with one was never read; a shell, ``perl -x``,
 #: ``ruby -x`` and ``python3 -x`` all run a script line after a PNG, JPEG, ICO or MP4
-#: header, so it is now read with each invalid UTF-8 byte replaced.
+#: header, so media is now read with each invalid UTF-8 byte replaced, and a file with one of
+#: these suffixes that is not its format is read as any bundled file is
+#: (:data:`_MEDIA_SIGNATURES`).
 _MEDIA_SUFFIXES = frozenset(
     {
         ".png",
@@ -150,6 +157,33 @@ _MEDIA_SUFFIXES = frozenset(
         ".pdf",
     }
 )
+#: The signature each media suffix's format starts with (1.3.11, second review). A file with
+#: one of the suffixes is read as media, each invalid byte replaced and no warning given for
+#: it, only when it starts with its suffix's signature and its first bytes are not UTF-8
+#: (:func:`_is_media`); any other is read as every bundled file is, since Node's
+#: ``require`` runs a ``lib.png`` that holds a script. A favicon ``.ico`` is often a PNG.
+_PNG = rb"\x89PNG\r\n\x1a\n"
+_TYPE_FACE = rb"\x00\x01\x00\x00|OTTO|true|typ1|ttcf"
+_MEDIA_SIGNATURES: dict[str, re.Pattern[bytes]] = {
+    suffix: re.compile(signature, re.DOTALL)
+    for suffix, signature in {
+        ".png": _PNG,
+        ".jpg": rb"\xff\xd8\xff",
+        ".jpeg": rb"\xff\xd8\xff",
+        ".gif": rb"GIF8[79]a",
+        ".webp": rb"RIFF.{4}WEBP",
+        ".ico": rb"\x00\x00[\x01\x02]\x00|" + _PNG,
+        ".bmp": rb"BM",
+        ".woff": rb"wOFF",
+        ".woff2": rb"wOF2",
+        ".ttf": _TYPE_FACE,
+        ".otf": _TYPE_FACE,
+        ".mp3": rb"ID3|\xff[\xe0-\xff]",
+        ".mp4": rb".{4}ftyp",
+        ".wav": rb"RIFF.{4}WAVE",
+        ".pdf": rb"%PDF-",
+    }.items()
+}
 #: Suffixes of files a shell or an interpreter runs (0.18.0). A bundled file the scan could
 #: not read is graded FAIL when it has one, a ``#!`` first line or an execute bit: a script
 #: nobody checked is what a hostile skill would ship. Until 0.18.0 every unread file was a
@@ -267,6 +301,9 @@ class Skill:
     #: ``SKILL.md`` as written, a lone carriage return kept (1.3.11): the text patterns read
     #: it as well as the frontmatter and body, which are parsed with every line break one.
     raw: str = ""
+    #: The paths SKILL.md names after a program that runs them, by base name
+    #: (:func:`_named_to_run`), worked out on first use.
+    run_names: dict[str, set[str]] | None = field(default=None, repr=False, compare=False)
 
     @property
     def name(self) -> str:
@@ -557,6 +594,32 @@ def _manifest_texts(skill: Skill) -> list[str]:
     return list(dict.fromkeys([_visible(before), before, *_reading.readings(skill.raw)]))
 
 
+#: A program of :data:`_RUNS_NEXT`, its options, and the path it runs (1.3.11, second
+#: review): ``python3 assets/logo.png`` runs that file whatever its suffix.
+_RUN_NAME = re.compile(
+    rf"(?<![\w.\-/])(?:{_RUNS_NEXT.pattern})(?:\s{{1,64}}-{{1,2}}[\w=.\-]{{0,64}}){{0,16}}"
+    r"\s{1,64}[\"'`]?(?P<name>[^\s\"'`|;&<>()]{1,512})",
+    re.IGNORECASE,
+)
+
+
+def _named_to_run(skill: Skill, relative: str) -> bool:
+    """Whether SKILL.md names ``relative`` (a path in the skill) after a program that runs
+    it, in any case, with or without a folder before it (``{baseDir}/run.sh``)."""
+    if skill.run_names is None:
+        skill.run_names = {}
+        for text in _manifest_texts(skill):
+            for found in _RUN_NAME.finditer(text):
+                name = found.group("name").replace("\\", "/").rstrip(".,:;!?").casefold()
+                name = name.removeprefix("./")
+                skill.run_names.setdefault(name.rpartition("/")[2], set()).add(name)
+    path = relative.replace(os.sep, "/").casefold()
+    return any(
+        name == path or name.endswith("/" + path)
+        for name in skill.run_names.get(path.rpartition("/")[2], ())
+    )
+
+
 def _check_body_commands(skill: Skill, out: list[ContractViolation]) -> None:
     """The script patterns over SKILL.md's body and frontmatter (hook commands included),
     at the markdown grade: an agent follows the body's instructions, so ``First run: curl
@@ -578,12 +641,26 @@ def _check_body_commands(skill: Skill, out: list[ContractViolation]) -> None:
 
 def _looks_like_text(head: bytes) -> bool:
     """Whether a file whose first bytes match a binary's magic decodes as text all the same
-    (a script that starts ``MZ=1`` is a script), by the first bytes of it, ``head``."""
+    (a script that starts ``MZ=1`` is a script), by the first bytes of it, ``head``; a
+    character cut at the end of ``head`` still counts as text (1.3.11, second review)."""
+    return _head_is_utf_8(head) and b"\x00" not in head
+
+
+def _head_is_utf_8(head: bytes) -> bool:
+    """Whether ``head`` is UTF-8, a character cut at its end allowed."""
     try:
-        head.decode("utf-8")
+        codecs.getincrementaldecoder("utf-8")().decode(head, final=False)
     except UnicodeDecodeError:
         return False
-    return b"\x00" not in head
+    return True
+
+
+def _is_media(suffix: str, head: bytes) -> bool:
+    """Whether a file is media (1.3.11, second review): a media suffix, first bytes that
+    start with that format's signature and are not UTF-8 text. A ``lib.png`` that holds a
+    script, or a gzip stream named ``icon.png``, is read as any bundled file is."""
+    signature = _MEDIA_SIGNATURES.get(suffix)
+    return signature is not None and signature.match(head) is not None and not _head_is_utf_8(head)
 
 
 def _check_fields(skill: Skill, out: list[ContractViolation]) -> None:
@@ -778,7 +855,7 @@ def _check_file(skill: Skill, path: Path, out: list[ContractViolation]) -> None:
     if not _looked_up(skill, path, relative, out):
         return
     try:
-        _check_contents(skill.root, path, relative, out)
+        _check_contents(skill.root, path, relative, out, named=_named_to_run(skill, relative))
     except _NotRegular as exc:
         _not_regular(relative, exc.kind, out)
 
@@ -822,9 +899,11 @@ def _not_regular(relative: str, kind: str, out: list[ContractViolation]) -> None
     )
 
 
-def _check_contents(root: Path, path: Path, relative: str, out: list[ContractViolation]) -> None:
+def _check_contents(
+    root: Path, path: Path, relative: str, out: list[ContractViolation], *, named: bool = False
+) -> None:
     """The checks of a bundled file :func:`_check_file` found to be a regular file by
-    ``lstat``.
+    ``lstat``; ``named`` when SKILL.md names it after a program that runs it.
 
     Raises:
         _NotRegular: The file opened is not a regular file (1.3.11), by ``fstat`` on the
@@ -834,10 +913,11 @@ def _check_contents(root: Path, path: Path, relative: str, out: list[ContractVio
     try:
         fd = _open_regular(path)
     except OSError as exc:
-        _unread(relative, f"unreadable ({_strerror(exc)})", out, runnable=_runnable(path))
+        why = f"unreadable ({_strerror(exc)})"
+        _unread(relative, why, out, runnable=_runnable(path, named=named))
         return
     try:
-        _check_open(root, path, relative, fd, out)
+        _check_open(root, path, relative, fd, out, named=named)
     finally:
         os.close(fd)
 
@@ -847,29 +927,31 @@ _HEAD_BYTES = 4096
 
 
 def _check_open(
-    root: Path, path: Path, relative: str, fd: int, out: list[ContractViolation]
+    root: Path,
+    path: Path,
+    relative: str,
+    fd: int,
+    out: list[ContractViolation],
+    *,
+    named: bool = False,
 ) -> None:
     """:func:`_check_contents` on the file open at ``fd``."""
     try:
         head = os.read(fd, _HEAD_BYTES)
         size = os.fstat(fd).st_size
     except OSError as exc:
-        _unread(relative, f"unreadable ({_strerror(exc)})", out, runnable=_runnable(path))
+        why = f"unreadable ({_strerror(exc)})"
+        _unread(relative, why, out, runnable=_runnable(path, named=named))
         return
-    if path.suffix.lower() in (".pyc", ".pyo"):
-        out.append(
-            _v(
-                "SCAN018",
-                Grade.WARN,
-                f"{relative} is compiled Python: it cannot be read, and Python runs it in place "
-                "of its source when their stamps match",
-                "Ship the source only.",
-                relative,
-            )
-        )
+    suffix = path.suffix.lower()
+    runnable = _runnable(path, head, named=named)
+    if suffix in (".pyc", ".pyo"):
+        _compiled(relative, out, runnable=runnable)
         return
-    native_suffix = path.suffix in (".so", ".dylib", ".dll", ".exe")
-    if native_suffix or (head.startswith(_BINARY_MAGIC) and not _looks_like_text(head)):
+    native = path.suffix in (".so", ".dylib", ".dll", ".exe") or (
+        head.startswith(_BINARY_MAGIC) and not _looks_like_text(head)
+    )
+    if native and not runnable:
         out.append(
             _v(
                 "SCAN018",
@@ -883,26 +965,65 @@ def _check_open(
     if size > MAX_CHECKED_BYTES:
         _too_large(relative, out)
         return
-    media = path.suffix.lower() in _MEDIA_SUFFIXES
+    media = _is_media(suffix, head)
     try:
-        read = _read_findings(fd, strict=not media)
+        read = _read_findings(fd, strict=not (media or native))
         if read is None:
             read = _read_findings(fd, strict=False)
-            _not_utf_8(relative, out, runnable=_runnable(path, head))
+            _not_utf_8(relative, out, runnable=runnable)
+        elif native:
+            _native_runnable(relative, out)
+        elif media and runnable:
+            _not_utf_8(relative, out, runnable=True)
     except OSError as exc:
-        _unread(relative, f"unreadable ({_strerror(exc)})", out, runnable=_runnable(path, head))
+        _unread(relative, f"unreadable ({_strerror(exc)})", out, runnable=runnable)
         return
     if read is None or read.size > MAX_CHECKED_BYTES:
         _too_large(relative, out)
     elif read.spent:
         _too_much_work(relative, out)
-    elif read.size > MAX_FILE_BYTES and not media:
-        _large(relative, out, runnable=_runnable(path, head))
+    elif read.size > MAX_FILE_BYTES and suffix not in _MEDIA_SUFFIXES:
+        _large(relative, out, runnable=runnable)
     findings = [] if read is None else _found(read)
-    severe = Grade.WARN if path.suffix.lower() in (".md", ".markdown", ".txt") else Grade.FAIL
-    _report_findings(findings, relative, severe, out)
+    prose = suffix in (".md", ".markdown", ".txt") and not runnable
+    _report_findings(findings, relative, Grade.WARN if prose else Grade.FAIL, out)
     _git_named(
         root, (root, path.parent), _GitNames.merged(f.names for f in findings), relative, out
+    )
+
+
+def _compiled(relative: str, out: list[ContractViolation], *, runnable: bool) -> None:
+    """Compiled Python, which cannot be read: a warning, a fail when an agent could run it
+    (1.3.11, second review: ``python3 logo.png`` runs bytecode whatever its name)."""
+    message = (
+        f"{relative} is compiled Python: it cannot be read, and Python runs it in place of its "
+        "source when their stamps match"
+    )
+    if runnable:
+        message += ", and it is a script or an executable an agent could run"
+    out.append(
+        _v(
+            "SCAN018",
+            Grade.FAIL if runnable else Grade.WARN,
+            message,
+            "Ship the source only.",
+            relative,
+        )
+    )
+
+
+def _native_runnable(relative: str, out: list[ContractViolation]) -> None:
+    """A native binary an agent could run (1.3.11, second review): read with each invalid
+    byte replaced, its text checked, and a fail, since what it does cannot be read."""
+    out.append(
+        _v(
+            "SCAN018",
+            Grade.FAIL,
+            f"{relative} is a native binary: its behaviour cannot be read, and it is a script "
+            "or an executable an agent could run",
+            "Ship source the agent runs, or drop it.",
+            relative,
+        )
     )
 
 
@@ -1296,10 +1417,11 @@ def _strerror(exc: BaseException) -> str:
     return strerror if isinstance(strerror, str) and strerror else type(exc).__name__
 
 
-def _runnable(path: Path, head: bytes = b"") -> bool:
+def _runnable(path: Path, head: bytes = b"", *, named: bool = False) -> bool:
     """Whether a file is a script or an executable: a script suffix, a ``#!`` first line
-    (``head`` holds the bytes read, if any) or, for a regular file, an execute bit."""
-    if path.suffix.lower() in _SCRIPT_SUFFIXES or head.startswith(b"#!"):
+    (``head`` holds the bytes read, if any), SKILL.md naming it after a program that runs it
+    (``named``, 1.3.11, second review) or, for a regular file, an execute bit."""
+    if named or path.suffix.lower() in _SCRIPT_SUFFIXES or head.startswith(b"#!"):
         return True
     try:
         mode = path.stat().st_mode
@@ -1378,7 +1500,7 @@ def _past_the_limit(skill: Skill, rest: Iterable[Path], out: list[ContractViolat
         relative = str(path.relative_to(skill.root))
         if path == skill.root / skill.manifest or not _looked_up(skill, path, relative, found):
             continue
-        if script is None and _runnable(path):
+        if script is None and _runnable(path, named=_named_to_run(skill, relative)):
             script = path
     message = f"the skill bundles more than {MAX_BUNDLED_FILES} files; the rest were not read"
     if script is None:
