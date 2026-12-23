@@ -52,10 +52,8 @@ __all__ = [
     "reading_under",
     "remembering_entries",
     "resolved_under_base",
-    "supposing_entries",
     "trimmed",
     "under_base",
-    "unplaceable",
     "usable_directory",
 ]
 
@@ -243,14 +241,9 @@ class BaseDirectory:
     Attributes:
         path: An absolute directory, or ``""`` when the host named none that is usable
             (:func:`usable_directory`): then no relative path can be read.
-        assumed: (1.3.11) The door chose ``path`` itself, as its own working directory,
-            because the host names none (``airlock permission-prompt``): where the tool
-            opens a relative path is not known (:func:`unplaceable`). Set by the door's
-            code, never read from a call.
     """
 
     path: str
-    assumed: bool = False
 
 
 _BASE: ContextVar[BaseDirectory | None] = ContextVar("airlock_base_directory", default=None)
@@ -300,12 +293,11 @@ def usable_directory(directory: object) -> str:
 
 
 @contextmanager
-def reading_under(directory: str | None, *, assumed: bool = False) -> Iterator[BaseDirectory]:
+def reading_under(directory: str | None) -> Iterator[BaseDirectory]:
     """Read the enclosed call's relative paths under ``directory``, the host's working
     directory. One that :func:`usable_directory` refuses names none: every relative path
-    a reader needs is then refused. ``assumed`` (1.3.11): the door chose ``directory``
-    itself (:attr:`BaseDirectory.assumed`)."""
-    base = BaseDirectory(usable_directory(directory), assumed)
+    a reader needs is then refused."""
+    base = BaseDirectory(usable_directory(directory))
     token = _BASE.set(base)
     try:
         with remembering_entries():
@@ -360,25 +352,6 @@ def _first_parts(text: str) -> tuple[str, ...]:
     return tuple(part for part in dict.fromkeys((posix, windows)) if part)
 
 
-#: (1.3.11) Set while a reading asks what it would read if every first part named an entry
-#: (:func:`supposing_entries`).
-_SUPPOSED: ContextVar[bool] = ContextVar("airlock_supposed_entries", default=False)
-
-
-@contextmanager
-def supposing_entries() -> Iterator[None]:
-    """(1.3.11) Read the enclosed reading as if every first part of a string named an entry
-    where the tool opens it: :func:`names_a_local_entry` answers True for any text with a
-    first part, and looks nothing up or remembers it. A door that cannot see where the tool
-    opens a relative path asks this to learn where a string holding ``://`` would be read
-    as a path."""
-    token = _SUPPOSED.set(True)
-    try:
-        yield
-    finally:
-        _SUPPOSED.reset(token)
-
-
 def names_a_local_entry(text: str) -> bool | None:
     """(1.3.10) Whether a first part of ``text`` (up to its first ``/``, and up to its first
     ``/`` or ``\\``) names a directory or a link (a dangling one too) where the call's
@@ -399,13 +372,10 @@ def names_a_local_entry(text: str) -> bool | None:
     deep base directory) counts too, so step 3 reads the string as the path it may be and
     refuses it as it refuses that path's other spellings. A first part the system finds
     too long for a name, looked up alone, is absent: a sentence before a URL is not a name.
-    Under :func:`supposing_entries` (1.3.11) any text with a first part names one.
     """
     parts = _first_parts(text)
     if not parts:
         return False
-    if _SUPPOSED.get():
-        return True
     base = _BASE.get()
     if base is not None and not base.path:
         return None
@@ -417,68 +387,6 @@ def names_a_local_entry(text: str) -> bool | None:
             return True
         unknown = unknown or found is None
     return None if unknown else False
-
-
-#: (1.3.11) A drive-rooted text (``C:/``, ``C:\\``), which no reading of :func:`unplaceable`
-#: touches.
-_DRIVE_ROOTED = re.compile(r"[A-Za-z]:[\\/]")
-#: (1.3.11) Whether a name may hold ``:``; on Windows it names a drive or a stream instead.
-_COLONS_IN_NAMES = os.name != "nt"
-#: (1.3.11) A scheme word: RFC 3986's ``ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )``, or a
-#: chain of them joined by ``:`` with no empty part (``jdbc:postgresql``, ``git+https``).
-_SCHEME_WORD = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*(?::[A-Za-z][A-Za-z0-9+.-]*)*")
-#: (1.3.11) Two words with ASCII whitespace between them: prose, not one token.
-_TWO_WORDS = re.compile(r"\S\s+\S", re.ASCII)
-
-
-def unplaceable(text: str) -> bool:
-    """(1.3.11) Whether a reader in a door that cannot see where the call's tool opens a
-    relative path must refuse ``text`` wherever it would read it as a path if its first
-    part named an entry there (:func:`supposing_entries`).
-
-    That door is one whose host named no usable directory (an empty base: LiteLLM,
-    ContextForge, agentgateway, a hook or ``airlock serve`` call with no working
-    directory) or whose directory the door chose itself (:attr:`BaseDirectory.assumed`).
-    There a string holding ``://`` opens, as a relative path, beside a directory or link
-    named by its first part (``xy://creds`` opens ``xy:/creds`` beside ``xy:``, and
-    ``link/a://creds`` through ``link``) wherever the tool runs. Where the text before its
-    first ``://`` is a scheme word (``xy``, ``https``, ``jdbc:postgresql``) or prose (two
-    words or more), the door keeps its 1.3.10 reading. Where it is one token of another
-    shape (``x_y``, ``1x``, ``xy:``, ``sub/xy``, ``link/a``, a leading space, a character
-    outside ASCII), nothing but a path reads it so, and some text a host reads ``text`` as
-    (:func:`path_texts`) that holds it and is neither absolute nor drive-rooted is
-    unplaceable unless a first part of it surely names a directory or a link in the
-    directory the door looks in, by a lookup that succeeded: one that failed for another
-    reason than its absence (which :func:`names_a_local_entry` counts) is no proof. Never
-    on Windows, where no name holds ``:``; never outside such a door (in process, or under
-    a directory the host named).
-    """
-    base = _BASE.get()
-    if not _COLONS_IN_NAMES or base is None or (base.path and not base.assumed):
-        return False
-    return any(_unplaceable_form(form, base.path) for form in path_texts(text))
-
-
-def _unplaceable_form(form: str, directory: str) -> bool:
-    """:func:`unplaceable` for one text, ``directory`` being the base directory."""
-    if "://" not in form or os.path.isabs(form) or _DRIVE_ROOTED.match(form.strip()):
-        return False
-    head = form[: form.index("://")]
-    if _SCHEME_WORD.fullmatch(head) or _TWO_WORDS.search(head):
-        return False  # a scheme word, or prose: the 1.3.10 reading
-    return not directory or not any(
-        _surely_an_entry(directory, part) for part in _first_parts(form)
-    )
-
-
-def _surely_an_entry(directory: str, part: str) -> bool:
-    """Whether ``part`` names a directory or a link (a dangling one too) under
-    ``directory``, by a lookup that succeeded."""
-    try:
-        mode = os.lstat(os.path.join(directory, part)).st_mode
-    except (OSError, ValueError):
-        return False
-    return stat.S_ISDIR(mode) or stat.S_ISLNK(mode)
 
 
 #: (1.3.10) A directory these errors meet names nothing a tool can open under it.
@@ -586,13 +494,11 @@ def under_base(path: str) -> str:
     directory; an absolute one, or any path in a call with no base directory, unchanged.
 
     Raises:
-        NoBaseDirectory: ``path`` is relative and the call's host named no usable directory,
-            or (1.3.11) the door chose the directory itself and ``path`` holds ``://`` it
-            cannot place there (:func:`unplaceable`).
+        NoBaseDirectory: ``path`` is relative and the call's host named no usable directory.
     """
     base = _BASE.get()
     if base is None or os.path.isabs(path):
         return path
-    if not base.path or (base.assumed and unplaceable(path)):
+    if not base.path:
         raise NoBaseDirectory(path)
     return os.path.join(base.path, path)

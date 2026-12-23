@@ -1015,14 +1015,10 @@ class TestThePathsFactReadsAsStepThreeDoes:
             for value in (
                 "see https://x.io/a/../b for details",
                 "moved to wss://x.io/a/..\\b",
+                "\ufeffhttps://x.io/../../etc",
                 "Docs: HTTPS://x.io/../a, then https://y.io/b/../c.",
             ):
                 assert _facts({"text": value}, base) == [], (value, base)
-        assert _facts({"text": "\ufeffhttps://x.io/../../etc"}, str(ws)) == []
-        with pytest.raises(NoBaseDirectory):
-            # (1.3.11) one token that is no scheme word before ``://`` (a leading U+FEFF):
-            # with no directory named, it would traverse beside an entry of that name
-            _facts({"text": "\ufeffhttps://x.io/../../etc"}, "")
         passwd = os.path.realpath("/etc/passwd")
         for value in ("see ../../outside/creds", "../x https://y.io/a", "/etc/passwd https://y"):
             assert _facts({"text": value}, str(ws)), value

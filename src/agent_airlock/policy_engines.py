@@ -291,16 +291,6 @@ def _url_read_as_a_path(leaf: ArgumentValue, url: str, scheme: str, role: str | 
     return _escaping_outside_web_urls(_QUERY_OR_FRAGMENT.split(url, maxsplit=1)[0])
 
 
-def _unplaced_place(leaf: ArgumentValue, role: str | None) -> bool:
-    """(1.3.11) Whether ``leaf`` is a string holding ``://`` that a door which cannot see
-    where the tool opens it reads as a path (``core._unplaced_reading``): a fact, which
-    ``_base_dir.under_base`` then refuses as relative (NoBaseDirectory)."""
-    from .core import _unplaced_reading
-
-    value = leaf.value
-    return isinstance(value, str) and _unplaced_reading(leaf, role, str.__str__(value))
-
-
 def _read_in_a_path(leaf: ArgumentValue, role: str | None) -> bool:
     """(1.3.10) Whether step 3 reads ``leaf``, a value nested in an argument step 3 reads
     as a path's (``core.PATH_PARAM_NAMES``) under whatever key, as a path:
@@ -444,12 +434,7 @@ def _checked_facts(call: GuardCall) -> dict[str, Any]:
             is_path = whole or _read_by_step_3(leaf, role)
         else:
             is_path = role is None and _PATH_NAME.search(leaf.key) is not None
-        is_path = (
-            is_path
-            or _names_a_place(value, role)
-            or _read_in_a_path(leaf, role)
-            or _unplaced_place(leaf, role)
-        )
+        is_path = is_path or _names_a_place(value, role) or _read_in_a_path(leaf, role)
         url = url_text(value) if not isinstance(value, str) else str.__str__(value)
         if url is None and isinstance(value, bytes | bytearray):
             # (1.3.8) a URL in bytes (a memoryview is walked as its bytes) is a URL fact too:
@@ -472,7 +457,6 @@ def _checked_facts(call: GuardCall) -> dict[str, Any]:
                     scheme == "file"
                     or _local_path(leaf, value, url, role)
                     or _url_read_as_a_path(leaf, url, scheme, role)
-                    or _unplaced_place(leaf, role)
                 ):
                     continue
             # (1.3.8) a URL a WHATWG client reads that the reading above does not: one
