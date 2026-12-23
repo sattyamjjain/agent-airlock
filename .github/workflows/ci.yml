@@ -746,6 +746,15 @@ jobs:
       # installed (agent-airlock itself excluded), with --strict, so a dependency it cannot
       # audit fails the step instead of being skipped, and its own dependencies never shape
       # what is audited.
+      #
+      # Accepted findings:
+      # - CVE-2026-141598 (GHSA-5fhc-4v76-7q52): wcmatch before 13.0 backtracks for minutes
+      #   when a path is matched against a pattern with three or more globstars. Only
+      #   [sandbox]'s e2b pulls wcmatch in, and e2b's newest release (2.68.0, checked
+      #   2026-12-23) requires wcmatch<13, so the fix cannot be installed beside it. e2b
+      #   imports wcmatch only in e2b/template/utils.py, its template builder; Airlock imports
+      #   e2b_code_interpreter's Sandbox and never builds a template. Review by 2027-01-23,
+      #   and drop the flag once e2b allows wcmatch 13.
       - name: Audit the dependency closure users install
         run: |
           set -euo pipefail
@@ -758,6 +767,7 @@ jobs:
               > "/tmp/audit-$extra.txt"
             echo "auditing $(wc -l < "/tmp/audit-$extra.txt") pinned packages for [$extra]"
             /tmp/auditor/bin/pip-audit --strict --no-deps --disable-pip \
+              --ignore-vuln CVE-2026-141598 \
               -r "/tmp/audit-$extra.txt" --progress-spinner off
           done
 
