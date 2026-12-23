@@ -1,6 +1,6 @@
 # conda-forge recipe
 
-`packaging/conda-forge/recipe.yaml` is a recipe for agent-airlock 1.3.4 in conda-forge's
+`packaging/conda-forge/recipe.yaml` is a recipe for agent-airlock 1.3.10 in conda-forge's
 v1 recipe format (CEP 13, built by rattler-build), the format of staged-recipes'
 [`recipes/example-v1`](https://github.com/conda-forge/staged-recipes/tree/main/recipes/example-v1).
 It was submitted on 9 December 2026 as
@@ -24,7 +24,7 @@ the version bumps.
 
 ## Checked
 
-Built on 20 December 2026 (1.3.4; 1.3.3 earlier the same day, 1.3.1 on 18 December, 1.3.0 on 17 December, 1.2.0 on 16 December, 1.1.0 on 15 December, 0.19.0 on 12 December, 0.18.2 on 11 December, 0.18.1 and 0.18.0 on 9 December, 0.17.0 on 8 December; 0.18.3, 1.0.0, 1.2.1 and 1.3.2 were skipped, since 0.19.0, 1.1.0, 1.3.0 and 1.3.3 came out the same days) with rattler-build 0.81.0 (from conda-forge) on macOS, Apple
+Built on 23 December 2026 (1.3.10, with rattler-build 0.82.0; 1.3.4 and 1.3.3 on 20 December, 1.3.1 on 18 December, 1.3.0 on 17 December, 1.2.0 on 16 December, 1.1.0 on 15 December, 0.19.0 on 12 December, 0.18.2 on 11 December, 0.18.1 and 0.18.0 on 9 December, 0.17.0 on 8 December, with rattler-build 0.81.0; 0.18.3, 1.0.0, 1.2.1 and 1.3.2 were skipped, since 0.19.0, 1.1.0, 1.3.0 and 1.3.3 came out the same days, and 1.3.5 to 1.3.9 were not built) from conda-forge on macOS, Apple
 Silicon, against the conda-forge channel, with a variant file setting `python_min` to
 `"3.11"` as the global pinning does:
 
@@ -32,7 +32,7 @@ Silicon, against the conda-forge channel, with a variant file setting `python_mi
 $ rattler-build build --recipe recipe.yaml --variant-config variants.yaml -c conda-forge
 ...
  ✔ all tests passed!
- Artifact: .../noarch/agent-airlock-1.3.4-pyhf69ad22_0.conda (1.51 MiB)
+ Artifact: .../noarch/agent-airlock-1.3.10-pyhf69ad22_0.conda (1.66 MiB)
 ```
 
 The import tests and `pip check` passed under Python 3.11.18 and 3.15.3, and every script

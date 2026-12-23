@@ -2,7 +2,7 @@
 
 `packaging/homebrew/agent-airlock.rb` is the formula published in the project's tap,
 [sattyamjjain/homebrew-tap](https://github.com/sattyamjjain/homebrew-tap) (since
-9 December 2026). The tap serves 1.3.4 since 20 December, the version this file names;
+9 December 2026). The tap serves 1.3.10 since 23 December, the version this file names;
 the tap moves when the formula is copied there. homebrew-core does not carry
 agent-airlock.
 
@@ -32,13 +32,23 @@ depends_on "python@3.15"
 pypi_packages exclude_packages: "pydantic"
 ```
 
-The closure pip resolves for agent-airlock 0.17.0 to 1.3.4 (whose core dependency is still pydantic alone) is pydantic, pydantic-core,
+The closure pip resolves for agent-airlock 0.17.0 to 1.3.10 (whose core dependency is still pydantic alone) is pydantic, pydantic-core,
 annotated-types, typing-extensions and typing-inspection, which are exactly the pydantic
 formula's own packages; with `exclude_packages: "pydantic"`, `brew update-python-resources`
 has no resource block left to generate. Installing an extra (`[mcp]`, `[crypto]`, ...)
 into the formula's virtualenv is not supported; use pip for those.
 
 ## Checked
+
+On 23 December 2026 (macOS, Apple Silicon, Homebrew 7.0.22), 1.3.10 from the local tap (the
+sdist was uploaded 2026-12-22T07:10Z; 1.3.5 to 1.3.9 were not packaged):
+`brew upgrade --build-from-source` built it from the sdist (the command took 32 seconds) and
+pydantic was imported from the pydantic formula's prefix. `brew test`,
+`brew audit --strict --formula` and `brew style` passed, and
+`brew update-python-resources --print-only` printed no resource block. The formula was then
+pushed to the tap (commit b65b84c); after `brew update`, `brew uninstall` and
+`brew install sattyamjjain/tap/agent-airlock` installed it from GitHub in 6 seconds,
+`brew test` passed, and the installed `__version__` was 1.3.10.
 
 On 20 December 2026 (macOS, Apple Silicon, Homebrew 7.0.21), 1.3.4 from the local tap (the
 sdist was uploaded 2026-12-19T06:37Z): `brew upgrade --build-from-source` built it from the
