@@ -928,6 +928,10 @@ class _Line:
     mode: int = 0
     #: Whether zsh reads such a word differently from bash anywhere on the line.
     zsh_differs: bool = False
+    #: (1.3.11) Whether a carriage return no line feed follows is a word character, as every
+    #: shell reads it, rather than a line break; one before a line feed stays part of the
+    #: break either way.
+    cr_word: bool = False
     #: (1.3.7) The further readings whose text of such a word differs from the reading it
     #: stands beside: :data:`_BYTES_READING`, :data:`_BYTES_ZSH`.
     byte_readings: set[int] = field(default_factory=set)
@@ -947,8 +951,8 @@ class _Line:
     _quoted_member: bool = field(default=False, repr=False)
 
     @classmethod
-    def scan(cls, line: str, mode: int = 0) -> _Line:
-        out = cls(mode=mode)
+    def scan(cls, line: str, mode: int = 0, cr_word: bool = False) -> _Line:
+        out = cls(mode=mode, cr_word=cr_word)
         word: list[str] = []
         started = False
         index = 0
@@ -956,7 +960,8 @@ class _Line:
             char = line[index]
             if (
                 char in " \t"
-                or char in "\n\r"
+                or char == "\n"
+                or (char == "\r" and out._breaks(line, index))
                 or char in _OPERATOR_CHARS
                 or (char == "#" and not started)
             ):
@@ -976,6 +981,10 @@ class _Line:
         if started:
             out._end_word("".join(word))
         return out
+
+    def _breaks(self, line: str, index: int) -> bool:
+        """(1.3.11) Whether the carriage return at ``index`` reads as a line break."""
+        return not self.cr_word or line.startswith("\n", index + 1)
 
     def _end_word(self, text: str) -> None:
         if self._quoted_member and not _SUBSCRIPT_ASSIGNMENT.match(text):
@@ -1095,8 +1104,9 @@ class _Line:
     def _separator(self, line: str, index: int) -> int:
         char = line[index]
         if char == "#":  # a comment runs to the end of the line
+            breaks = ("\n",) if self.cr_word else ("\n", "\r")
             end = min(
-                (p for p in (line.find("\n", index), line.find("\r", index)) if p != -1),
+                (p for p in (line.find(b, index) for b in breaks) if p != -1),
                 default=len(line),
             )
             # Refused as before 0.10.34: a shell that does not read `#` as a comment
@@ -1229,6 +1239,9 @@ _JOIN_DOUBLE = re.compile(r'[\\"$}]')
 _DELIMITER_END = frozenset(" \t\n;&|<>()")
 #: After these a ``#`` starts a comment.
 _COMMENT_AFTER = frozenset(" \t\n;&|()<>")
+#: A carriage return no line feed follows: a word character to every shell, which the
+#: policy's own reading takes for a line break (1.3.11).
+_LONE_CR = re.compile(r"\r(?!\n)")
 #: A ``$'...'`` string, as bash ends it, past an escaped single quote: dash, which reads
 #: ``$'`` as a ``$`` before a single-quoted string, ends that string at the quote.
 _QUOTE_IN_ANSI_C = re.compile(r"\$(?:\\\n)*'[^']*\\'")
@@ -1801,9 +1814,13 @@ def _segments(
     ``within`` places a line ``eval`` runs at ``eval``'s own place, and whether that is
     plain, and the scope its values reach; any other line is numbered on ``walk``."""
     mode = walk.decode if walk is not None else 0
-    if walk is not None and ("\\\n" in line or "$'" in line):
+    if walk is not None and ("\\\n" in line or "$'" in line or "\r" in line):
         line = _shell_text(line, walk)  # (1.3.11)
-    scanned = _Line.scan(line, {_ALIAS_READING: 1, _ALIAS_ZSH: 2}.get(mode, mode))
+    scanned = _Line.scan(
+        line,
+        {_ALIAS_READING: 1, _ALIAS_ZSH: 2}.get(mode, mode),
+        cr_word=walk is not None and walk.joined != 0,  # (1.3.11) the shells' reading
+    )
     if within is not None:
         base, outer_plain, scope = within
     else:
@@ -6976,7 +6993,7 @@ def _commands_of(line: Inner) -> list[list[str]]:
         _Unanalyzable: What :meth:`_Walk.of` raises on either text.
     """
     readings = [_Walk.of(line)]
-    if readings[0].continued:
+    if _bash_differs(readings):
         readings.append(_Walk.of(line, joined=_JOINED_BASH))
     if _dash_differs(readings):
         with contextlib.suppress(_EmptyLine):  # dash's text running nothing adds nothing
@@ -9044,14 +9061,20 @@ def _cluster_tails(word: str) -> list[str]:
 def _shell_tokens(word: str) -> list[str]:
     """``word``, and when it holds whitespace the words a shell would split it into: the
     arguments of a program that runs them as shell text (``eval``, ``su -c``, ``ssh``'s
-    remote command, ``tmux``), and an ``xargs`` feed."""
+    remote command, ``tmux``), and an ``xargs`` feed. A carriage return no line feed
+    follows is read both ways (1.3.11): as a break, and as the word character a shell
+    reads (:attr:`_Line.cr_word`), whose comment does not start mid-word."""
     if not any(char.isspace() for char in word):
         return [word]
-    try:
-        scanned = _Line.scan(word)
-    except _Unanalyzable:
-        return [word, *word.split()]
-    return [word, *(text for text, operator in scanned.tokens if not operator)]
+    tokens = [word]
+    for cr_word in (False, True) if _LONE_CR.search(word) else (False,):
+        try:
+            scanned = _Line.scan(word, cr_word=cr_word)
+        except _Unanalyzable:
+            tokens += [text for text in word.split() if text not in tokens]
+            continue
+        tokens += [t for t, operator in scanned.tokens if not operator and t not in tokens]
+    return tokens
 
 
 def _read_operands(
@@ -16718,9 +16741,10 @@ class ShellCommandPolicy:
             decision, readings = self._read(command, argument, depth, budget, fed, 0)
             # (1.3.11) a line holding a backslash-newline is judged again as bash and zsh
             # read it once they delete each pair, and as dash reads it where that differs
-            # (dash also reads `$'` as a `$` before a single-quoted string); the stricter
-            # verdict stands, so each only adds refusals
-            if decision.verdict != "deny" and any(reading.continued for reading in readings):
+            # (dash also reads `$'` as a `$` before a single-quoted string); both texts
+            # read a carriage return no line feed follows as a word character, as every
+            # shell does; the stricter verdict stands, so each only adds refusals
+            if decision.verdict != "deny" and _bash_differs(readings):
                 found, joined = self._read(command, argument, depth, budget, fed, _JOINED_BASH)
                 decision, readings = _worse(decision, found), [*readings, *joined]
             if decision.verdict != "deny" and _dash_differs(readings):
@@ -18152,6 +18176,9 @@ class _Walk:
     continued: bool = False
     #: (1.3.11) in the bash text, whether dash's text of a line it scanned differs
     dash_differs: bool = False
+    #: (1.3.11) whether a line it scanned holds a carriage return no line feed follows,
+    #: which the joined texts read as a word character (:attr:`_Line.cr_word`)
+    carriage: bool = False
 
     def next_line(self) -> int:
         """A number for the next line the walk scans (1.2.1)."""
@@ -19847,14 +19874,22 @@ def _known_text(word: str, walk: _Walk) -> str:
 def _shell_text(line: str, walk: _Walk) -> str:
     """(1.3.11) The text of ``line`` that ``walk`` scans (:attr:`_Walk.joined`): as written,
     or as bash or dash reads it (:func:`_joined`). It notes on ``walk`` whether the line
-    holds a backslash-newline (a value it gives may hold one that ``eval`` deletes), and
-    whether dash's text differs from bash's."""
+    holds a backslash-newline (a value it gives may hold one that ``eval`` deletes) or a
+    carriage return no line feed follows, and whether dash's text differs from bash's."""
     if walk.joined == _JOINED_DASH:
         return _joined(line, dash=True)
     bash = _joined(line)
     walk.continued = walk.continued or "\\\n" in line
+    walk.carriage = walk.carriage or _LONE_CR.search(line) is not None
     walk.dash_differs = walk.dash_differs or _joined(line, dash=True) != bash
     return bash if walk.joined == _JOINED_BASH else line
+
+
+def _bash_differs(readings: list[_Walk]) -> bool:
+    """(1.3.11) Whether the shells' text of a line the readings scanned differs from the
+    text the walk reads as written: a backslash-newline, or a carriage return no line feed
+    follows."""
+    return any(reading.continued or reading.carriage for reading in readings)
 
 
 def _dash_differs(readings: list[_Walk]) -> bool:
@@ -19991,7 +20026,7 @@ def _further_leaves(
             fed=inner_fed,
             lenient_vars=lenient_vars,
         )
-    if not walk.joined and any(r.continued or r.dash_differs for r in readings):
+    if not walk.joined and (_bash_differs(readings) or _dash_differs(readings)):
         found += _joined_leaves(
             command, readings, depth, budget, strict=strict, fed=fed, lenient_vars=lenient_vars
         )
@@ -20015,7 +20050,7 @@ def _joined_leaves(
     found: list[tuple[list[str], bool]] = []
     readings = list(readings)
     for joined in (_JOINED_BASH, _JOINED_DASH):
-        if joined == _JOINED_BASH and not any(reading.continued for reading in readings):
+        if joined == _JOINED_BASH and not _bash_differs(readings):
             continue
         if joined == _JOINED_DASH and not _dash_differs(readings):
             continue
