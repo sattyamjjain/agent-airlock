@@ -417,6 +417,14 @@ class TestEveryCallerShapeLiteLLMBuilds:
             f"litellm-{kind}" if kind else None
         )
 
+    def test_a_subclass_of_the_unsigned_caller_names_no_one(self) -> None:
+        from litellm.types.proxy.auth.user_api_key_auth import MCPUnsignedCaller
+
+        from agent_airlock.integrations.litellm_guardrail import _tenant
+
+        subclass = type("CustomUnsignedCaller", (MCPUnsignedCaller,), {"__module__": __name__})
+        assert _tenant(subclass(user_id="alice", api_key="sk-x")) is None
+
     def test_no_auth_mode_verifies_no_bearer(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from litellm.proxy import proxy_server
 
