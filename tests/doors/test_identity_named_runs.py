@@ -182,21 +182,19 @@ class TestLiteLLMsSession:
             _runs=RunStore(max_held_per_principal=2),
         )
         guardrail = _litellm(engine, monkeypatch)
-        attacker, victim = "a" * 40, "v" * 40
+        first, second = "a" * 40, "v" * 40
         for session in ("a-1", "a-2"):  # one unreadable call halts each session
             sent = {"mcp-session-id": session}
-            assert "AIRLOCK_BLOCK" in _through_litellm(
-                guardrail, "read", READ, ["x"], attacker, sent
-            )
+            assert "AIRLOCK_BLOCK" in _through_litellm(guardrail, "read", READ, ["x"], first, sent)
         third = _through_litellm(
-            guardrail, "read", READ, {"x": "v"}, attacker, {"mcp-session-id": "a-3"}
+            guardrail, "read", READ, {"x": "v"}, first, {"mcp-session-id": "a-3"}
         )
-        assert "no new session" in third  # the attacker's own halts fill its bound
-        victims = {"mcp-session-id": "v-1"}
-        assert _through_litellm(guardrail, "read", READ, {"x": "v"}, victim, victims) == "allow"
+        assert "no new session" in third  # the first caller's own halts fill its bound
+        its_session = {"mcp-session-id": "v-1"}
+        assert _through_litellm(guardrail, "read", READ, {"x": "v"}, second, its_session) == "allow"
         assert {key[0] for key in engine._runs._order} == {
-            _key_tenant(attacker),
-            _key_tenant(victim),
+            _key_tenant(first),
+            _key_tenant(second),
         }
 
     def test_one_keys_session_state_never_reaches_another_keys_session(
