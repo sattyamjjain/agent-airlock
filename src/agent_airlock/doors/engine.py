@@ -1132,7 +1132,8 @@ class DecisionEngine:
                 path is read from this process's working directory, as ``@Airlock`` reads
                 it.
             keep_run: False (1.3.11) for a call that names no credential to keep a run
-                under (a LiteLLM call with no virtual key), with
+                under (a LiteLLM call with no virtual key, a ContextForge call with no
+                user), with
                 ``session_names_identity``: besides its run of its own, its session-scoped
                 guards (amplification, sequence, contradiction) judge it on state of its
                 own that is never stored, so one such caller's calls refuse no other's and
