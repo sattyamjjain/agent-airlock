@@ -14,6 +14,7 @@ import time
 import tracemalloc
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -299,7 +300,9 @@ class TestALongLineCostsLinearTime:
     """A 20,000-character line of ``>`` in a bundled script took 11 seconds, and a line of
     `` .git/a`` read the whole line back for every name."""
 
-    @pytest.mark.parametrize("run", [">", "cp ", "IEX ", "curl ", " .git/a", "sh .git/a "])
+    @pytest.mark.parametrize(
+        "run", [">", "cp ", "IEX ", "curl ", " .git/a", "sh .git/a ", "/.git", " .gi?/a", "x/.git "]
+    )
     @pytest.mark.parametrize("where", ["run.sh", "SKILL.md"])
     def test_four_times_the_line_costs_about_four_times_as_much(
         self, tmp_path: Path, run: str, where: str
@@ -340,8 +343,8 @@ class TestNamesUnderGitAreBounded:
         looked: list[str] = []
         real = module._under_git
 
-        def counted(root: Path, bases: Iterable[Path], name: str, run: bool) -> bool:
-            looked.append(name)
+        def counted(root: Path, bases: Iterable[Path], name: Any, run: bool) -> str | None:
+            looked.append("/".join(pattern for pattern, _glob in name.parts))
             return real(root, bases, name, run)
 
         monkeypatch.setattr(module, "_under_git", counted)
@@ -353,7 +356,7 @@ def test_every_pattern_fits_half_the_overlap() -> None:
     """A match counts in the window it starts in, so what an attempt reads from its start,
     lookaheads included, must fit the overlap, with room to spare."""
     patterns: list[re.Pattern[str]] = [p for _, p in (*SCRIPT_FAIL, *SCRIPT_WARN)]
-    patterns.append(module._UNDER_GIT)
+    patterns.append(module._GIT_SPELLED)
     for pattern in patterns:
         assert _pattern_words.reach(pattern) <= _reading.OVERLAP // 2, pattern.pattern[:60]
 
