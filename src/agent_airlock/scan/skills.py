@@ -623,7 +623,8 @@ def _skill_dirs(path: Path) -> Iterator[tuple[Path, str]]:
     Since 1.3.11 the search follows links to folders (a skill installed as a link is
     graded; a folder already searched is not searched again, so a link back up the tree
     ends), searches no deeper in a folder named in ``_SKIP_DIRS`` that holds no ``SKILL.md``,
-    and looks a ``SKILL.md`` up by name in a folder it cannot list.
+    and looks a ``SKILL.md`` up by name in a folder it cannot list. Since the second review
+    such a folder is searched all the same when it is a plugin (:func:`_a_plugin`).
 
     Raises:
         FolderNotListed: A folder could not be listed and holds no ``SKILL.md`` by name.
@@ -649,7 +650,7 @@ def _skill_dirs(path: Path) -> Iterator[tuple[Path, str]]:
         if manifest is not None:
             yield folder, manifest
             continue
-        if folder != path and folder.name in _SKIP_DIRS:
+        if folder != path and folder.name in _SKIP_DIRS and not _a_plugin(folder, entries):
             continue
         try:
             status = os.stat(folder)
@@ -661,6 +662,20 @@ def _skill_dirs(path: Path) -> Iterator[tuple[Path, str]]:
         searched.add(key)
         below = sorted(entry.name for entry in entries if _is_folder(entry))
         stack.extend(folder / name for name in reversed(below))
+
+
+def _a_plugin(folder: Path, entries: list[os.DirEntry[str]]) -> bool:
+    """Whether a folder named in ``_SKIP_DIRS`` is a plugin, and so is searched all the same
+    (1.3.11, second review): it holds a ``.claude-plugin`` folder, or it sits in the
+    ``plugins`` folder of a marketplace (a folder holding ``.claude-plugin/marketplace.json``),
+    where a plugin may have any name. Names are matched in any case, as a file system that
+    ignores case opens them."""
+    if any(e.name.casefold() == ".claude-plugin" and _is_folder(e) for e in entries):
+        return True
+    if folder.parent.name.casefold() != "plugins":
+        return False
+    _spend(looked=1)
+    return os.path.isfile(folder.parent.parent / ".claude-plugin" / "marketplace.json")
 
 
 def _manifest_in(entries: list[os.DirEntry[str]]) -> str | None:
