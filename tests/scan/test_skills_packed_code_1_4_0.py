@@ -487,9 +487,11 @@ class TestAFileReadInParts:
         reads: list[bool] = []
         original = module._read_findings
 
-        def counted(fd: int, *, strict: bool, work: int | None = None) -> object:
+        def counted(
+            fd: int, *, strict: bool, work: int | None = None, media: bool = False
+        ) -> object:
             reads.append(strict)
-            return original(fd, strict=strict, work=work)
+            return original(fd, strict=strict, work=work, media=media)
 
         monkeypatch.setattr(module, "_read_findings", counted)
         found = sorted(m.split()[0] for _, m in _packed(directory))

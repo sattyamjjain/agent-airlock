@@ -46,7 +46,8 @@ MAX_CHECKED_BYTES = 256 * 1024 * 1024
 #: Characters of one file's readings the patterns run over, all readings counted: the work
 #: the scan spends on one file. A file whose readings come to more fails its skill. Plain
 #: text is one reading; a binary file's control bytes make six, and cost about ten times
-#: as much a character.
+#: as much a character. Of media only the reading as before counts (``read_stream``'s
+#: ``extra_bytes``).
 MAX_WORK = 128 * 1024 * 1024
 
 #: Every control character but tab and newline.
@@ -229,6 +230,11 @@ class Read:
     spent: bool = False
 
 
+#: The readings with control bytes as spaces or dropped, which media reads over its first
+#: part only (:func:`read_stream`'s ``extra_bytes``).
+_EXTRA_KEYS: tuple[Key, ...] = tuple(key for key in KEYS if key[0] in ("spaced", "dropped"))
+
+
 def read_stream(
     fd: int,
     make_checks: Callable[[], list[Check]],
@@ -236,11 +242,15 @@ def read_stream(
     strict: bool,
     limit: int,
     work: int | None = None,
+    extra_bytes: int | None = None,
 ) -> Read:
     """Feed the text of the open file ``fd``, from where it stands, to each reading's checks.
     ``make_checks`` builds the first reading's; a reading that parts from it gets a copy of
     them as they stand. ``work`` (default :data:`MAX_WORK`) bounds the characters of the
-    readings the patterns run over.
+    readings the patterns run over. With ``extra_bytes`` (media, 1.3.11 third review) the
+    readings with control bytes as spaces or dropped are read over the first
+    ``extra_bytes`` bytes only, each checked as if the file ended there, and only the
+    reading as before is charged against ``work``.
 
     Raises:
         NotUtf8: ``strict`` and the bytes are not UTF-8.
@@ -250,6 +260,7 @@ def read_stream(
     decoder = codecs.getincrementaldecoder("utf-8")("strict" if strict else "replace")
     first = _Stream(make_checks())
     streams: dict[Key, _Stream] = dict.fromkeys(KEYS, first)
+    ended: list[_Stream] = []
     held = ""
     size = spent = 0
     while True:
@@ -261,13 +272,30 @@ def read_stream(
         except UnicodeDecodeError as exc:
             raise NotUtf8 from exc
         part, held = _split(text, final)
-        spent += _feed(streams, part, final)
+        spent += _feed(streams, part, final, charge_all=extra_bytes is None)
+        if extra_bytes is not None and size >= extra_bytes and not final:
+            ended += _end_extra_readings(streams)
         if final or spent > budget:
             distinct = {id(stream): stream for stream in streams.values()}
             if not final:  # what was fed is checked, as if the file ended there
                 for stream in distinct.values():
                     stream.feed("", True)
-            return Read(size, [stream.checks for stream in distinct.values()], spent > budget)
+            checks = [stream.checks for stream in (*distinct.values(), *ended)]
+            return Read(size, checks, spent > budget)
+
+
+def _end_extra_readings(streams: dict[Key, _Stream]) -> list[_Stream]:
+    """Take the readings with control bytes as spaces or dropped out of ``streams``, and
+    return the streams no other reading still shares, each checked as if the file ended
+    here; a stream another reading shares goes on as that reading's."""
+    gone = {id(streams[key]): streams[key] for key in _EXTRA_KEYS if key in streams}
+    for key in _EXTRA_KEYS:
+        streams.pop(key, None)
+    kept = {id(stream) for stream in streams.values()}
+    ended = [stream for ident, stream in gone.items() if ident not in kept]
+    for stream in ended:
+        stream.feed("", True)
+    return ended
 
 
 def _split(text: str, final: bool) -> tuple[str, str]:
@@ -292,14 +320,16 @@ def _joins(text: str, cut: int) -> bool:
     )
 
 
-def _feed(streams: dict[Key, _Stream], part: str, final: bool) -> int:
+def _feed(streams: dict[Key, _Stream], part: str, final: bool, *, charge_all: bool) -> int:
     """Feed each reading's stream its reading of ``part``, and return the characters fed to
-    streams the patterns run over. Readings that are the same so far share one stream; a
-    reading that parts from its stream gets a copy of it as it stands."""
+    streams the patterns run over (only to streams of the reading as before unless
+    ``charge_all``). Readings that are the same so far share one stream; a reading that
+    parts from its stream gets a copy of it as it stands."""
     texts = forms(part)
     spent = 0
+    charged = ("before", "spaced", "dropped") if charge_all else ("before",)
     groups: dict[int, list[Key]] = {}
-    for key in KEYS:
+    for key in streams:
         groups.setdefault(id(streams[key]), []).append(key)
     for keys in groups.values():
         stream = streams[keys[0]]
@@ -312,6 +342,6 @@ def _feed(streams: dict[Key, _Stream], part: str, final: bool) -> int:
                 streams[key] = owner
             owner.keys = frozenset(members)
             owner.feed(text, final)
-            if any(mode != "kept" for mode, _join in members):
+            if any(mode in charged for mode, _join in members):
                 spent += len(text)
     return spent
