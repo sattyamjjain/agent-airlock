@@ -1252,6 +1252,10 @@ _BLANK_TEXTS = frozenset({_BLANK_BASH, _BLANK_DASH})
 #: The characters that may change the joined text in command text, and inside double quotes.
 _JOIN_COMMAND = re.compile(r"[\\'\"$#<\n}]")
 _JOIN_DOUBLE = re.compile(r'[\\"$}]')
+#: dash has no ``&>`` operator: in command text it reads ``&`` then ``>`` (1.3.11), so
+#: ``echo x &>/dev/null touch m`` runs ``echo x`` in the background and then ``touch m``
+#: with its output sent to /dev/null. Its text spells the pair ``& >``.
+_JOIN_COMMAND_DASH = re.compile(r"[\\'\"$#<\n}&]")
 #: The characters that end a heredoc's delimiter word outside quotes.
 _DELIMITER_END = frozenset(" \t\n;&|<>()")
 #: After these a ``#`` starts a comment.
@@ -1291,9 +1295,15 @@ def _joined(line: str, *, dash: bool = False, blank: bool = False) -> str:
     that is the delimiter as written (:meth:`_Joiner._body_line`); with ``dash`` the
     heredocs are read as dash reads them and a ``$'`` is a ``$`` before a single-quoted
     string. With ``blank`` each line of a heredoc's body, its delimiter line included, is
-    left empty, its line break kept: a shell reads none of it as commands."""
+    left empty, its line break kept: a shell reads none of it as commands. With ``dash`` an
+    ``&>`` in command text is ``& >``, as dash reads it (:data:`_JOIN_COMMAND_DASH`)."""
     ansi_c = dash and "$" in line and _QUOTE_IN_ANSI_C.search(line) is not None
-    if "\\\n" not in line and not ansi_c and not (blank and "<<" in line):
+    if (
+        "\\\n" not in line
+        and not ansi_c
+        and not (blank and "<<" in line)
+        and not (dash and "&>" in line)
+    ):
         return line
     return _Joiner(line, dash, ansi_c, blank).text()
 
@@ -1367,7 +1377,7 @@ class _Joiner:
         """Command text up to and through the next character that may change the joined
         text; a ``${...}`` in command text when ``open`` ends with ``{``."""
         line, start = self.line, self.at
-        found = _JOIN_COMMAND.search(line, start)
+        found = (_JOIN_COMMAND_DASH if self.dash else _JOIN_COMMAND).search(line, start)
         end = found.start() if found is not None else len(line)
         if end > start:
             self._emit(line[start:end], end)
@@ -1377,6 +1387,11 @@ class _Joiner:
         char, param = line[end], bool(self.open)
         if char == "\\":
             self._escape()
+            return
+        if char == "&":  # dash only: `&>` is `&` then `>`, the pairs between them gone
+            apart = not param and line.startswith(">", self._past_joins(end + 1))
+            self._emit("& " if apart else "&", end + 1)
+            self.boundary = True
             return
         if char == "#" and self.boundary and not param:
             stop = line.find("\n", end)
@@ -1843,6 +1858,7 @@ def _segments(
         or "$'" in line
         or "\r" in line
         or (walk.joined in _BLANK_TEXTS and "<<" in line)
+        or "&>" in line  # dash reads `&` then `>` (_JOIN_COMMAND_DASH)
     ):
         line = _shell_text(line, walk)  # (1.3.11)
     scanned = _Line.scan(
