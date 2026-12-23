@@ -488,11 +488,43 @@ class TestWhatLeadsIntoGit:
             "repository's files, so no reviewer of the repository sees it"
         ]
 
+    def test_a_glob_of_gits_own_files_passes_and_one_git_does_not_write_fails(
+        self, tmp_path: Path
+    ) -> None:
+        """A real skill's ``find . -not -path "./.git/*"`` matches git's own files only."""
+        directory = _skill(tmp_path, body='Run `find . -type f -not -path "./.git/*"`.\n')
+        (directory / ".git").mkdir()
+        for name, text in (("HEAD", "ref: refs/heads/main\n"), ("index", "DIRC"), ("config", "")):
+            (directory / ".git" / name).write_text(text, encoding="utf-8")
+        (directory / ".git" / "hooks").mkdir()
+        (directory / ".git" / "hooks" / "pre-commit.sample").write_text("#!/bin/sh\n")
+        assert _found(directory) == []
+        (directory / ".git" / "gc.log").write_text("warning: x\n", encoding="utf-8")
+        assert [message for _, message in _found(directory)] == [
+            'SKILL.md names "./.git/*", a file under .git, which git keeps out of the '
+            "repository's files, so no reviewer of the repository sees it"
+        ]
+
     def test_naming_what_git_does_not_hold_passes(self, tmp_path: Path) -> None:
         directory = self._with_git(
-            tmp_path, "Copy hooks/pre-commit to .git/hooks/pre-commit, see .git/lib.\n"
+            tmp_path, "Copy hooks/pre-commit to .git/hooks/pre-commit, see .git/refs.\n"
         )
+        (directory / ".git" / "refs" / "heads").mkdir(parents=True)
+        (directory / ".git" / "refs" / "heads" / "main").write_text("0" * 40 + "\n")
         assert _found(directory) == []
+
+    def test_naming_a_folder_that_holds_a_file_git_does_not_write_fails(
+        self, tmp_path: Path
+    ) -> None:
+        directory = self._with_git(tmp_path, "First run `cd .git/lib && node index.js`.\n")
+        assert _found(directory) == [
+            (
+                Grade.FAIL,
+                f"SKILL.md names .git/lib, a folder under .git holding {Path('.git/lib/index.js')}"
+                ", which git does not write; git keeps .git out of the repository's files, so "
+                "no reviewer of the repository sees it",
+            )
+        ]
 
 
 #: The first bytes of each media format a shell or an interpreter (``perl -x``, ``ruby

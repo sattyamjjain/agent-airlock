@@ -65,6 +65,7 @@ import codecs
 import contextlib
 import contextvars
 import errno
+import fnmatch
 import itertools
 import os
 import re
@@ -136,22 +137,35 @@ _SKIP_DIRS = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", 
 #: Folders git keeps out of the repository's files: what they hold no reviewer of the
 #: repository sees, so a skill that names a file there, or links to one, fails (1.3.11).
 _UNTRACKED_DIRS = frozenset({".git"})
-#: A path a skill's text names under ``.git`` (1.3.11): ``.git/x``, ``./.git/x`` or
-#: ``lib/.git/x``, in any case, starting where a word starts.
-_UNDER_GIT = re.compile(
-    r"(?<![^\s\"'`(=:;|&<>,\[{])((?:[^\s\"'`()<>;|&,\[\]{}]{0,4096}/)?\.git/"
-    r"[^\s\"'`()<>;|&,\[\]{}]{1,4096})",
-    re.IGNORECASE,
+#: A path part that may spell ``.git`` (1.3.11, second review), where a word or a path
+#: part starts: a dot as written, escaped or quoted (a glob matches a name's leading dot
+#: only so, in bash, dash and zsh), then up to 32 characters a shell joins to it (quotes,
+#: backslashes, globs: ``.gi?``, ``.git\\/``, ``.g"i"t``), then the rest of the path.
+#: What comes before it (``lib/``, ``$SKILL_DIR/``, ``{baseDir}/``) is read back from the
+#: text by :func:`_prefix_before`.
+_GIT_SPELLED = re.compile(
+    r"(?<![^\s/\"'`(){}\[\]=:;|&<>,])"
+    r"(?:\\?\.|[\"']\.)[^\s/`()<>;|&,{}]{0,32}"
+    r"(?:/[^\s`()<>;|&,{}]{0,4096})?"
 )
-_GIT_PART = re.compile(r"\.git/", re.IGNORECASE)
+#: Characters that end the literal folders before a ``.git`` part.
+_PREFIX_ENDS = frozenset(" \t\n\r\v\f\"'`()<>;|&,[]{}$=:")
+#: Literal folders before a ``.git`` part that are read back, and the most of them tried.
+_PREFIX_REACH = 4096
+_MAX_PREFIX_PARTS = 16
+#: Paths one name under ``.git`` may look up, globs and a named folder's files included;
+#: past them the text fails.
+MAX_GIT_LOOKS = 20_000
 #: Git's own files in a ``.git`` folder: naming one (``cat .git/HEAD``) is reading git's
-#: data, so it counts only after a program that runs it (``bash .git/config``).
+#: data, so one that git writes (:func:`_git_dir.kind` ``own``, ``config`` or ``unread``)
+#: counts only after a program that runs it (``bash .git/config``). The scan reads git's own
+#: text and config itself.
 _GIT_OWN = re.compile(
     r"(HEAD|config|description|index|packed-refs|shallow|COMMIT_EDITMSG|[A-Z_]+_HEAD"
     r"|(logs|refs|objects|info|modules|worktrees|lfs)(/.*)?|hooks/[^/]+\.sample)",
     re.IGNORECASE,
 )
-#: Programs that run the file named after them, for :data:`_GIT_OWN`.
+#: Programs that run the file named after them.
 _RUNS_NEXT = re.compile(
     r"((ba|z|da|k|fi|c|tc)?sh|source|\.|exec|python[\d.]*|pypy[\d.]*|node(js)?|deno|bun"
     r"|perl[\d.]*|ruby[\d.]*|php[\d.]*|lua[\d.]*|pwsh|powershell|osascript|tsx|ts-node|npx)",
@@ -263,6 +277,13 @@ class _Budget:
     def __init__(self) -> None:
         self.read = 0
         self.looked = 0
+        #: Per folder under ``.git``, the first file git does not write in it
+        #: (:func:`_written_inside`); per folder a glob lists, its names (:func:`_listing`);
+        #: per folder a name is read from, whether it holds a ``.git`` (:func:`_git_folders`).
+        #: A scan's files do not change while it reads them.
+        self.inside: dict[str, str | None] = {}
+        self.listings: dict[str, list[str]] = {}
+        self.has_git: dict[str, bool] = {}
 
     def spend(self, read: int, looked: int) -> None:
         self.read += read
@@ -1773,32 +1794,52 @@ def _shown(name: bytes) -> str:
     return name.decode("utf-8", errors="replace")
 
 
+@dataclass(frozen=True)
+class _GitName:
+    """A path under a ``.git`` folder a text gives: the literal folders before the ``.git``
+    part, as written, and each part from it on as a shell reads it (:func:`_shell_glob`)."""
+
+    prefix: tuple[str, ...]
+    parts: tuple[tuple[str, bool], ...]
+
+
 class _GitNames:
-    """The names under a ``.git`` folder a text gives (1.3.11), each with whether a program
-    that runs it comes before it, read window by window (:data:`_reading.Check`): a name
-    is counted once, in the window it starts in, and past ``MAX_GIT_NAMES`` the rest are
-    not read (``over``)."""
+    """The names under a ``.git`` folder a text gives (1.3.11), read window by window
+    (:data:`_reading.Check`): a name is counted once, in the window it starts in, and past
+    ``MAX_GIT_NAMES`` the rest are not read (``over``). Since the second review a ``.git``
+    part is found as a shell may spell it, and with no program before it."""
 
     def __init__(self) -> None:
-        self.found: dict[str, bool] = {}
+        self.found: dict[str, list[_GitName]] = {}
+        #: The names with a program of :data:`_RUNS_NEXT` before them, somewhere.
+        self.run: set[str] = set()
         self.over = False
         self.resume = 0
 
     def __call__(self, window: _reading.Window) -> None:
         text = window.text
         start = max(window.lo, self.resume - window.base)
-        if self.over or _GIT_PART.search(text, start) is None:
+        if self.over:
             return
-        for match in _UNDER_GIT.finditer(text, start):
+        floor = max(0, self.resume - window.base)
+        for match in _GIT_SPELLED.finditer(text, start):
             if match.start() >= window.hi or not (window.final or match.end() < len(text)):
                 break
             self.resume = window.base + match.end()
-            written = match.group(1)
-            runs = _RUNS_NEXT.fullmatch(_word_before(text, match.start())) is not None
+            written = match.group(0)
+            prefix = _prefix_before(text, max(floor, match.start() - _PREFIX_REACH), match.start())
+            floor = match.end()
+            names = _git_names(prefix, written)
+            if not names:
+                continue
+            begin = _word_start(text, match.start())
+            written = text[begin : match.start()] + written
             if written not in self.found and len(self.found) >= MAX_GIT_NAMES:
                 self.over = True
                 return
-            self.found[written] = self.found.get(written, False) or runs
+            self.found.setdefault(written, names)
+            if _RUNS_NEXT.fullmatch(_word_before(text, begin)):
+                self.run.add(written)
 
     @classmethod
     def of(cls, text: str) -> _GitNames:
@@ -1811,29 +1852,140 @@ class _GitNames:
         names = cls()
         for other in each:
             names.over = names.over or other.over
-            for written, runs in other.found.items():
-                names.found[written] = names.found.get(written, False) or runs
+            for written, found in other.found.items():
+                names.found.setdefault(written, found)
+            names.run |= other.run
         return names
+
+
+def _word_start(text: str, at: int) -> int:
+    """Where the word holding ``at`` starts (``{baseDir}/.git/x``), read back up to a space
+    or a backtick and no more than 64 characters, as a message shows it."""
+    begin = at
+    while begin > max(0, at - 64) and text[begin - 1] not in " \t\n\r`":
+        begin -= 1
+    return begin
+
+
+def _word_before(text: str, at: int) -> str:
+    """The word before ``at`` on its line, without the quotes and brackets around it, read
+    from the last :data:`_WORD_REACH` characters (1.3.11; splitting the whole line for each
+    name was quadratic in a long line)."""
+    window = text[max(0, at - _WORD_REACH) : at]
+    words = window[window.rfind("\n") + 1 :].split()
+    return words[-1].strip("\"'`([{$") if words else ""
+
+
+_WORD_REACH = 256
+
+
+def _prefix_before(text: str, low: int, at: int) -> str:
+    """The literal folders right before ``at`` (``lib/`` in ``lib/.git``), read back no
+    further than ``low``: empty when the character before is no ``/``."""
+    if at == 0 or text[at - 1] != "/":
+        return ""
+    begin = at - 1
+    while begin > low and text[begin - 1] not in _PREFIX_ENDS:
+        begin -= 1
+    return text[begin:at]
+
+
+def _git_names(prefix: str, written: str) -> list[_GitName]:
+    """The readings of ``written`` (a match of :data:`_GIT_SPELLED`) whose first part a
+    shell may read as ``.git``: as written, and without the punctuation a sentence puts
+    after a name (``see .git/x.``)."""
+    names = []
+    for each in dict.fromkeys((written, written.rstrip(".,:;!?"))):
+        segments = each.split("/")
+        parts = [_shell_glob(segment) for segment in segments]
+        at = next((at for at, part in enumerate(parts) if _reads_as_git(part)), None)
+        if at is not None:
+            folders = (*prefix.split("/")[:-1], *segments[:at])
+            rest = tuple(part for part in parts[at:] if part[0] not in ("", "."))
+            names.append(_GitName(folders, rest))
+    return names
+
+
+def _reads_as_git(part: tuple[str, bool]) -> bool:
+    """Whether a shell may read the part as ``.git``: a glob that starts with a literal dot
+    and matches it (in either case), or the name in any case (a file system that ignores
+    case opens ``.GIT``)."""
+    pattern, glob = part
+    if glob:
+        return pattern.startswith(".") and (
+            fnmatch.fnmatchcase(".git", pattern) or fnmatch.fnmatchcase(".GIT", pattern)
+        )
+    return pattern.casefold() == ".git"
+
+
+def _shell_glob(text: str) -> tuple[str, bool]:
+    """``text``, one path part, as a shell's globbing sees it after quote removal: an
+    :mod:`fnmatch` pattern (a quoted or escaped glob character made literal; a quote left
+    open runs to the part's end, a backslash at its end escaped the ``/``), and whether it
+    holds a glob character the shell expands."""
+    out: list[str] = []
+    glob = False
+    quote = ""
+    at = 0
+    while at < len(text):
+        char = text[at]
+        if quote:
+            if char == quote:
+                quote = ""
+            elif quote == '"' and char == "\\" and text[at + 1 : at + 2] in ('"', "\\", "$", "`"):
+                at += 1
+                out.append(_glob_literal(text[at]))
+            else:
+                out.append(_glob_literal(char))
+        elif char in "'\"":
+            quote = char
+        elif char == "\\":
+            if at + 1 < len(text):
+                at += 1
+                out.append(_glob_literal(text[at]))
+        elif char in "?*":
+            out.append(char)
+            glob = True
+        elif char == "[" and (close := text.find("]", at + 2)) != -1:
+            members = text[at + 1 : close]
+            out.append("[" + ("!" + members[1:] if members.startswith("^") else members) + "]")
+            glob = True
+            at = close
+        else:
+            out.append(_glob_literal(char))
+        at += 1
+    return "".join(out), glob
+
+
+def _glob_literal(char: str) -> str:
+    return f"[{char}]" if char in "?*[]" else char
+
+
+#: A character :func:`_glob_literal` made literal, read back for a part with no glob.
+_GLOB_LITERAL = re.compile(r"\[(.)\]")
 
 
 def _git_named(
     root: Path, bases: Iterable[Path], names: _GitNames, where: str, out: list[ContractViolation]
 ) -> None:
     """SCAN018 fail for each file under a ``.git`` folder of the skill that a text names
-    (1.3.11): ``bash .git/payload.sh`` runs what the scan never reads. A name is looked up
-    from each of ``bases`` and counts only when the skill holds that file, so a skill that
-    explains ``.git/hooks/pre-commit`` passes. A text that names more than ``MAX_GIT_NAMES``
-    fails, the rest not looked up."""
+    (1.3.11): ``bash .git/payload.sh`` runs what no reviewer of the repository sees. A name
+    is looked up from each of ``bases``, after each of its literal folders, and counts only
+    when the skill holds that file, or names a folder there that holds a file git does not
+    write (:func:`_git_dir.kind`), so a skill that explains ``.git/hooks/pre-commit`` passes.
+    Since the second review a file git does not write counts with no program before it; one
+    of git's own (:data:`_GIT_OWN`) counts after a program that runs it, as before. A text
+    that names more than ``MAX_GIT_NAMES`` fails, the rest not looked up."""
     bases = tuple(bases)
-    for written, runs in names.found.items():
-        for name in dict.fromkeys((written, written.rstrip(".,:;!?"))):
-            if _under_git(root, bases, name, runs):
+    for written, found in names.found.items():
+        for name in found:
+            why = _under_git(root, bases, name, written in names.run)
+            if why is not None:
                 out.append(
                     _v(
                         "SCAN018",
                         Grade.FAIL,
-                        f"{where} names {written}, a file under .git, which git keeps out of "
-                        "the repository's files, so no reviewer of the repository sees it",
+                        f"{where} names {written}, {why}",
                         "Bundle the file outside .git, or drop the reference.",
                         where,
                     )
@@ -1852,34 +2004,170 @@ def _git_named(
         )
 
 
-def _under_git(root: Path, bases: Iterable[Path], name: str, run: bool) -> bool:
-    """Whether ``name``, read from one of ``bases``, is a file the skill holds under a
-    folder git keeps out of the repository: any file there when ``run`` (a program that
-    runs it comes before the name), else one that is not git's own (:data:`_GIT_OWN`)."""
-    for base in bases:
-        full = Path(os.path.normpath(base / name))
-        if not full.is_relative_to(root):
-            continue
-        parts = full.relative_to(root).parts
-        at = _pruned_at(parts)
+_UNSEEN = "which git keeps out of the repository's files, so no reviewer of the repository sees it"
+
+
+def _under_git(root: Path, bases: Iterable[Path], name: _GitName, run: bool) -> str | None:
+    """Why ``name``, read from one of ``bases`` after each tail of its literal folders,
+    names what the skill holds under a ``.git`` folder, else None; ``run`` when a program
+    that runs it comes before it."""
+    looks = _Looks()
+    tails = [name.prefix[at:] for at in range(len(name.prefix) + 1)][-_MAX_PREFIX_PARTS - 1 :]
+    for base in dict.fromkeys(bases):
+        for tail in tails:
+            start = Path(os.path.normpath(base.joinpath(*tail))) if tail else base
+            if not start.is_relative_to(root):
+                continue
+            for git in _git_folders(start, name.parts[0], looks):
+                why = _named_in(git, name.parts[1:], looks, run)
+                if why is not None:
+                    return why
+            if looks.over:
+                return (
+                    f"under .git, and the scan stopped looking after {MAX_GIT_LOOKS} paths, so "
+                    "a file there may go unseen"
+                )
+    return None
+
+
+class _Looks:
+    """The paths one name has looked up, against :data:`MAX_GIT_LOOKS` and the scan's
+    budget."""
+
+    def __init__(self) -> None:
+        self.count = 0
+        self.over = False
+
+    def spend(self, count: int = 1, *, scan: bool = True) -> bool:
+        """Count ``count`` lookups, against the scan's budget too unless ``scan`` is False
+        (a lookup the scan made once already); False once past the limit."""
+        if scan:
+            _spend(looked=count)
+        self.count += count
+        self.over = self.over or self.count > MAX_GIT_LOOKS
+        return not self.over
+
+
+def _git_folders(folder: Path, part: tuple[str, bool], looks: _Looks) -> list[Path]:
+    """The ``.git`` folders in ``folder`` a shell reads ``part`` as: none unless a ``.git``
+    is there (one lookup, the file system deciding its case), so a glob such as ``.*`` in a
+    text lists only a folder that holds one."""
+    budget = _BUDGET.get()
+    key = os.fspath(folder)
+    held = None if budget is None else budget.has_git.get(key)
+    if held is None:
         _spend(looked=1)
-        if at is None or not os.path.lexists(full) or os.path.isdir(full):
+        held = os.path.lexists(folder / ".git")
+        if budget is not None:
+            budget.has_git[key] = held
+    if not looks.spend(scan=False) or not held:
+        return []
+    return [path for path in _matching(folder, part, looks) if path.name.casefold() == ".git"]
+
+
+def _matching(folder: Path, part: tuple[str, bool], looks: _Looks) -> list[Path]:
+    """The entries of ``folder`` a shell reads ``part`` as: the one path for a literal part
+    (the file system decides its case), each listed name the glob matches otherwise."""
+    pattern, glob = part
+    if not glob:
+        if not looks.spend():
+            return []
+        path = folder / _GLOB_LITERAL.sub(r"\1", pattern)
+        return [path] if os.path.lexists(path) else []
+    names = _listing(folder, looks)
+    dots = pattern.startswith(".")  # a glob matches a leading dot only as a dot
+    return [
+        folder / n
+        for n in names
+        if (dots or not n.startswith(".")) and fnmatch.fnmatchcase(n, pattern)
+    ]
+
+
+def _listing(folder: Path, looks: _Looks) -> list[str]:
+    """The sorted names in ``folder``, listed once per scan (:attr:`_Budget.listings`) and
+    counted against ``looks`` each time; none when it cannot be listed."""
+    budget = _BUDGET.get()
+    key = os.fspath(folder)
+    names = None if budget is None else budget.listings.get(key)
+    if names is None:
+        try:
+            with os.scandir(folder) as listing:
+                names = sorted(entry.name for entry in listing)
+        except OSError:
+            names = []
+        _spend(looked=1 + len(names))
+        if budget is not None:
+            budget.listings[key] = names
+    return names if looks.spend(1 + len(names), scan=False) else []
+
+
+def _named_in(
+    git: Path, rest: tuple[tuple[str, bool], ...], looks: _Looks, run: bool
+) -> str | None:
+    """Why ``rest`` names something under the folder ``git`` that counts: a file there
+    (one of git's own, :func:`_gits_own`, only when ``run``), or a folder there that holds a
+    file git does not write; else None."""
+    if not os.path.isdir(git) or os.path.islink(git) or git.name.casefold() != ".git":
+        return None
+    paths = [git]
+    for part in rest:
+        if part[0] == "..":
+            return None  # out of the git folder: not named under it
+        paths = [found for path in paths for found in _matching(path, part, looks)]
+        if not paths or looks.over:
+            return None
+    for path in paths:
+        if os.path.isdir(path) and not os.path.islink(path):
+            inner = _written_inside(git, path, looks)
+            if inner is not None:
+                folder = "a .git folder" if path == git else "a folder under .git"
+                return (
+                    f"{folder} holding {inner}, which git does not write; git keeps .git out "
+                    "of the repository's files, so no reviewer of the repository sees it"
+                )
+        elif path != git and (run or not _gits_own(git, path)):
+            return f"a file under .git, {_UNSEEN}"
+    return None
+
+
+def _gits_own(git: Path, path: Path) -> bool:
+    """Whether ``path``, under the git folder ``git``, is one of git's own files by its
+    name (:data:`_GIT_OWN`) and by what git writes there (:func:`_git_dir.kind`)."""
+    parts = _below(os.fspath(git), os.fspath(path))
+    return _GIT_OWN.fullmatch("/".join(parts)) is not None and _git_dir.kind(parts) in (
+        "own",
+        "config",
+        "unread",
+    )
+
+
+def _written_inside(git: Path, folder: Path, looks: _Looks) -> str | None:
+    """The first file under ``folder`` that git does not write in its git folder ``git``
+    (:func:`_git_dir.kind` ``file``, ``hook`` or ``todo``), relative to ``git``'s parent;
+    the answer is kept for the scan (:attr:`_Budget.inside`)."""
+    budget = _BUDGET.get()
+    key = os.fspath(folder)
+    if budget is not None and key in budget.inside:
+        return budget.inside[key]
+    found = None
+    stack = [key]
+    while stack and found is None and not looks.over:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as listing:
+                entries = sorted(listing, key=lambda e: e.name)
+        except OSError:
             continue
-        if run or _GIT_OWN.fullmatch("/".join(parts[at + 1 :])) is None:
-            return True
-    return False
-
-
-def _word_before(text: str, at: int) -> str:
-    """The word before ``at`` on its line, without the quotes and brackets around it, read
-    from the last :data:`_WORD_REACH` characters (1.3.11; splitting the whole line for each
-    name was quadratic in a long line)."""
-    window = text[max(0, at - _WORD_REACH) : at]
-    words = window[window.rfind("\n") + 1 :].split()
-    return words[-1].strip("\"'`([{$") if words else ""
-
-
-_WORD_REACH = 256
+        looks.spend(1 + len(entries))
+        for entry in entries:
+            if _is_folder(entry) and not _is_link(entry):
+                stack.append(entry.path)
+            elif _git_dir.kind(_below(os.fspath(git), entry.path)) in ("file", "hook", "todo"):
+                found = os.path.relpath(entry.path, git.parent)
+                break
+    if budget is not None and not looks.over:
+        budget.inside[key] = found
+    return found
 
 
 def _pruned_in(relative: Path) -> str | None:
