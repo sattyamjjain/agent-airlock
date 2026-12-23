@@ -567,12 +567,24 @@ def _open_regular(path: Path, follow: bool = False) -> int:
     opened without blocking and judged by ``fstat`` on the descriptor itself, so a FIFO put
     in place of a file :func:`_kind_of` passed cannot block the scan; once known to be a
     regular file it blocks again. Without ``follow``, a link at ``path`` fails the open.
+    Since the second review ``path`` is looked up first and opened only when it is a
+    regular file, since opening a FIFO lets a writer waiting on it go on; a link the open
+    meets without ``follow`` (``ELOOP``) is a symlink.
 
     Raises:
-        _NotRegular: The opened file is not a regular file (the descriptor is closed).
-        OSError: ``path`` cannot be opened.
+        _NotRegular: ``path``, or the opened file, is not a regular file (the descriptor is
+            closed).
+        OSError: ``path`` cannot be looked up or opened.
     """
-    fd = os.open(path, _OPEN_FLAGS | (0 if follow else _NOFOLLOW))
+    kind = _kind_of(path, follow)
+    if kind is not None:
+        raise _NotRegular(kind)
+    try:
+        fd = os.open(path, _OPEN_FLAGS | (0 if follow else _NOFOLLOW))
+    except OSError as exc:
+        if exc.errno == errno.ELOOP and not follow and _NOFOLLOW:
+            raise _NotRegular(_SYMLINK) from exc
+        raise
     try:
         kind = _special(os.fstat(fd).st_mode)
         if kind is None and _NONBLOCK:
