@@ -44,14 +44,15 @@ escalation goes to the policy's approver; with none it is denied, since a permis
 prompt cannot ask again. Changed arguments (a masked secret) come back as
 ``updatedInput``. A request names no working directory: a relative path in it is read
 under this server's own, the session's directory, where Claude Code starts it (1.3.10).
-Since 1.3.11 a value holding ``://`` whose first part names no directory or link in this
-server's directory is refused wherever the path check would read it as a path if that first
-part were there, as a relative path no working directory was named for: the tool may open it
-beside such an entry in a directory this server cannot see (``xy://creds`` opens
-``xy:/creds``, and ``https://...`` opens ``https:/...``). A URL-named argument or key and an
-argument with the ``url`` role keep the 1.3.10 reading. A relative path with no ``://``, or
-one whose first part this server's directory holds (``./x``, ``xy:/creds``), is still read
-in this server's directory. Guard your own tools with ``@Airlock`` as well.
+Since 1.3.11 a value holding ``://`` after one token that is no scheme word (``x_y://``,
+``1x://``, ``sub/xy://``, a leading space), whose first part names no directory or link in
+this server's directory, is refused wherever the path check would read it as a path if that
+first part were there, as a relative path no working directory was named for: the tool may
+open it beside such an entry in a directory this server cannot see (``x_y://creds`` opens
+``x_y:/creds``). A scheme word (``xy://``, ``https://``) or prose before the ``://``, a
+URL-named argument or key and an argument with the ``url`` role keep the 1.3.10 reading. A
+relative path with no ``://``, or one whose first part this server's directory holds
+(``./x``, ``x_y:/creds``), is still read in this server's directory. Guard your own tools with ``@Airlock`` as well.
 """
 
 from __future__ import annotations
@@ -207,8 +208,9 @@ def _screened(
 
     # (1.3.10) a request names no working directory: Claude Code starts this server in the
     # session's directory, where its tools open relative paths. (1.3.11) That is this
-    # server's own choice, so a string holding ``://`` whose first part names nothing here
-    # is refused where it would be read as a path (``_base_dir.unplaceable``).
+    # server's own choice, so a string holding ``://`` after one token that is no scheme
+    # word, whose first part names nothing here, is refused where it would be read as a
+    # path (``_base_dir.unplaceable``).
     call = HookCall(
         tool=tool,
         arguments=tool_input,

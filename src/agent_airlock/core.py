@@ -1086,9 +1086,10 @@ def _url_place(item: ArgumentValue, role: str | None) -> bool:
 def _unplaced_reading(item: ArgumentValue, role: str | None, text: str) -> bool:
     """(1.3.11) Whether step 3 reads ``text``, which its 1.3.10 reading leaves as no path,
     as a path in a door that cannot see where the tool opens it: the text holds ``://``
-    after a first part that names nothing the door can look in
-    (``_base_dir.unplaceable``), outside a URL place (:func:`_url_place`), at a place where
-    it would be a path if that first part named an entry (``_base_dir.supposing_entries``).
+    after one token that is no scheme word (``x_y://``, ``sub/xy://``), whose first part
+    names nothing the door can look in (``_base_dir.unplaceable``), outside a URL place
+    (:func:`_url_place`), at a place where it would be a path if that first part named an
+    entry (``_base_dir.supposing_entries``).
     Step 3 then refuses it as relative (:meth:`Airlock._check_one_path`). ``free_text`` and
     ``command`` arguments hold none."""
     if role in ("free_text", "command") or _url_place(item, role) or not unplaceable(text):
@@ -1130,8 +1131,9 @@ def _path_and_text(item: ArgumentValue, role: str | None = None) -> tuple[str, s
     path-named key (``files={"x": ".env"}``). Since 1.3.10 a ``file:`` URI is any value
     some text a host reads it as is one (``_base_dir.file_uri_paths``), its path the first
     path it names. Since 1.3.11, in a door that cannot see where the tool opens a relative
-    path, a string holding ``://`` that the door cannot place is one wherever it would be
-    if its first part named an entry (:func:`_unplaced_reading`).
+    path, a string holding ``://`` after one token that is no scheme word, which the door
+    cannot place, is one wherever it would be if its first part named an entry
+    (:func:`_unplaced_reading`).
 
     Raises:
         UnreadableFileURI: A ``file:`` URI that names no single absolute path.
@@ -5870,8 +5872,9 @@ class Airlock:
         which names one absolute path is refused as unreadable (:meth:`_unreadable_path`)
         under a soft-blocking honeypot too.
 
-        (1.3.11) A path holding ``://`` whose first part names nothing the door can look in
-        (``_base_dir.unplaceable``), outside a URL place (:func:`_url_place`), is refused as
+        (1.3.11) A path holding ``://`` after one token that is no scheme word, whose first
+        part names nothing the door can look in (``_base_dir.unplaceable``), outside a URL
+        place (:func:`_url_place`), is refused as
         relative where the door chose its directory itself, as it is where the host named
         none: the tool opens it beside an entry of that name wherever it runs. A ``file:``
         URI's own text counts, as a tool that opens it as a path reads it."""

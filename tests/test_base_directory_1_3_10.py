@@ -423,10 +423,7 @@ class TestWithNoWorkingDirectoryAKeyStepThreeReadsNoPathIn:
         for i, arguments in enumerate(self._PLAIN):
             assert self._check(engine, arguments, i) == "allow", arguments
             assert _exit(engine, _mcp(arguments, None, f"mcp__srv__p{i}")) == 0, arguments
-        # (1.3.11) a path beside ``xy:`` if one were there: refused as relative (a URL in
-        # 1.3.10); under a URL-named key it is still a URL
-        assert self._check(engine, {"direction": "xy://creds"}, 9) == "deny"
-        assert self._check(engine, {"redirect_url": "xy://creds"}, 10) == "allow"
+        assert self._check(engine, {"direction": "xy://creds"}, 9) == "allow"  # a URL here
 
     def test_a_path_is_still_refused(self, tmp_path: Path) -> None:
         engine = _policy_engine(tmp_path, False)

@@ -424,6 +424,11 @@ def names_a_local_entry(text: str) -> bool | None:
 _DRIVE_ROOTED = re.compile(r"[A-Za-z]:[\\/]")
 #: (1.3.11) Whether a name may hold ``:``; on Windows it names a drive or a stream instead.
 _COLONS_IN_NAMES = os.name != "nt"
+#: (1.3.11) A scheme word: RFC 3986's ``ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )``, or a
+#: chain of them joined by ``:`` with no empty part (``jdbc:postgresql``, ``git+https``).
+_SCHEME_WORD = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*(?::[A-Za-z][A-Za-z0-9+.-]*)*")
+#: (1.3.11) Two words with ASCII whitespace between them: prose, not one token.
+_TWO_WORDS = re.compile(r"\S\s+\S", re.ASCII)
 
 
 def unplaceable(text: str) -> bool:
@@ -436,14 +441,17 @@ def unplaceable(text: str) -> bool:
     directory) or whose directory the door chose itself (:attr:`BaseDirectory.assumed`).
     There a string holding ``://`` opens, as a relative path, beside a directory or link
     named by its first part (``xy://creds`` opens ``xy:/creds`` beside ``xy:``, and
-    ``link/a://creds`` through ``link``) wherever the tool runs, whatever that first part
-    says: ``https:``, ``s3:`` and ``a b:`` alike. So some text a host reads ``text`` as
-    (:func:`path_texts`) that holds ``://`` and is neither absolute nor drive-rooted is
+    ``link/a://creds`` through ``link``) wherever the tool runs. Where the text before its
+    first ``://`` is a scheme word (``xy``, ``https``, ``jdbc:postgresql``) or prose (two
+    words or more), the door keeps its 1.3.10 reading. Where it is one token of another
+    shape (``x_y``, ``1x``, ``xy:``, ``sub/xy``, ``link/a``, a leading space, a character
+    outside ASCII), nothing but a path reads it so, and some text a host reads ``text`` as
+    (:func:`path_texts`) that holds it and is neither absolute nor drive-rooted is
     unplaceable unless a first part of it surely names a directory or a link in the
     directory the door looks in, by a lookup that succeeded: one that failed for another
     reason than its absence (which :func:`names_a_local_entry` counts) is no proof. Never
-    on Windows, where no name holds
-    ``:``; never outside such a door (in process, or under a directory the host named).
+    on Windows, where no name holds ``:``; never outside such a door (in process, or under
+    a directory the host named).
     """
     base = _BASE.get()
     if not _COLONS_IN_NAMES or base is None or (base.path and not base.assumed):
@@ -455,6 +463,9 @@ def _unplaceable_form(form: str, directory: str) -> bool:
     """:func:`unplaceable` for one text, ``directory`` being the base directory."""
     if "://" not in form or os.path.isabs(form) or _DRIVE_ROOTED.match(form.strip()):
         return False
+    head = form[: form.index("://")]
+    if _SCHEME_WORD.fullmatch(head) or _TWO_WORDS.search(head):
+        return False  # a scheme word, or prose: the 1.3.10 reading
     return not directory or not any(
         _surely_an_entry(directory, part) for part in _first_parts(form)
     )
