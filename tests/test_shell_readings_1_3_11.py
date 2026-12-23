@@ -227,3 +227,130 @@ class TestCost:
         large = " ".join(f"echo {i} {NL}" for i in range(2000)) + " true"
         ratio = self._best_of(large) / max(self._best_of(small), 1e-6)
         assert ratio < (16 if coverage_active() else 10), ratio
+
+
+# ------------------------------------------------------------------ program-naming variables
+
+_TOOLS = ShellCommandPolicy(
+    allow=tuple(
+        f"{tool} *"
+        for tool in [
+            "gh",
+            "glab",
+            "aws",
+            "bat",
+            "git",
+            "kubectl",
+            "svn",
+            "hg",
+            "cvs",
+            "tig",
+            "jj",
+            "sudo",
+            "brew",
+            "borg",
+            "restic",
+            "rclone",
+        ]
+    ),
+    default="deny",
+)
+_NAMED = [
+    ("GH_PAGER", "gh pr view 1"),
+    ("GH_EDITOR", "gh pr create"),
+    ("GH_BROWSER", "gh pr view 1 -w"),
+    ("GLAB_PAGER", "glab mr view 1"),
+    ("GLAB_EDITOR", "glab mr create"),
+    ("GLAB_BROWSER", "glab mr view 1 -w"),
+    ("AWS_PAGER", "aws s3 ls"),
+    ("BAT_PAGER", "bat --paging=always x"),
+    ("DELTA_PAGER", "git diff"),
+    ("KUBE_EDITOR", "kubectl edit deploy x"),
+    ("SVN_EDITOR", "svn commit"),
+    ("SVN_SSH", "svn update"),
+    ("HGEDITOR", "hg commit"),
+    ("HGMERGE", "hg merge"),
+    ("CVSEDITOR", "cvs commit"),
+    ("TIG_EDITOR", "tig"),
+    ("JJ_EDITOR", "jj describe"),
+    ("SUDO_EDITOR", "sudo -e /tmp/x"),
+    ("SUDO_ASKPASS", "sudo -A true"),
+    ("HOMEBREW_EDITOR", "brew edit x"),
+    ("HOMEBREW_BROWSER", "brew home x"),
+    ("HOMEBREW_GIT_PATH", "brew update"),
+    ("HOMEBREW_CURL_PATH", "brew fetch x"),
+    ("BORG_RSH", "borg list ssh://h/r"),
+    ("BORG_PASSCOMMAND", "borg list r"),
+    ("RESTIC_PASSWORD_COMMAND", "restic snapshots"),
+    ("RCLONE_PASSWORD_COMMAND", "rclone ls r:"),
+]
+
+
+class TestProgramNamingVariables:
+    """A tool's own pager, editor, browser, ssh command or password command is followed to
+    the program it names, as ``PAGER`` is: in front of the command, through ``env`` and
+    through ``export``, and judged by its own rules."""
+
+    @pytest.mark.parametrize(("name", "command"), _NAMED, ids=[n for n, _ in _NAMED])
+    @pytest.mark.parametrize("form", ["prefix", "env", "export"])
+    def test_a_shell_it_names_is_refused(self, name: str, command: str, form: str) -> None:
+        line = {
+            "prefix": f"{name}=sh {command}",
+            "env": f"env {name}=sh {command}",
+            "export": f"export {name}=sh; {command}",
+        }[form]
+        policy = _TOOLS if form != "export" else ShellCommandPolicy(default="allow")
+        _denied(policy, line, "unanalyzable")
+
+    def test_a_harmless_value_is_judged_by_its_own_rules(self) -> None:
+        decision = _TOOLS.decide("GH_PAGER=cat gh pr view 1")
+        assert (decision.verdict, decision.rule) == ("deny", "default"), decision
+        with_cat = ShellCommandPolicy(allow=("gh *", "cat"), default="deny")
+        assert with_cat.decide("GH_PAGER=cat gh pr view 1").verdict == "allow"
+
+    @pytest.mark.parametrize(
+        "command", ["GH_PAGER= gh pr view 1", 'AWS_PAGER="" aws s3 ls', "gh pr view 1"]
+    )
+    def test_an_empty_value_turns_paging_off(self, command: str) -> None:
+        assert _TOOLS.decide(command).verdict == "allow", command
+
+    def test_kubectl_edit_runs_its_editor_in_shell(self) -> None:
+        _denied(_TOOLS, "SHELL=/tmp/x kubectl edit deploy x", "unanalyzable")
+
+
+class TestAProgramAToolRunsWithoutAShell:
+    """Borg splits ``BORG_PASSCOMMAND`` with shlex and runs it without a shell: its value is
+    read as that argv, where ``#`` starts no comment, and as a line too."""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "BORG_PASSCOMMAND='true # touch m' borg list r",
+            "env BORG_PASSCOMMAND='true # touch m' borg list r",
+            "export BORG_PASSCOMMAND='true # touch m'; borg list r",
+        ],
+    )
+    def test_its_words_are_read_as_borg_splits_them(self, command: str) -> None:
+        _denied(NO_TOUCH, command, "touch")
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            # shlex ends a word at no closing quote, and at a backslash with nothing after it,
+            # which the shell reads as a backslash
+            "BORG_PASSCOMMAND='pass show \"x' borg list r",
+            "BORG_PASSCOMMAND='true x\\' borg list r",
+        ],
+    )
+    def test_a_value_shlex_cannot_split_is_refused(self, command: str) -> None:
+        _denied(NO_TOUCH, command, "unanalyzable")
+
+    def test_an_ordinary_value_is_judged_by_its_own_rules(self) -> None:
+        listed = ShellCommandPolicy(allow=("borg *", "pass *"), default="deny")
+        assert listed.decide("BORG_PASSCOMMAND='pass show borg' borg list r").verdict == "allow"
+        _denied(listed, "BORG_PASSCOMMAND='pass show borg; id' borg list r", "default")
+
+    def test_lxc_exec_runs_the_program_it_names(self) -> None:
+        # lxc exec runs its command directly with exec: one quoted word is one program name
+        assert NO_TOUCH.decide("lxc exec c -- 'touch m'").verdict == "allow"
+        _denied(NO_TOUCH, "lxc exec c -- touch m", "touch")
