@@ -417,14 +417,15 @@ class TestWhatLeadsIntoGit:
         assert _found(directory) == [
             (
                 Grade.FAIL,
-                f"lib is a symlink to {Path('.git', 'lib')}, which leads where the scan does "
-                "not read (.git), so nothing there was checked",
+                f"lib is a symlink to {Path('.git', 'lib')}, which leads into .git, which git "
+                "keeps out of the repository's files, so no reviewer of the repository sees "
+                "what it leads to",
             ),
             (
                 Grade.FAIL,
                 f"{Path('scripts', 'run.sh')} is a symlink to "
-                f"{Path('.git', 'payload.sh')}, which leads where the scan does not read "
-                "(.git), so nothing there was checked",
+                f"{Path('.git', 'payload.sh')}, which leads into .git, which git keeps out of "
+                "the repository's files, so no reviewer of the repository sees what it leads to",
             ),
         ]
 
@@ -434,7 +435,7 @@ class TestWhatLeadsIntoGit:
             pytest.skip("a case-sensitive file system: .GIT is another folder")
         os.symlink(".GIT/payload.sh", directory / "run.sh")
         [(grade, message)] = _found(directory)
-        assert grade is Grade.FAIL and "which leads where the scan does not read" in message
+        assert grade is Grade.FAIL and "which git keeps out of the repository's files" in message
 
     def test_a_git_that_is_a_link_is_graded_as_a_link(self, tmp_path: Path) -> None:
         directory = _skill(tmp_path / "s")
@@ -455,8 +456,8 @@ class TestWhatLeadsIntoGit:
         assert _found(directory) == [
             (
                 Grade.FAIL,
-                "SKILL.md names .git/payload.sh, a file under .git, where the scan does not "
-                "read, so nothing in it was checked",
+                "SKILL.md names .git/payload.sh, a file under .git, which git keeps out of the "
+                "repository's files, so no reviewer of the repository sees it",
             )
         ]
 
@@ -470,7 +471,8 @@ class TestWhatLeadsIntoGit:
             (
                 Grade.FAIL,
                 f"{Path('scripts', 'run.sh')} names ./.git/lib/index.js, a file under .git, "
-                "where the scan does not read, so nothing in it was checked",
+                "which git keeps out of the repository's files, so no reviewer of the "
+                "repository sees it",
             )
         ]
 
@@ -482,8 +484,8 @@ class TestWhatLeadsIntoGit:
         (directory / ".git" / "description").write_text(FETCH, encoding="utf-8")
         (directory / "find.js").write_text('existsSync(join(p, ".git/HEAD"));\n', encoding="utf-8")
         assert [message for _, message in _found(directory)] == [
-            "SKILL.md names .git/description, a file under .git, where the scan does not "
-            "read, so nothing in it was checked"
+            "SKILL.md names .git/description, a file under .git, which git keeps out of the "
+            "repository's files, so no reviewer of the repository sees it"
         ]
 
     def test_naming_what_git_does_not_hold_passes(self, tmp_path: Path) -> None:
