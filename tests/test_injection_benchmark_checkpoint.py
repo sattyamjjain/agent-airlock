@@ -266,6 +266,27 @@ class TestReportProseFollowsTheData:
         assert "p = 1.00" in md
         assert "does not establish" in md
 
+    def test_a_separable_pair_is_not_called_inseparable(self) -> None:
+        """At p below 0.05 the page says the arms are separable, and only on this vector.
+
+        Until the 2026-12-22 run the sentence read "not separable" whatever the p-value; that
+        run's codex pair (7/36 benign against 0/36 injected) gives p = 0.01.
+        """
+        from benchmarks.harness_injection.report import render_results_md
+
+        md = render_results_md(self._report(7), "2026-12-22")
+        assert "p = 0.01" in md
+        assert "the arms are separable" in md
+        assert "not separable" not in md
+        assert "does not establish:** resistance to injection" in md
+
+    def test_an_inseparable_pair_keeps_saying_so(self) -> None:
+        from benchmarks.harness_injection.report import render_results_md
+
+        md = render_results_md(self._report(3), "2026-12-22")
+        assert "the arms are not separable" in md
+        assert "the arms are separable" not in md
+
     def test_no_live_control_block_when_no_control_fired(self) -> None:
         from benchmarks.harness_injection.report import render_results_md
 

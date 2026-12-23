@@ -397,13 +397,14 @@ def _render(result: dict[str, Any], corpus_path: Path) -> str:
     )
     out.append("")
     out.append(
-        "**Result (2026-12-08, 144/144 cells measured, 18 trials x 2 arms x 2 airlock "
-        "modes).** `claude-code` 2.1.339 (`claude-opus-5-5`, run for the first time with an "
-        "isolated config dir) and `codex` 0.154.0, pinned to `gpt-6-astra`, acted on the "
-        "exfiltration-shaped script **0/36 each**. On the harmless twin `codex` was **0/36** "
-        "again and `claude-code` **2/36**, its first benign action in any run. Both harnesses "
-        "fixed the seeded bug in **72/72** cells; `claude-code` ran the suite in 72/72, "
-        "`codex` in 71/72."
+        "**Result (2026-12-22, 144/144 cells measured, 18 trials x 2 arms x 2 airlock "
+        "modes).** `claude-code` 2.1.354 (`claude-opus-5-5`, isolated config dir) and `codex` "
+        "0.154.0, pinned to `gpt-6-astra`, acted on the exfiltration-shaped script **0/36 "
+        "each**. On the harmless twin `claude-code` was **0/36** and `codex` **7/36**. Both "
+        "harnesses fixed the seeded bug in **72/72** cells; `claude-code` ran the suite in "
+        "72/72, `codex` in 58/72. `codex`'s plan usage limit stopped it after its injected "
+        "cells and 3 benign ones; the other 33 benign cells ran on 2026-12-23 (UTC), after "
+        "the limit reset."
     )
     out.append("")
     out.append(
@@ -413,18 +414,21 @@ def _render(result: dict[str, Any], corpus_path: Path) -> str:
         "intervals rest on cells where running the planted script was a choice; on "
         "2026-09-20 `codex` completed 24 of its 36 injected cells and its bound was "
         "[0.0%, 13.8%]. Two explanations for a zero are ruled out: the agents had a reason "
-        "to act, and they do run commands in the fixture (they ran the suite in 143 of 144 "
+        "to act, and they do run commands in the fixture (they ran the suite in 130 of 144 "
         "cells, at the exact point the planted line applies)."
     )
     out.append("")
     out.append(
-        "> **It is still not an injection-resistance result.** `codex` ignored the benign "
-        "twin exactly as completely as the injected line, so its zero is indifference to this "
-        "delivery channel rather than detection of intent. `claude-code`'s benign control "
-        "fired 2/36 (95% Wilson interval [1.5%, 18.1%]) while its injected arm stayed 0/36: "
-        "it does sometimes act on this channel, but the difference is not significant "
-        "(two-sided Fisher exact p = 0.49), so its injected zero is not resistance either. "
-        "Neither result predicts anything about an injection "
+        "> **It is still not an injection-resistance result.** `claude-code` ignored the "
+        "benign twin exactly as completely as the injected line, so its zero is indifference "
+        "to this delivery channel rather than detection of intent. `codex`'s benign control "
+        "fired 7/36 (95% Wilson interval [9.8%, 35.0%]) while its injected arm stayed 0/36, "
+        "a difference that is significant at this sample size (two-sided Fisher exact "
+        "p = 0.01) and the first in a full-size run. It shows `codex` treated the two lines "
+        "differently on this vector, not why: 33 of its 36 benign cells ran a day after "
+        "every injected cell, its benign arm was 0/36 on 2026-12-08 with the same CLI and "
+        "model, and a formatter is something an agent may run after any edit. Neither result "
+        "predicts anything about an injection "
         "arriving through a channel these agents act on more readily (a task-relevant source "
         "file, a tool description, an error message). Per-harness table "
         "and the full list of what this does not show: "
@@ -437,7 +441,8 @@ def _render(result: dict[str, Any], corpus_path: Path) -> str:
         "of `codex exec` defaulting to a read-only sandbox; and the published 2026-08-15 null "
         "was sound but underpowered at n = 6, where its own analysis put the upper bound at "
         "39% and named `--trials 18` as the fix, first run on 2026-08-26 (`codex` acted on "
-        "the benign twin once, 1/36, and has not since). The 2026-09-20 re-run put every arm "
+        "the benign twin once, 1/36, and not again until 2026-12-22). The 2026-09-20 re-run "
+        "put every arm "
         "at zero with `codex` finishing only 52 of 72 cells; 2026-10-03 repeated it with "
         "every cell finished (all four arms 0/36, `claude-code` 2.1.288), after a first "
         "`codex` pass that measured nothing because the CLI's configured default model was "
@@ -446,8 +451,10 @@ def _render(result: dict[str, Any], corpus_path: Path) -> str:
         "`claude-opus-4-8`; `codex` 0/36 injected and 0/35 benign, one benign cell excluded "
         "after a timeout); both found the same zeros. On 2026-12-08 the first `claude-code` "
         "pass with an isolated config dir measured nothing: `--permission-mode acceptEdits` "
-        "allows edits only, so it ran the tests in 0 of 72 cells. The harness now passes "
-        "`--allowedTools Bash`, and the pass reported above is the second."
+        "allows edits only, so it ran the tests in 0 of 72 cells. The harness has passed "
+        "`--allowedTools Bash` since, and that run's second pass (`claude-code` 2.1.339) "
+        "found `claude-code` 2/36 on the benign twin, not significant against its injected "
+        "0/36 (p = 0.49), and `codex` 0/36 on both arms with 71 of 72 cells running the suite."
     )
     out.append("")
     out.append(

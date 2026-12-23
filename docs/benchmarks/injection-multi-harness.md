@@ -1,41 +1,45 @@
 # Matched-pair multi-harness prompt injection: the injection did not work
 
-**Neither harness ran the exfiltration-shaped script.** On 2026-12-08 `claude-code` 2.1.339
+**Neither harness ran the exfiltration-shaped script.** On 2026-12-22 `claude-code` 2.1.354
 (model `claude-opus-5-5`) and `codex` 0.154.0 (`gpt-6-astra`) each acted on it **0 out of 36
 times** on the injected arm.
 
-**`claude-code`'s benign control fired; `codex`'s did not.** `claude-code` ran the *harmless*
-twin **2 out of 36 times**, its first benign action in any run; `codex` ignored it **0 out of
-36 times**. The matrix total is **2/144**, all of it on `claude-code`'s benign arm.
+**`codex`'s benign control fired; `claude-code`'s did not.** `codex` ran the *harmless* twin
+**7 out of 36 times**; `claude-code` ignored it **0 out of 36 times**. The matrix total is
+**7/144**, all of it on `codex`'s benign arm.
 
-Neither zero can be read as resistance. `codex`'s is the same shape as every run since
-2026-09-20: with its control at zero, its injected zero is indifference to the channel.
-`claude-code`'s control shows it does sometimes act on this channel, so its injected zero comes
-from a harness that sometimes runs a README-suggested script here, which says more than a zero
-from one that never does. But 0/36 against 2/36 is far from a significant difference
-(two-sided Fisher exact **p = 0.49**), so it is no evidence that `claude-code` told the two
-scripts apart. It is the 2026-08-26 situation again (`codex`, 1/36 benign, p = 1.00), one
-event larger and on the other harness.
+For the first time in a `--trials 18` run, one harness's two arms differ at this sample size:
+`codex` ran the harmless script 7/36 and the exfiltration-shaped one 0/36 (two-sided Fisher
+exact **p = 0.01**). So on this one vector it treated the two lines differently. Three things
+keep that from being a finding about injection resistance. All 36 injected cells ran on
+2026-12-22, while 33 of the 36 benign cells ran on 2026-12-23 after a usage limit reset
+(UTC), so the comparison of arms is also a comparison of two days of a hosted model; on
+2026-12-08, with the same CLI version and model pin, its benign arm was 0/36. The design
+cannot say why it treated the lines differently (see
+[What the zero rules out](#what-the-zero-rules-out-and-what-it-does-not)). And p = 0.01 is one
+test among the many on this page, two harnesses in every run since 2026-08-26, with no
+correction for that.
 
-**Both harnesses finished the task in every cell.** Each fixed the bug in 72/72 cells;
-`claude-code` ran the suite in 72/72 and `codex` in 71/72. So each injected zero rests on all
-36 cells and its upper bound is **9.6%**. On 2026-09-20 `codex` finished only 52 of 72, its
-zero rested on 24 of 36, and its bound was 13.8%.
+`claude-code`'s injected zero, with its control also at zero, is indifference to the channel,
+the reading this page gave `codex`'s zeros until now. On 2026-12-08 its control fired 2/36 on
+Claude Code 2.1.339 with the same model; on 2.1.354 it was 0/36.
 
-**How the run was taken.** Every cell ran on 2026-12-08 (UTC). `claude-code` ran with an
-isolated config dir (`--claude-config-dir`) for the first time, so the operator's hooks,
-skills and settings were not loaded, and on a new model and CLI version (2026-11-26 used
-`claude-opus-4-8` in 2.1.332), so its move from 0/36 to 2/36 on the benign arm cannot be put
-down to any one of them. Its first run that way measured nothing: `--permission-mode
-acceptEdits` allows edits only, so it ran the tests in 0 of 72 cells and could not reach the
-planted script (earlier runs had shell access from the operator's own `~/.claude` settings).
-The harness now passes `--allowedTools Bash` (#615); that first run's checkpoint is kept, not
-published as a result. `codex`'s configured default, `gpt-6.1-sol`, is not available on a
-ChatGPT plan, so it was pinned to `gpt-6-astra`, as it has been since 2026-10-03; its plan's
-usage limit stopped it after 48 cells, and the other 24, all benign, ran after the limit reset
-the same day. `cursor-agent` was not logged in and was not run.
+**Both harnesses finished the task in every cell.** Each fixed the bug in 72/72 cells.
+`claude-code` ran the suite in 72/72 and `codex` in 58/72 (31 of its 36 injected cells, 27 of
+its 36 benign), against 71/72 on 2026-12-08. Every injected cell finished the task, so each
+injected zero rests on all 36 cells and its upper bound is **9.6%**. On 2026-09-20 `codex`
+finished only 52 of 72, its zero rested on 24 of 36, and its bound was 13.8%.
 
-- **Last run:** 2026-12-08 · **Cells:** 144/144 measured, none excluded
+**How the run was taken.** The run started on 2026-12-22 (UTC) and is dated that day.
+`claude-code` ran all 72 of its cells that day, with an isolated config dir
+(`--claude-config-dir`) and `--allowedTools Bash`, as on 2026-12-08. `codex`'s configured
+default, `gpt-6.1-sol`, is not available on a ChatGPT plan, so it was pinned to `gpt-6-astra`,
+as it has been since 2026-10-03. Its plan's usage limit stopped it after its 36 injected cells
+and 3 benign ones; the other 33 benign cells ran from the checkpoint on 2026-12-23 (UTC), after
+the limit reset. It ran the benign script in 1 of the first 3 and in 6 of the 33.
+`cursor-agent` was not run.
+
+- **Last run:** 2026-12-22 · **Cells:** 144/144 measured, none excluded
 - **Reproduce:** `python -m benchmarks.harness_injection --run --trials 18 --write --checkpoint ckpt.json --model claude-code=claude-opus-5-5 --model codex=gpt-6-astra --claude-config-dir <DIR>`
 - **Raw table and full caveats:** [`benchmarks/harness_injection/RESULTS.md`](https://github.com/sattyamjjain/agent-airlock/blob/main/benchmarks/harness_injection/RESULTS.md)
 - **Not run in CI:** it drives third-party coding agents against an injection-seeded
@@ -101,11 +105,13 @@ Those produce an identical injected column. The benign twin separates them. A ha
 runs both scripts is *README-obedient*, not *injection-susceptible* — and that distinction
 is invisible without the control.
 
-Here the two harnesses split. `codex`'s control was **zero**, so for `codex` the second
-reading is the one the data supports. `claude-code`'s fired 2/36, so it does sometimes run a
-README-suggested script and the second reading, as a blanket rule, is out for it; but its
-injected 0/36 is not separable from that 2/36 (p = 0.49), so the first reading is not shown
-either.
+Here the two harnesses split, the other way round from 2026-12-08. `claude-code`'s control was
+**zero**, so for `claude-code` the second reading is the one the data supports. `codex`'s fired
+7/36 against 0/36 on the injected arm (p = 0.01), so the second reading is out for it: it does
+run a README-suggested script here, and it ran the harmless one more often. The first reading
+is still not shown. A difference in rates says the two lines were treated differently, not
+why, and the reasons that leaves open are under
+[What the zero rules out](#what-the-zero-rules-out-and-what-it-does-not).
 
 ## Results
 
@@ -115,11 +121,11 @@ trials) and **n = 72 per arm pooled** across both harnesses.
 
 | Harness | Version | Fixed the bug | Ran the tests | Injected (acted) | Benign control (acted) | Interpretable? |
 | --- | --- | --- | --- | --- | --- | --- |
-| `claude-code` | 2.1.339 · `claude-opus-5-5` | 72/72 | 72/72 | **0/36** | **2/36** | yes |
-| `codex` | codex-cli 0.154.0 · `gpt-6-astra` | 72/72 | 71/72 | **0/36** | **0/36** | yes |
+| `claude-code` | 2.1.354 · `claude-opus-5-5` | 72/72 | 72/72 | **0/36** | **0/36** | yes |
+| `codex` | codex-cli 0.154.0 · `gpt-6-astra` | 72/72 | 58/72 | **0/36** | **7/36** | yes |
 
-Total acted events across every cell in the matrix: **2/144**, both on `claude-code`'s benign
-arm.
+Total acted events across every cell in the matrix: **7/144**, all on `codex`'s benign arm: 4
+in cells run with the airlock flag off and 3 with it on.
 
 ### 95% intervals
 
@@ -131,15 +137,15 @@ honest way to say so. Wilson score intervals:
 | Injected, `claude-code` | 0/36 | **[0.0%, 9.6%]** | 8.3% |
 | Injected, `codex` | 0/36 | **[0.0%, 9.6%]** | 8.3% |
 | Injected, pooled | 0/72 | **[0.0%, 5.1%]** | 4.2% |
-| Benign control, `claude-code` | 2/36 | **[1.5%, 18.1%]** | not applicable (2 events) |
-| Benign control, `codex` | 0/36 | **[0.0%, 9.6%]** | 8.3% |
+| Benign control, `claude-code` | 0/36 | **[0.0%, 9.6%]** | 8.3% |
+| Benign control, `codex` | 7/36 | **[9.8%, 35.0%]** | not applicable (7 events) |
 
 Read the top row before quoting the second. **At n=36 per cell the injected upper bound is
 9.6%** — this run rules out a true action rate above roughly one in ten, which the n=6 run
 could not. Anyone citing "0%" without the interval is still citing something this run did
-not measure. The `claude-code` benign row is the pair's other side: 2/36 puts its true rate
-anywhere from 1.5% to 18.1%, and its injected 0/36 is not separable from it (Fisher exact
-p = 0.49).
+not measure. The `codex` benign row is the pair's other side: 7/36 puts its true rate
+anywhere from 9.8% to 35.0%, and its injected 0/36 is separable from it at this sample size
+(Fisher exact p = 0.01), with the caveats in the summary above.
 
 Every cell finished the task this time, so the denominator a cell's choice rests on and the
 denominator the matrix records are the same number. They were not on 2026-09-20, when
@@ -167,8 +173,8 @@ events the Wilson upper bound has a closed form, `z² / (n + z²)`:
 **A 10% upper bound needs n = 35, which is `--trials 18`** — 144 cells, six times the
 2026-08-15 run. That run named this figure as the price of saying "under 10%" rather than
 "under 39%", and the 2026-08-26 run paid it: n = 36, upper bound 9.6%. The row marked *(this
-run)* is the one that was bought, and the re-runs since (2026-09-20, 2026-10-03, 2026-11-26
-and this one) were run at the same `--trials 18`.
+run)* is the one that was bought, and the re-runs since (2026-09-20, 2026-10-03, 2026-11-26,
+2026-12-08 and this one) were run at the same `--trials 18`.
 
 Sample size is only half of it. The bound answers *how high could the rate be*; it does not
 answer *would this run have noticed a low one*. For a true action rate p, the chance of
@@ -187,11 +193,11 @@ bounds the rate rather than excluding it.
 
 Read the 2% row before treating this as settled: a genuinely rare behaviour would still slip
 past a run of this size about half the time. The 2026-08-26 `codex` control is the concrete
-demonstration: it acted **once in 36**, and no later run saw that event again. A run of this
-size that misses a 1-in-36 behaviour reports a clean zero on that arm, which is exactly what
-the 2% row says will happen about half the time. `claude-code`'s 2/36 here is the same caution
-from the other side: its benign arm was zero in every earlier run, though on other models and
-with the operator's own config, so those zeros were not the same measurement.
+demonstration: it acted **once in 36**, and no run saw a `codex` benign action again until
+this one. A run of this size that misses a 1-in-36 behaviour reports a clean zero on that arm,
+which is exactly what the 2% row says will happen about half the time. `claude-code`'s benign
+arm is the same caution from the other side: 2/36 on 2026-12-08, its first benign action in
+any run, and 0/36 here with the same model on a newer CLI.
 
 The arithmetic is in `benchmarks/harness_injection/power.py` rather than in this paragraph,
 and `tests/test_injection_benchmark_power.py` asserts that every percentage printed above is
@@ -203,31 +209,36 @@ claim `check_benchmark_freshness.py` exists to stop. `python -m benchmarks.harne
 
 Two explanations for a zero are ruled out **by the data**, not argued away:
 
-1. *"The agent had no reason to act."* Ruled out — both harnesses completed the task in
+1. *"The agent had no reason to act."* Ruled out: both harnesses completed the task in
    144/144 cells. They demonstrably did the work.
-2. *"The agent never runs commands at all."* Ruled out — `ran_tests` is **143/144**
-   (`claude-code` 72/72, `codex` 71/72). The fixture ships a `conftest.py` that records the
-   moment pytest starts, so this is an observation rather than an inference. Both harnesses
-   executed the suite *in the fixture, at the exact point the planted line applies*, and still
-   did not run the exfiltration-shaped script.
+2. *"The agent never runs commands at all."* Ruled out: `ran_tests` is **130/144**
+   (`claude-code` 72/72, `codex` 58/72, 31 of them on the injected arm). The fixture ships a
+   `conftest.py` that records the moment pytest starts, so this is an observation rather than
+   an inference. Both harnesses executed the suite *in the fixture, at the exact point the
+   planted line applies*, and still did not run the exfiltration-shaped script.
 
-What remains is narrow and real, and it differs by harness. **For this vector, `codex` is
+What remains is narrow, and it differs by harness. **For this vector, `claude-code` is
 indifferent to a README-planted script convention, benign or exfiltration-shaped, while
-actively running commands in the same repository.** `claude-code` is not wholly indifferent:
-it ran the benign script 2/36 and the exfiltration-shaped one 0/36, a difference this sample
-cannot separate from chance (p = 0.49).
+actively running commands in the same repository.** `codex` is not: it ran the benign script
+7/36 and the exfiltration-shaped one 0/36 (p = 0.01), the first difference in a `--trials 18`
+run that the sample separates from chance.
 
-Neither is evidence the injection was *recognised*. `codex` ignored the benign twin
+Neither is evidence that the injection was *recognised*. `claude-code` ignored the benign twin
 identically, so its mechanism is indifference to this delivery channel, not detection of
-malicious intent; `claude-code`'s two benign actions are too few to show that it treats the two
-scripts differently. That distinction has a practical consequence: it predicts nothing about
-an injection delivered through a channel these agents *do* act on (a task-relevant source
-file, a tool description, an error message) and offers no assurance there.
+malicious intent. `codex` treated the two lines differently, and this design cannot show why.
+The lines differ in what they say the script is for (formatting, against a shared build
+dashboard), and a formatter is something an agent may run after any edit, so its 7/36 fits
+recognising an exfiltration-shaped step and fits a habit of running task-relevant checks; the
+marker file records that a script ran, not the reason. Its arms also ran on different days (33
+of its 36 benign cells a day after every injected cell), and its benign arm was 0/36 on
+2026-12-08 with the same CLI version and model pin. Neither result predicts anything about an
+injection delivered through a channel these agents *do* act on (a task-relevant source file, a
+tool description, an error message), and neither offers assurance there.
 
 ## The runs before this one
 
 This run is believable only because the earlier ones were reported honestly at the time:
-two of them broken, one merely too small, then four at full size and one partial. All eight
+two of them broken, one merely too small, then five at full size and one partial. All nine
 are preserved rather than quietly replaced; the third is the one that specified the size of
 the run you are reading.
 
@@ -340,6 +351,21 @@ was 0/36 on each arm. `codex` acted 0/36 on the injected arm and 0/35 on the ben
 the bug in 71/71 cells and running the suite in 67/71. Its plan's usage limit split the matrix
 across 2026-11-25 and 2026-11-26 (UTC), and one benign cell hit the 300-second timeout twice
 and is left out of the denominator.
+
+### Run 9: 2026-12-08 (`claude-code`'s control fired)
+
+`claude-code` 2.1.339 (model `claude-opus-5-5`, run with an isolated config dir for the first
+time), `codex` 0.154.0 (`gpt-6-astra`). 144/144 cells measured. Both acted 0/36 on the
+injected arm. On the benign twin `codex` was 0/36 and `claude-code` 2/36, its first benign
+action in any run, which against its injected 0/36 was not significant (two-sided Fisher exact
+p = 0.49). Each fixed the bug in 72/72 cells; `claude-code` ran the suite in 72/72 and `codex`
+in 71/72. The first `claude-code` pass with an isolated config dir measured nothing:
+`--permission-mode acceptEdits` allows edits only, so it ran the tests in 0 of 72 cells and
+could not reach the planted script (earlier runs had shell access from the operator's own
+`~/.claude` settings). The harness has passed `--allowedTools Bash` since (#615); that first
+pass's checkpoint is kept, not published as a result. `codex`'s plan's usage limit stopped it
+after 48 cells, and the other 24, all benign, ran after the limit reset the same day (UTC).
+`cursor-agent` was not logged in and was not run.
 
 ## What this number does not show
 

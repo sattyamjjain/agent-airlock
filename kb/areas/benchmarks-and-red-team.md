@@ -82,12 +82,14 @@ day before.
 Row dates as of 2026-12-12 (recount with `python3 scripts/check_benchmark_freshness.py
 --release`): block-rate and sandbox parity 2026-12-05, so releases are refused from
 2027-01-05; ToolPrivBench, AgentDojo, MCPTox, the gateway row, MCP conformance and the
-overhead row 2026-12-06, refused from 2027-01-06; the harness row 2026-12-08, refused from
-2027-01-08. Pinned issue #630 tracks every dated re-run.
+overhead row 2026-12-06, refused from 2027-01-06; the harness row 2026-12-22, refused from
+2027-01-22 ([why it ran in December](../decisions/2026-12-22-harness-rerun-in-december.md)).
+Pinned issue #630 tracks every dated re-run.
 
 - A `bench:` PR with fresh results resets that row's 30-day clock.
 - Rows are not re-run early only to move a date
-  ([why](../decisions/2026-12-09-harness-rerun-early-january.md)).
+  ([why](../decisions/2026-12-09-harness-rerun-early-january.md)); the 2026-12-22 harness
+  run was Sattyam's own call.
 - Re-run rows only after the work in flight has merged, so the numbers measure the code
   that ships.
 
@@ -220,7 +222,10 @@ before). The oracle reads a refusal from `.allowed` or a verdict starting `deny`
 - Moving any benchmark date without a real run is the one thing never allowed. If a row
   cannot be re-run before a release, the release waits or the row leaves the README.
 - The harness row and any paid run spend Sattyam's quota or credit: ask him first. The
-  harness re-run is due in the first days of January 2027, before 2027-01-08.
+  harness row is dated 2026-12-22, so its next re-run is due before 2027-01-22.
+- The harness renderer states separability from the p-value (`report.py`,
+  `_separability_lines`, alpha 0.05): a live control below it is called separable, on that
+  vector only, and never resistance. Hand-written copies of the result follow the same rule.
 - Red-team attack sessions only in the separate session, only on his word, and a safety stop
   is final.
 - Grep for every copy of a figure you change; tests pin many of them.
