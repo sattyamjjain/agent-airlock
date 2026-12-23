@@ -80,7 +80,8 @@ class HookCall:
         cwd_assumed: (1.3.11) The door chose ``cwd`` itself because the host names none
             (``airlock permission-prompt`` reads under its own directory), so where the
             tool opens a relative path is not known. Set by the door's code, never read
-            from the payload. A string holding ``://`` whose first part names nothing
+            from the payload. A string holding ``://`` after one token that is no scheme
+            word, whose first part names nothing
             under ``cwd`` is then refused wherever it would be read as a path if that first
             part were there (``_base_dir.unplaceable``), as it is where the hook names no
             usable ``cwd``.
@@ -333,7 +334,8 @@ class _Anchoring:
     the tool opens. A path string step 3 itself reads as written under ``cwd``
     (``step3_roles``) is left to it (1.3.10). Where the door cannot see where the tool
     opens a relative path (no usable ``cwd``, or one the door chose itself, 1.3.11), a
-    string holding ``://`` whose first part names nothing under ``cwd`` is refused, outside
+    string holding ``://`` after one token that is no scheme word, whose first part names
+    nothing under ``cwd``, is refused, outside
     a URL place, wherever it would be read as a path if that first part were there
     (``_base_dir.unplaceable``, ``door_relative_path``). The door's refusals
     (``refusals``, ``own_reads``, ``homes``) apply only to a call the engine admits
