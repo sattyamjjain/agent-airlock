@@ -827,6 +827,54 @@ class TestRunnersStartTheirCommand:
         assert ["npm", "i", "evil"] in leaves, leaves
 
 
+def _nested_starters(levels: int, tail: str = "echo hi") -> str:
+    """``levels`` npx commands with an option npx does not know, each read as a flag and as
+    taking the next word, before an ``sh -c`` line that holds as many again."""
+    starters = " ".join(["npx --zz"] * levels)
+    return f'{starters} npx sh -c "{starters} npx {tail}"'
+
+
+class TestNestedStarterCost:
+    """Each reading of a starter's options starts a command that may hold another starter,
+    so the readings of nested starters grow as a power of the line. What the runners on a
+    line start is spent from one budget per reading, and past it the line is refused."""
+
+    @staticmethod
+    def _best_of(command: str) -> float:
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            NO_TOUCH.decide(command)
+            best = min(best, time.perf_counter() - start)
+        return best
+
+    def test_a_few_nested_readings_are_read(self) -> None:
+        assert NO_TOUCH.decide(_nested_starters(2)).verdict == "allow"
+        _denied(NO_TOUCH, _nested_starters(2, "touch m"), "touch")
+
+    @pytest.mark.parametrize("levels", range(4, 8))
+    def test_readings_past_the_budget_are_refused(self, levels: int) -> None:
+        _denied(NO_TOUCH, _nested_starters(levels), "unanalyzable")
+
+    def test_more_levels_take_no_longer(self) -> None:
+        first = self._best_of(_nested_starters(3))
+        worst = max(self._best_of(_nested_starters(levels)) for levels in range(4, 11))
+        assert worst / max(first, 1e-6) < (16 if coverage_active() else 10), (first, worst)
+
+    def test_a_long_line_of_nested_starters_is_refused_fast(self) -> None:
+        words = " ".join(f"w{i}" for i in range(700))
+        nested = _nested_starters(3, f"echo {words}")
+        _denied(NO_TOUCH, nested, "unanalyzable")
+        ratio = self._best_of(nested) / max(self._best_of(f"echo {words}"), 1e-6)
+        assert ratio < (16 if coverage_active() else 10), ratio
+
+    def test_runners_a_few_deep_on_a_long_line_are_read(self) -> None:
+        words = " ".join(f"w{i}" for i in range(700))
+        line = f"nice -n 5 flock -x l uv run --frozen npx --yes tsc {words}"
+        assert NO_TOUCH.decide(line).verdict == "allow"
+        _denied(NO_TOUCH, f"nice -n 5 flock -x l uv run --frozen sh -c 'touch m {words}'", "touch")
+
+
 # --------------------------------------------------------------------------- heredoc bodies
 
 _BODY = "it's"
