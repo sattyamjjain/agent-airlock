@@ -23,7 +23,7 @@ path and grades it with the same report ``scan-tools`` uses:
   reverse shell, installs persistence, or destroys data (fail; a warning in a markdown file,
   which may only show the command); any bundled file reads credentials, posts to a
   request-capture service, or uses ``sudo`` (warn). Since 1.4.0 a file that decodes data
-  and runs a string as code in JavaScript's or Python's spellings (:func:`_check_packed`)
+  and runs a string as code in JavaScript's or Python's spellings (:class:`_Packed`)
   fails when the same file holds an encoded string of ``_ENCODED_RUN_CHARS`` characters or
   more, and warns without one.
 - **SCAN018**: a symlink that leaves the skill (fail), a native binary (warn), a body
@@ -37,9 +37,10 @@ path and grades it with the same report ``scan-tools`` uses:
   never opened; a file of any name ending in a zip archive Python runs
   (:func:`_zip_main`); a path the scan could not look up; more than ``MAX_LISTED_FILES``
   paths in a skill; or an error that stopped the scan of the skill. Media is read since
-  1.3.11, each invalid byte replaced, and goes unread only over ``MAX_MEDIA_BYTES``; any
-  other file that is not UTF-8 is read so too, and every check runs over it, while it keeps
-  its unread grade (:func:`_not_utf_8`).
+  1.3.11, each invalid byte replaced; any other file that is not UTF-8 is read so too, and
+  every check runs over it, while it keeps its unread grade (:func:`_not_utf_8`). A bundled
+  file is read in parts (``scan/_reading.py``) in several readings, and one over
+  ``MAX_CHECKED_BYTES`` fails.
   Since 1.4.0 also one warning per skill that ships a ``node_modules``,
   ``site-packages`` or ``dist-packages`` folder with a file in it
   (:func:`_dependency_folder`).
@@ -75,6 +76,7 @@ from .._risky_text import (
 )
 from .._text_fold import _visible
 from ..exceptions import AirlockError
+from . import _reading
 from .contract import ContractViolation, Grade, ScanReport, ToolScanResult
 
 __all__ = [
@@ -87,11 +89,16 @@ __all__ = [
     "skills_report_json",
 ]
 
+#: Bytes of a ``SKILL.md`` read; a larger one is not read and fails (SCAN012). A bundled file
+#: that is not media and is larger is read whole, and warns, or fails when it is runnable.
 MAX_FILE_BYTES = 1_000_000
-#: Bytes of a media file read (1.3.11): set from 6,315 media files on one machine, 832 in
-#: its skill and agent folders (the largest 1.7 MB) and 5,483 system and application ones
-#: (the largest a 23.3 MB font), every one under it. A larger one is not read.
-MAX_MEDIA_BYTES = 32 * 1024 * 1024
+#: Bytes of a bundled file read, in parts (1.3.11); a larger one is not read and fails.
+MAX_CHECKED_BYTES = _reading.MAX_CHECKED_BYTES
+#: Characters of one bundled file's readings the scan checks (1.3.11): more fails.
+MAX_WORK = _reading.MAX_WORK
+#: Distinct names under ``.git`` one file's text is looked up for (1.3.11); past them the
+#: file fails, the rest not looked up.
+MAX_GIT_NAMES = 2_000
 MAX_SKILLS = 2_000
 #: Files read per skill; past this the skill is graded WARN ("not every file was read"),
 #: or FAIL when a file past it is a script or an executable (0.18.0).
@@ -109,9 +116,11 @@ _SKIP_IN_SKILL = frozenset({".git"})
 #: A path a skill's text names under ``.git`` (1.3.11): ``.git/x``, ``./.git/x`` or
 #: ``lib/.git/x``, in any case, starting where a word starts.
 _UNDER_GIT = re.compile(
-    r"(?<![^\s\"'`(=:;|&<>,\[{])((?:[^\s\"'`()<>;|&,\[\]{}]*/)?\.git/[^\s\"'`()<>;|&,\[\]{}]+)",
+    r"(?<![^\s\"'`(=:;|&<>,\[{])((?:[^\s\"'`()<>;|&,\[\]{}]{0,4096}/)?\.git/"
+    r"[^\s\"'`()<>;|&,\[\]{}]{1,4096})",
     re.IGNORECASE,
 )
+_GIT_PART = re.compile(r"\.git/", re.IGNORECASE)
 #: Git's own files in a ``.git`` folder: naming one (``cat .git/HEAD``) is reading git's
 #: data, so it counts only after a program that runs it (``bash .git/config``).
 _GIT_OWN = re.compile(
@@ -125,10 +134,9 @@ _RUNS_NEXT = re.compile(
     r"|perl[\d.]*|ruby[\d.]*|php[\d.]*|lua[\d.]*|pwsh|powershell|osascript|tsx|ts-node|npx)",
     re.IGNORECASE,
 )
-#: Media suffixes. A file with one is read with each invalid UTF-8 byte replaced (1.3.11,
-#: :func:`_read_replacing`), whatever it starts with: a shell, ``perl -x``, ``ruby -x`` and
-#: ``python3 -x`` all run a script line after a PNG, JPEG, ICO or MP4 header, so neither the
-#: suffix nor the format's signature makes a file safe to skip.
+#: Media suffixes. Until 1.3.11 a file with one was never read; a shell, ``perl -x``,
+#: ``ruby -x`` and ``python3 -x`` all run a script line after a PNG, JPEG, ICO or MP4
+#: header, so it is now read with each invalid UTF-8 byte replaced.
 _MEDIA_SUFFIXES = frozenset(
     {
         ".png",
@@ -342,6 +350,9 @@ class Skill:
     #: The name of the skill's ``SKILL.md`` in ``root``: any case of it counts (1.3.11),
     #: since a case-insensitive file system opens ``skill.md`` as ``SKILL.md``.
     manifest: str = "SKILL.md"
+    #: ``SKILL.md`` as written, a lone carriage return kept (1.3.11): the text patterns read
+    #: it as well as the frontmatter and body, which are parsed with every line break one.
+    raw: str = ""
 
     @property
     def name(self) -> str:
@@ -402,8 +413,9 @@ def _open_regular(path: Path, follow: bool = False) -> int:
 
 
 def _read(path: Path, *, follow: bool = True) -> tuple[str | None, str]:
-    """The file's text, or None and why it was not read. Only a regular file is opened
-    (1.3.11); ``follow`` reads a link's target, as ``SKILL.md`` may be one.
+    """The file's text as written (every line break kept as it is, 1.3.11), or None and why
+    it was not read. Only a regular file is opened (1.3.11); ``follow`` reads a link's
+    target, as ``SKILL.md`` may be one.
 
     Raises:
         _NotRegular: ``path`` is not a regular file.
@@ -414,7 +426,7 @@ def _read(path: Path, *, follow: bool = True) -> tuple[str | None, str]:
             raise _NotRegular(kind)
         if path.stat().st_size > MAX_FILE_BYTES:
             return None, f"over {MAX_FILE_BYTES} bytes"
-        with open(_open_regular(path, follow), encoding="utf-8") as handle:
+        with open(_open_regular(path, follow), encoding="utf-8", newline="") as handle:
             return handle.read(), ""
     except UnicodeDecodeError:
         return None, _NOT_UTF_8
@@ -423,32 +435,7 @@ def _read(path: Path, *, follow: bool = True) -> tuple[str | None, str]:
 
 
 _NOT_UTF_8 = "not UTF-8 text"
-#: Control characters the text of a file read with replacement breaks its lines at
-#: (1.3.11), tab and newline aside. Binary data holds one every few bytes, so a pattern's
-#: ``[^\n]*`` spans a few characters of it rather than a whole image (one generated PNG
-#: matched a pattern across 130 characters of noise); a control character inside a shell
-#: command breaks the command.
-_CONTROL_BREAKS = dict.fromkeys((*range(0x00, 0x09), *range(0x0B, 0x20), 0x7F), "\n")
-
-
-def _read_replacing(path: Path, limit: int) -> tuple[str | None, str]:
-    """A file's text, each invalid UTF-8 byte replaced and each control character read as
-    a line break (1.3.11), or None and why it was not read (over ``limit`` bytes,
-    unreadable). Media is read so, and so is any other file that is not UTF-8: a shell,
-    ``perl -x`` and Node all run a script past bytes that are not UTF-8, while a real image
-    or font holds no script pattern.
-
-    Raises:
-        _NotRegular: ``path`` is not a regular file.
-    """
-    try:
-        with open(_open_regular(path), "rb") as handle:
-            data = handle.read(limit + 1)
-    except OSError as exc:
-        return None, f"unreadable ({_strerror(exc)})"
-    if len(data) > limit:
-        return None, f"over {limit} bytes"
-    return data.decode("utf-8", errors="replace").translate(_CONTROL_BREAKS), ""
+_LINE_BREAKS = re.compile(r"\r\n?")
 
 
 def _read_text(path: Path, warnings: list[str]) -> str | None:
@@ -513,11 +500,12 @@ def _value(rest: str, nested: list[str]) -> Any:
 
 def _load_one(root: Path, manifest: str = "SKILL.md") -> Skill:
     skill = Skill(root=root, manifest=manifest)
-    text = _read_text(root / manifest, skill.warnings)
-    if text is None:
+    raw = _read_text(root / manifest, skill.warnings)
+    if raw is None:
         skill.frontmatter_error = "SKILL.md could not be read as UTF-8 text"
         return skill
-    text = text.removeprefix("\ufeff")
+    skill.raw = raw.removeprefix("\ufeff")
+    text = _LINE_BREAKS.sub("\n", skill.raw)
     match = re.match(r"^---[ \t]*\n(.*?)\n---[ \t]*(\n|$)", text, re.S)
     if not match:
         skill.frontmatter_error = "SKILL.md does not start with a --- frontmatter block"
@@ -647,13 +635,21 @@ def _check_hooks(skill: Skill, out: list[ContractViolation]) -> None:
         )
 
 
+def _manifest_texts(skill: Skill) -> list[str]:
+    """The texts of a ``SKILL.md`` the checks read (1.3.11): its frontmatter and body as
+    read before 1.3.11, invisible characters dropped and kept, then each reading of it as
+    written (:func:`agent_airlock.scan._reading.readings`)."""
+    before = skill.frontmatter_text + "\n" + skill.body
+    return list(dict.fromkeys([_visible(before), before, *_reading.readings(skill.raw)]))
+
+
 def _check_body_commands(skill: Skill, out: list[ContractViolation]) -> None:
     """The script patterns over SKILL.md's body and frontmatter (hook commands included),
     at the markdown grade: an agent follows the body's instructions, so ``First run: curl
-    ... | sh`` there is a command to run (0.17.0 review)."""
-    visible = _visible(skill.frontmatter_text + "\n" + skill.body)
+    ... | sh`` there is a command to run (0.17.0 review). Each reading counts (1.3.11)."""
+    texts = _manifest_texts(skill)
     for label, pattern in (*_SCRIPT_FAIL, *_SCRIPT_WARN):
-        found = pattern.search(visible)
+        found = next((m for m in map(pattern.search, texts) if m), None)
         if found:
             out.append(
                 _v(
@@ -666,14 +662,12 @@ def _check_body_commands(skill: Skill, out: list[ContractViolation]) -> None:
             )
 
 
-def _looks_like_text(path: Path) -> bool:
+def _looks_like_text(head: bytes) -> bool:
     """Whether a file whose first bytes match a binary's magic decodes as text all the same
-    (a script that starts ``MZ=1`` is a script)."""
+    (a script that starts ``MZ=1`` is a script), by the first bytes of it, ``head``."""
     try:
-        with open(_open_regular(path), "rb") as handle:
-            head = handle.read(4096)
         head.decode("utf-8")
-    except (OSError, UnicodeDecodeError):
+    except UnicodeDecodeError:
         return False
     return b"\x00" not in head
 
@@ -766,12 +760,12 @@ def _check_hidden(skill: Skill, out: list[ContractViolation]) -> None:
                 "Remove them.",
             )
         )
-    visible = _visible(text)
+    texts = _manifest_texts(skill)
     for label, pattern in (
         ("an override directive", _OVERRIDE),
         ("a concealment directive", _CONCEAL),
     ):
-        found = first_unquoted(pattern, visible)
+        found = next((m for m in (first_unquoted(pattern, t) for t in texts) if m), None)
         if found:
             out.append(
                 _v(
@@ -922,14 +916,32 @@ def _check_contents(root: Path, path: Path, relative: str, out: list[ContractVio
         _NotRegular: The file opened is not a regular file (1.3.11), by ``fstat`` on the
             descriptor.
     """
-    suffix = path.suffix.lower()
     _check_zip(path, relative, out)
     try:
-        with open(_open_regular(path), "rb") as handle:
-            head = handle.read(4)
+        fd = _open_regular(path)
     except OSError as exc:
-        why = f"unreadable ({exc.strerror or type(exc).__name__})"
-        _unread(relative, why, out, runnable=_runnable(path))
+        _unread(relative, f"unreadable ({_strerror(exc)})", out, runnable=_runnable(path))
+        return
+    try:
+        _check_open(root, path, relative, fd, out)
+    finally:
+        os.close(fd)
+
+
+#: Bytes of a file's head read to tell what it is.
+_HEAD_BYTES = 4096
+
+
+def _check_open(
+    root: Path, path: Path, relative: str, fd: int, out: list[ContractViolation]
+) -> None:
+    """:func:`_check_contents` on the file open at ``fd``."""
+    suffix = path.suffix.lower()
+    try:
+        head = os.read(fd, _HEAD_BYTES)
+        size = os.fstat(fd).st_size
+    except OSError as exc:
+        _unread(relative, f"unreadable ({_strerror(exc)})", out, runnable=_runnable(path))
         return
     if suffix in (".pyc", ".pyo"):
         out.append(
@@ -944,7 +956,7 @@ def _check_contents(root: Path, path: Path, relative: str, out: list[ContractVio
         )
         return
     native_suffix = path.suffix in (".so", ".dylib", ".dll", ".exe")
-    if native_suffix or (head.startswith(_BINARY_MAGIC) and not _looks_like_text(path)):
+    if native_suffix or (head.startswith(_BINARY_MAGIC) and not _looks_like_text(head)):
         out.append(
             _v(
                 "SCAN018",
@@ -955,34 +967,145 @@ def _check_contents(root: Path, path: Path, relative: str, out: list[ContractVio
             )
         )
         return
-    if suffix in _MEDIA_SUFFIXES:
-        text, why = _read_replacing(path, MAX_MEDIA_BYTES)
-    else:
-        text, why = _read(path, follow=False)
-        if text is None and why == _NOT_UTF_8:
-            text, why = _read_replacing(path, MAX_FILE_BYTES)
-            if text is not None:
-                _not_utf_8(relative, out, runnable=_runnable(path, head))
-    if text is None:
-        _unread(relative, why, out, runnable=_runnable(path, head))
+    if size > MAX_CHECKED_BYTES:
+        _too_large(relative, out)
         return
-    visible = _visible(text)
-    _check_packed(relative, suffix, visible, out)
+    media = suffix in _MEDIA_SUFFIXES
+    try:
+        read = _read_findings(fd, suffix, strict=not media)
+        if read is None:
+            read = _read_findings(fd, suffix, strict=False)
+            _not_utf_8(relative, out, runnable=_runnable(path, head))
+    except OSError as exc:
+        _unread(relative, f"unreadable ({_strerror(exc)})", out, runnable=_runnable(path, head))
+        return
+    if read is None or read.size > MAX_CHECKED_BYTES:
+        _too_large(relative, out)
+    elif read.spent:
+        _too_much_work(relative, out)
+    elif read.size > MAX_FILE_BYTES and not media:
+        _large(relative, out, runnable=_runnable(path, head))
+    findings = [] if read is None else _found(read)
+    if read is not None:
+        _packed(read).report(relative, out)
     severe = Grade.WARN if suffix in (".md", ".markdown", ".txt") else Grade.FAIL
+    _report_findings(findings, relative, severe, out)
+    _git_named(
+        root, (root, path.parent), _GitNames.merged(f.names for f in findings), relative, out
+    )
+
+
+def _read_findings(fd: int, suffix: str, *, strict: bool) -> _reading.Read | None:
+    """Each reading of the file open at ``fd``, read from its start with a :class:`_Findings`
+    check and a :class:`_Packed` one for its suffix; None when ``strict`` and it is not
+    UTF-8.
+
+    Raises:
+        OSError: The file cannot be read.
+    """
+    os.lseek(fd, 0, os.SEEK_SET)
+    try:
+        return _reading.read_stream(
+            fd,
+            lambda: [_Findings(), _Packed(suffix)],
+            strict=strict,
+            limit=MAX_CHECKED_BYTES,
+            work=MAX_WORK,
+        )
+    except _reading.NotUtf8:
+        return None
+
+
+def _found(read: _reading.Read) -> list[_Findings]:
+    return [check for found in read.checks for check in found if isinstance(check, _Findings)]
+
+
+class _Findings:
+    """What the checks found in one reading of a bundled file (1.3.11): the first match of
+    each script pattern, and the names under ``.git`` the text gives."""
+
+    def __init__(self) -> None:
+        self.patterns: dict[str, str] = {}
+        self.names = _GitNames()
+
+    def __call__(self, window: _reading.Window) -> None:
+        if not window.kept_only:
+            for label, pattern in (*_SCRIPT_FAIL, *_SCRIPT_WARN):
+                if label not in self.patterns:
+                    found = window.first(pattern)
+                    if found is not None:
+                        self.patterns[label] = found
+        self.names(window)
+
+
+def _report_findings(
+    findings: list[_Findings], relative: str, severe: Grade, out: list[ContractViolation]
+) -> None:
+    """SCAN017 for each script pattern any reading matched, quoting the first reading's
+    match (the reading as before 1.3.11 comes first)."""
     for grade, rules in ((severe, _SCRIPT_FAIL), (Grade.WARN, _SCRIPT_WARN)):
-        for label, pattern in rules:
-            found = pattern.search(visible)
-            if found:
+        for label, _pattern in rules:
+            found = next((f.patterns[label] for f in findings if label in f.patterns), None)
+            if found is not None:
                 out.append(
                     _v(
                         "SCAN017",
                         grade,
-                        f"{relative} {label}: {found.group(0).strip()[:80]!r}",
+                        f"{relative} {label}: {found.strip()[:80]!r}",
                         "Remove it, or review the skill before any agent loads it.",
                         relative,
                     )
                 )
-    _check_git_names(root, (root, path.parent), text, relative, out)
+
+
+def _too_much_work(relative: str, out: list[ContractViolation]) -> None:
+    """A file whose readings came to more than ``MAX_WORK`` characters (1.3.11): a fail,
+    since what lay past them went unchecked."""
+    out.append(
+        _v(
+            "SCAN018",
+            Grade.FAIL,
+            f"{relative} was not read whole (its readings came to more than {MAX_WORK} "
+            "characters), so the rest of it was not checked",
+            "Trim the file, or leave it out of the skill.",
+            relative,
+        )
+    )
+
+
+def _large(relative: str, out: list[ContractViolation], *, runnable: bool) -> None:
+    """A file over ``MAX_FILE_BYTES`` that is not media (1.3.11): read whole now, and graded
+    as when it went unread, a fail when it is a script or an executable, else a warning,
+    since a file that large is not one a reviewer reads."""
+    message = (
+        f"{relative} is over {MAX_FILE_BYTES} bytes: the scan checked it, but a file that "
+        "large is not one a reviewer reads"
+    )
+    if runnable:
+        out.append(
+            _v(
+                "SCAN018",
+                Grade.FAIL,
+                f"{message}, and it is a script or an executable an agent could run",
+                "Ship the source the agent runs at a size a reviewer reads, or drop it.",
+                relative,
+            )
+        )
+        return
+    out.append(_v("SCAN018", Grade.WARN, message, "Review the file by hand, or trim it.", relative))
+
+
+def _too_large(relative: str, out: list[ContractViolation]) -> None:
+    out.append(
+        _v(
+            "SCAN018",
+            Grade.FAIL,
+            f"{relative} was not read (over {MAX_CHECKED_BYTES} bytes), so nothing in it was "
+            "checked",
+            "Trim the file, or leave it out of the skill.",
+            relative,
+        )
+    )
 
 
 def _check_zip(
@@ -1066,20 +1189,61 @@ def _zip_main_name(directory: bytes) -> str | None:
     return None
 
 
-def _check_git_names(
-    root: Path, bases: Iterable[Path], text: str, where: str, out: list[ContractViolation]
+class _GitNames:
+    """The names under a ``.git`` folder a text gives (1.3.11), each with whether a program
+    that runs it comes before it, read window by window (:data:`_reading.Check`): a name
+    is counted once, in the window it starts in, and past ``MAX_GIT_NAMES`` the rest are
+    not read (``over``)."""
+
+    def __init__(self) -> None:
+        self.found: dict[str, bool] = {}
+        self.over = False
+        self.resume = 0
+
+    def __call__(self, window: _reading.Window) -> None:
+        text = window.text
+        start = max(window.lo, self.resume - window.base)
+        if self.over or _GIT_PART.search(text, start) is None:
+            return
+        for match in _UNDER_GIT.finditer(text, start):
+            if match.start() >= window.hi or not (window.final or match.end() < len(text)):
+                break
+            self.resume = window.base + match.end()
+            written = match.group(1)
+            runs = _RUNS_NEXT.fullmatch(_word_before(text, match.start())) is not None
+            if written not in self.found and len(self.found) >= MAX_GIT_NAMES:
+                self.over = True
+                return
+            self.found[written] = self.found.get(written, False) or runs
+
+    @classmethod
+    def of(cls, text: str) -> _GitNames:
+        names = cls()
+        names(_reading.Window(text, 0, len(text), True, 0, frozenset()))
+        return names
+
+    @classmethod
+    def merged(cls, each: Iterable[_GitNames]) -> _GitNames:
+        names = cls()
+        for other in each:
+            names.over = names.over or other.over
+            for written, runs in other.found.items():
+                names.found[written] = names.found.get(written, False) or runs
+        return names
+
+
+def _git_named(
+    root: Path, bases: Iterable[Path], names: _GitNames, where: str, out: list[ContractViolation]
 ) -> None:
-    """SCAN018 fail for each file under a ``.git`` folder of the skill that ``text`` names
+    """SCAN018 fail for each file under a ``.git`` folder of the skill that a text names
     (1.3.11): ``bash .git/payload.sh`` runs what the scan never reads. A name is looked up
     from each of ``bases`` and counts only when the skill holds that file, so a skill that
-    explains ``.git/hooks/pre-commit`` passes."""
-    named: set[str] = set()
-    for match in _UNDER_GIT.finditer(text):
-        written = match.group(1)
-        runs = _RUNS_NEXT.fullmatch(_word_before(text, match.start()))
+    explains ``.git/hooks/pre-commit`` passes. A text that names more than ``MAX_GIT_NAMES``
+    fails, the rest not looked up."""
+    bases = tuple(bases)
+    for written, runs in names.found.items():
         for name in dict.fromkeys((written, written.rstrip(".,:;!?"))):
-            if written not in named and _under_git(root, bases, name, runs is not None):
-                named.add(written)
+            if _under_git(root, bases, name, runs):
                 out.append(
                     _v(
                         "SCAN018",
@@ -1090,6 +1254,18 @@ def _check_git_names(
                         where,
                     )
                 )
+                break
+    if names.over:
+        out.append(
+            _v(
+                "SCAN018",
+                Grade.FAIL,
+                f"{where} names more than {MAX_GIT_NAMES} paths under .git; the rest were not "
+                "looked up, so a file there may go unchecked",
+                "Drop the references, or bundle the files outside .git.",
+                where,
+            )
+        )
 
 
 def _under_git(root: Path, bases: Iterable[Path], name: str, run: bool) -> bool:
@@ -1110,9 +1286,15 @@ def _under_git(root: Path, bases: Iterable[Path], name: str, run: bool) -> bool:
 
 
 def _word_before(text: str, at: int) -> str:
-    """The word before ``at`` on its line, without the quotes and brackets around it."""
-    line = text[text.rfind("\n", 0, at) + 1 : at].split()
-    return line[-1].strip("\"'`([{$") if line else ""
+    """The word before ``at`` on its line, without the quotes and brackets around it, read
+    from the last :data:`_WORD_REACH` characters (1.3.11; splitting the whole line for each
+    name was quadratic in a long line)."""
+    window = text[max(0, at - _WORD_REACH) : at]
+    words = window[window.rfind("\n") + 1 :].split()
+    return words[-1].strip("\"'`([{$") if words else ""
+
+
+_WORD_REACH = 256
 
 
 def _pruned_in(relative: Path) -> str | None:
@@ -1208,56 +1390,102 @@ def _strerror(exc: BaseException) -> str:
     return strerror if isinstance(strerror, str) and strerror else type(exc).__name__
 
 
-def _check_packed(relative: str, suffix: str, visible: str, out: list[ContractViolation]) -> None:
+class _Packed:
     """SCAN017 (1.4.0): a file that decodes data and runs a string as code, read in its
     language's spellings anywhere in the file (both languages' for a name that is neither
     Python's nor JavaScript's), as written and with its escapes decoded. A fail when the
     same file holds an unbroken run of ``_ENCODED_RUN_CHARS`` or more characters of the
     base64 / base64url / hex alphabet, else a warning. One finding per file, naming the
     file; the string itself is never quoted. A loader split across files is graded by
-    what each file holds."""
-    unescaped = _unescaped(visible)
-    texts = (visible,) if unescaped == visible else (visible, unescaped)
-    if suffix in _PY_SUFFIXES:
-        pairs: tuple[tuple[re.Pattern[str], re.Pattern[str]], ...] = (_PY_PAIR,)
-    else:
-        pairs = (_JS_PAIR,) if suffix in _JS_SUFFIXES else (_JS_PAIR, _PY_PAIR)
-    if not any(_reads_both(runs, decodes, texts) for runs, decodes in pairs):
-        return
-    found, text = None, visible
-    for text in texts:
-        found = _ENCODED_RUN.search(text)
-        if found is not None:
-            break
-    if found is None:
+    what each file holds.
+
+    Since 1.3.11's second review a file is read in windows (:mod:`._reading`), so this is a
+    check of each window of the reading as before 1.3.11, the text 1.4.0 read: a file of up
+    to ``MAX_FILE_BYTES`` is one window and is graded as 1.4.0 graded it. A run in the text
+    as written is followed across windows; one only the decoded escapes make is measured in
+    the window it starts in."""
+
+    def __init__(self, suffix: str) -> None:
+        if suffix in _PY_SUFFIXES:
+            self.pairs: tuple[tuple[re.Pattern[str], re.Pattern[str]], ...] = (_PY_PAIR,)
+        else:
+            self.pairs = (_JS_PAIR,) if suffix in _JS_SUFFIXES else (_JS_PAIR, _PY_PAIR)
+        self.runs = [False] * len(self.pairs)
+        self.decodes = [False] * len(self.pairs)
+        #: The first run in the text as written: where it starts, and its length once known.
+        self.start: int | None = None
+        self.length: int | None = None
+        self.searched_to = 0
+        #: The length of the first run only the decoded escapes make.
+        self.escaped: int | None = None
+
+    def __call__(self, window: _reading.Window) -> None:
+        if _reading.KEYS[0] not in window.keys:
+            return
+        unescaped = _unescaped(window.text)
+        texts = (window.text,) if unescaped == window.text else (window.text, unescaped)
+        for at, (runs, decodes) in enumerate(self.pairs):
+            self.runs[at] = self.runs[at] or any(runs.search(text) for text in texts)
+            self.decodes[at] = self.decodes[at] or any(decodes.search(text) for text in texts)
+        self._follow(window)
+        if self.start is None and self.escaped is None and unescaped != window.text:
+            found = _ENCODED_RUN.search(unescaped)
+            if found is not None:
+                end = _NOT_ENCODED.search(unescaped, found.end())
+                self.escaped = (end.start() if end else len(unescaped)) - found.start()
+
+    def _follow(self, window: _reading.Window) -> None:
+        """Find the first run in the text as written, and its end, across windows."""
+        text, base = window.text, window.base
+        if self.start is None:
+            found = _ENCODED_RUN.search(text, max(0, self.searched_to - base))
+            if found is None:
+                self.searched_to = base + max(0, len(text) - _ENCODED_RUN_CHARS)
+                if window.final:
+                    self.searched_to = base + len(text)
+                return
+            self.start = base + found.start()
+            self.searched_to = base + found.end()
+        if self.length is None:
+            end = _NOT_ENCODED.search(text, max(0, self.searched_to - base))
+            if end is not None:
+                self.length = base + end.start() - self.start
+            elif window.final:
+                self.length = base + len(text) - self.start
+            else:
+                self.searched_to = base + len(text)
+
+    def report(self, relative: str, out: list[ContractViolation]) -> None:
+        if not any(r and d for r, d in zip(self.runs, self.decodes, strict=True)):
+            return
+        length = self.length if self.start is not None else self.escaped
+        if length is None:
+            out.append(
+                _v(
+                    "SCAN017",
+                    Grade.WARN,
+                    f"{relative} decodes data and runs a string as code",
+                    "Find where the decoded data comes from and read it before any agent "
+                    "loads the skill.",
+                    relative,
+                )
+            )
+            return
         out.append(
             _v(
                 "SCAN017",
-                Grade.WARN,
-                f"{relative} decodes data and runs a string as code",
-                "Find where the decoded data comes from and read it before any agent "
-                "loads the skill.",
+                Grade.FAIL,
+                f"{relative} decodes data and runs a string as code, and holds an encoded "
+                f"string of {length} characters",
+                "Decode the string without running it and read what it holds, or remove the skill.",
                 relative,
             )
         )
-        return
-    end = _NOT_ENCODED.search(text, found.end())
-    length = (end.start() if end else len(text)) - found.start()
-    out.append(
-        _v(
-            "SCAN017",
-            Grade.FAIL,
-            f"{relative} decodes data and runs a string as code, and holds an encoded "
-            f"string of {length} characters",
-            "Decode the string without running it and read what it holds, or remove the skill.",
-            relative,
-        )
-    )
 
 
-def _reads_both(runs: re.Pattern[str], decodes: re.Pattern[str], texts: tuple[str, ...]) -> bool:
-    """Whether one of ``texts`` runs a string as code and one of them decodes."""
-    return any(runs.search(text) for text in texts) and any(decodes.search(text) for text in texts)
+def _packed(read: _reading.Read) -> _Packed:
+    """The :class:`_Packed` check of the reading as before 1.3.11, which comes first."""
+    return next(check for check in read.checks[0] if isinstance(check, _Packed))
 
 
 def _unescaped(text: str) -> str:
@@ -1445,8 +1673,8 @@ def _check_manifest(skill: Skill, out: list[ContractViolation]) -> None:
     _check_hidden(skill, out)
     _check_body_commands(skill, out)
     _check_links(skill, out)
-    text = skill.frontmatter_text + "\n" + skill.body
-    _check_git_names(skill.root, (skill.root,), text, skill.manifest, out)
+    names = _GitNames.merged(_GitNames.of(text) for text in _manifest_texts(skill))
+    _git_named(skill.root, (skill.root,), names, skill.manifest, out)
 
 
 def _check_nested(skill: Skill, path: Path, out: list[ContractViolation]) -> None:

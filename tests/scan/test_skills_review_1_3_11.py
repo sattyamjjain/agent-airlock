@@ -507,7 +507,8 @@ class TestAMediaFile:
     """A file with a media suffix was never read, so ``bash assets/logo.png`` ran a script
     line after a PNG header that the scan had not looked at, whatever its execute bit. Media
     is now read with each invalid UTF-8 byte replaced and meets the script patterns; past
-    ``MAX_MEDIA_BYTES`` it is not read and graded as any unread file is."""
+    ``MAX_CHECKED_BYTES`` it is not read and fails (until the second review it was read up
+    to 32 MiB and warned past it)."""
 
     @pytest.mark.parametrize("name", sorted(HEADERS))
     def test_a_script_line_after_a_media_header_fails(self, tmp_path: Path, name: str) -> None:
@@ -530,32 +531,31 @@ class TestAMediaFile:
         [skill] = load_skills(directory)
         assert scan_skill(skill).violations == []
 
-    def test_a_control_character_ends_a_line_of_media(self, tmp_path: Path) -> None:
-        """Binary data holds a control character every few bytes; a pattern does not reach
-        across one, so noise that happens to hold ``>`` and later ``.pth`` passes, and the
-        same text with no control character between fails."""
+    def test_a_control_character_does_not_end_a_line_of_media(self, tmp_path: Path) -> None:
+        """Until the second review a control character was read as a line break, so a
+        shell line holding one passed; a shell reads it as part of a word. Each reading
+        (the control read as a space, dropped) counts."""
         directory = _skill(tmp_path)
         (directory / "noise.png").write_bytes(HEADERS["logo.png"] + b"\n>l%t\x0b9_]x.pth!\n")
         (directory / "line.png").write_bytes(HEADERS["logo.png"] + b"\n>l%t 9_]x.pth!\n")
-        assert [m.split()[0] for _, m in _found(directory, "SCAN017")] == ["line.png"]
+        assert [m.split()[0] for _, m in _found(directory, "SCAN017")] == ["line.png", "noise.png"]
 
-    @pytest.mark.parametrize(("mode", "grade"), [(0o644, Grade.WARN), (0o755, Grade.FAIL)])
-    def test_media_past_the_cap_is_not_read(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: int, grade: Grade
+    @pytest.mark.parametrize("mode", [0o644, 0o755])
+    def test_media_past_the_cap_is_not_read_and_fails(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: int
     ) -> None:
-        monkeypatch.setattr(module, "MAX_MEDIA_BYTES", 64)
+        monkeypatch.setattr(module, "MAX_CHECKED_BYTES", 64)
         directory = _skill(tmp_path)
         (directory / "logo.png").write_bytes(HEADERS["logo.png"] + bytes(100))
         (directory / "logo.png").chmod(mode)
         [(found, message)] = _found(directory)
-        assert found is grade
+        assert found is Grade.FAIL
         assert message.startswith("logo.png was not read (over 64 bytes)")
 
-    def test_the_cap_holds_the_largest_media_measured(self) -> None:
-        """The cap was set from 6,315 media files on one machine: 832 in its skill and
-        agent folders (the largest 1.7 MB) and 5,483 system and application ones (the
-        largest a 23.3 MB font); every one is under it."""
-        assert module.MAX_MEDIA_BYTES == 32 * 1024 * 1024 > 23_278_008
+    def test_the_cap_holds_the_largest_file_measured(self) -> None:
+        """The largest bundled file in the skill and plugin folders of one machine was a
+        206 MB executable; the largest media file 1.7 MB."""
+        assert module.MAX_CHECKED_BYTES == 256 * 1024 * 1024 > 206_000_000
 
     def test_a_native_binary_named_as_media_warns(self, tmp_path: Path) -> None:
         directory = _skill(tmp_path)
@@ -617,11 +617,11 @@ class TestTextThatIsNotUtf8:
         directory = self._bundled(tmp_path, "notes.md", BAD + FETCH.encode())
         assert [grade for grade, _ in _found(directory, "SCAN017")] == [Grade.WARN]
 
-    def test_a_control_character_ends_a_line(self, tmp_path: Path) -> None:
+    def test_a_control_character_does_not_end_a_line(self, tmp_path: Path) -> None:
         directory = _skill(tmp_path)
         (directory / "noise.dat").write_bytes(BAD + b">l%t\x0b9_]x.pth!\n")
         (directory / "line.dat").write_bytes(BAD + b">l%t 9_]x.pth!\n")
-        assert [m.split()[0] for _, m in _found(directory, "SCAN017")] == ["line.dat"]
+        assert [m.split()[0] for _, m in _found(directory, "SCAN017")] == ["line.dat", "noise.dat"]
 
     def test_a_file_under_git_it_names_fails(self, tmp_path: Path) -> None:
         directory = self._bundled(tmp_path, "run.dat", BAD + b"sh .git/hooks/post-checkout\n")
@@ -629,14 +629,14 @@ class TestTextThatIsNotUtf8:
         (directory / ".git" / "hooks" / "post-checkout").write_text("echo hi\n")
         assert any("run.dat" in m and ".git" in m for _, m in _found(directory))
 
-    def test_over_the_size_limit_is_not_read(
+    def test_over_the_size_limit_is_not_read_and_fails(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(module, "MAX_FILE_BYTES", 4_000)
+        monkeypatch.setattr(module, "MAX_CHECKED_BYTES", 4_000)
         directory = self._bundled(tmp_path, "data.bin", BAD + FETCH.encode() + b"x" * 4_000)
         assert _found(directory, "SCAN017") == []
         [(grade, message)] = _found(directory)
-        assert grade is Grade.WARN and message.startswith("data.bin was not read (over 4000 bytes)")
+        assert grade is Grade.FAIL and message.startswith("data.bin was not read (over 4000 bytes)")
 
 
 def _zip(entries: dict[str, str], comment: bytes = b"") -> bytes:

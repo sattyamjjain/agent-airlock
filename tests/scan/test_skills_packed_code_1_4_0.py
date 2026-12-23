@@ -456,6 +456,42 @@ class TestTheEncodedString:
         assert _found(directory) == []
 
 
+class TestAFileReadInParts:
+    """Since 1.3.11's second review a bundled file over ``MAX_FILE_BYTES`` is read, in
+    windows of ``_reading.WINDOW`` characters: the two calls count in any window, and an
+    encoded string is measured across them."""
+
+    def test_calls_in_different_windows_count(self, tmp_path: Path) -> None:
+        filler = "// padding line\n" * 200_000
+        text = "const x = atob(DATA);\n" + filler + "eval(x);\n"
+        assert len(text) > 2 * module._reading.WINDOW
+        directory = _skill(tmp_path, {"lib/load.js": text})
+        assert [g for g, _ in _packed(directory)] == [Grade.WARN]
+
+    def test_a_string_across_windows_is_measured_whole(self, tmp_path: Path) -> None:
+        length = 3 * module._reading.WINDOW
+        text = "const x = atob(DATA);\nconst DATA = '" + "A" * length + "';\neval(x);\n"
+        directory = _skill(tmp_path, {"lib/load.js": text})
+        [(grade, message)] = _packed(directory)
+        assert grade is Grade.FAIL and f"string of {length} characters" in message
+
+    def test_a_string_cut_by_the_end_of_a_window_is_found(self, tmp_path: Path) -> None:
+        """A line longer than a part is fed up to its last character, so the first window's
+        text ends 300 characters into the string; the next window finds where it starts."""
+        start = 2 * module._reading.CHUNK_BYTES - 300
+        text = "atob(x);\n" + "." * (start - 9) + "A" * 1000 + ";eval(x);\n"
+        directory = _skill(tmp_path, {"lib/load.js": text})
+        [(grade, message)] = _packed(directory)
+        assert grade is Grade.FAIL and "string of 1000 characters" in message
+
+    def test_a_string_only_its_escapes_make_is_measured(self, tmp_path: Path) -> None:
+        escaped = "\\x41" * 600
+        text = "// padding line\n" * 200_000 + f"eval(atob('{escaped}'));\n"
+        directory = _skill(tmp_path, {"lib/load.js": text})
+        [(grade, message)] = _packed(directory)
+        assert grade is Grade.FAIL and "string of 600 characters" in message
+
+
 class TestWhichFilesAreRead:
     @pytest.mark.parametrize(
         "name",
@@ -695,15 +731,25 @@ class TestMediaThatAScriptCanStartWith:
         assert _found(directory) == []
         assert _grade(directory) is Grade.PASS
 
-    def test_one_past_the_media_cap_is_not_read(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(module, "MAX_MEDIA_BYTES", 4_000)
+    def test_large_media_is_read(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Until 1.3.11's second review media over ``MAX_MEDIA_BYTES`` went unread with a
+        warning; media is read now up to ``MAX_CHECKED_BYTES``, like any bundled file."""
+        monkeypatch.setattr(module, "MAX_FILE_BYTES", 4_000)
         big = b"GIF89a=1;" + BAD_BYTES + _js().encode() + b"//" + b"x" * 4_000
         directory = _bytes_skill(tmp_path, {"anim.gif": big, "lib/logo.png": PNG_LED})
         assert {
             (code, grade, message.split(" ")[0]) for code, grade, message in _found(directory)
-        } == {("SCAN018", Grade.WARN, "anim.gif")}
+        } == {("SCAN017", Grade.FAIL, "anim.gif")}
+
+    def test_past_the_checked_limit_media_fails(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(module, "MAX_CHECKED_BYTES", 4_000)
+        big = b"GIF89a=1;" + BAD_BYTES + b"x" * 4_000
+        directory = _bytes_skill(tmp_path, {"anim.gif": big})
+        [(code, grade, message)] = _found(directory)
+        assert (code, grade) == ("SCAN018", Grade.FAIL)
+        assert message.startswith("anim.gif was not read (over 4000 bytes)")
 
 
 class TestTextThatIsNotUtf8:
@@ -762,7 +808,7 @@ class TestTextThatIsNotUtf8:
         )
         assert _grade(directory) is Grade.FAIL
 
-    def test_a_control_character_ends_a_line(self, tmp_path: Path) -> None:
+    def test_a_control_character_does_not_end_a_line(self, tmp_path: Path) -> None:
         directory = _bytes_skill(
             tmp_path,
             {
@@ -770,15 +816,21 @@ class TestTextThatIsNotUtf8:
                 "line.dat": b"\xc0\xff\n>l%t 9_]x.pth!\n",
             },
         )
-        assert [m.split()[0] for c, _, m in _found(directory) if c == "SCAN017"] == ["line.dat"]
+        found = sorted(m.split()[0] for c, _, m in _found(directory) if c == "SCAN017")
+        assert found == ["line.dat", "noise.dat"]
 
-    def test_over_the_size_limit_is_not_read(
+    def test_over_the_size_limit_is_read(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        """A file over ``MAX_FILE_BYTES`` is read whole since 1.3.11's second review and keeps
+        the grade it had unread; past ``MAX_CHECKED_BYTES`` it is not read and fails."""
         monkeypatch.setattr(module, "MAX_FILE_BYTES", 4_000)
         directory = _bytes_skill(tmp_path, {"data.bin": _js().encode() + BAD_BYTES + b"x" * 4_000})
+        found = {(code, grade) for code, grade, _ in _found(directory)}
+        assert found == {("SCAN017", Grade.FAIL), ("SCAN018", Grade.WARN)}
+        monkeypatch.setattr(module, "MAX_CHECKED_BYTES", 4_000)
         [(code, grade, message)] = _found(directory)
-        assert (code, grade) == ("SCAN018", Grade.WARN)
+        assert (code, grade) == ("SCAN018", Grade.FAIL)
         assert message.startswith("data.bin was not read (over 4000 bytes)")
 
 

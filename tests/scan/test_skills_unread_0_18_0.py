@@ -63,7 +63,7 @@ class TestAnUnreadScriptFails:
     def test_a_script_over_the_size_limit_fails(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(module, "MAX_FILE_BYTES", 10)
+        monkeypatch.setattr(module, "MAX_CHECKED_BYTES", 10)
         directory = _skill(tmp_path)
         (directory / "setup.sh").write_text("echo nothing to see here\n", encoding="utf-8")
         [(grade, message)] = _scan018(directory)
