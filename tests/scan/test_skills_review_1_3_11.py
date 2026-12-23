@@ -841,7 +841,7 @@ class TestPastTheFileLimit:
         found = _found(directory)
         assert found[0] == (
             Grade.WARN,
-            "the skill bundles more than 2 files; the rest were not read",
+            "the skill bundles more than 2 files; the rest were not read whole",
         )
         starts = [message.split(" is ")[0] for _, message in found[1:]]
         assert starts == [
@@ -868,7 +868,7 @@ class TestPastTheFileLimit:
         assert _found(directory) == [
             (
                 Grade.FAIL,
-                "the skill bundles more than 2 files; the rest were not read, "
+                "the skill bundles more than 2 files; the rest were not read whole, "
                 f"{Path('zz', 'run.sh')} among them, a script or an executable an agent "
                 "could run",
             )
@@ -881,7 +881,7 @@ class TestPastTheFileLimit:
         monkeypatch.setattr(module, "MAX_LISTED_FILES", 4)
         os.symlink(tmp_path, directory / "zz" / "outdir")
         assert _found(directory) == [
-            (Grade.WARN, "the skill bundles more than 2 files; the rest were not read"),
+            (Grade.WARN, "the skill bundles more than 2 files; the rest were not read whole"),
             (
                 Grade.FAIL,
                 "the skill bundles more than 4 files; the scan stopped looking there, so "

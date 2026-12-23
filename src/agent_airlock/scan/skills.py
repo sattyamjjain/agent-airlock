@@ -2249,12 +2249,15 @@ def _unread(relative: str, why: str, out: list[ContractViolation], *, runnable: 
 def _past_the_limit(
     skill: Skill, rest: Iterable[tuple[Path, str]], out: list[ContractViolation]
 ) -> None:
-    """The regular files past ``MAX_BUNDLED_FILES`` are not read; a script among them fails
-    the skill (padding a bundle with harmless files must not hide one), found by name and
-    mode alone. Since 1.3.11 every path is still looked up, up to ``MAX_LISTED_FILES``: a
-    link, a file that is not a regular file and a path that cannot be looked up are graded
-    as before the limit, and past ``MAX_LISTED_FILES`` the skill fails. Git's own files are
-    still checked, and a git hook still fails (1.3.11, second review)."""
+    """The regular files past ``MAX_BUNDLED_FILES`` are not read whole; a script among them
+    fails the skill (padding a bundle with harmless files must not hide one). Since 1.3.11
+    every path is still looked up, up to ``MAX_LISTED_FILES``: a link, a file that is not a
+    regular file and a path that cannot be looked up are graded as before the limit, and
+    past ``MAX_LISTED_FILES`` the skill fails. Since the second review each file is also
+    opened (:func:`_past_head`): its first two bytes make a ``#!`` file a script, a zip
+    archive Python runs fails as before the limit, and a ``SKILL.md`` in any case meets the
+    ``SKILL.md`` checks; git's own files are still checked, and a git hook still fails. All
+    of it counts against the scan's budget, which ends the scan with exit 2."""
     script: Path | None = None
     found: list[ContractViolation] = []
     for looked, (path, kind) in enumerate(rest, start=MAX_BUNDLED_FILES):
@@ -2269,10 +2272,13 @@ def _past_the_limit(
             _git_hook(relative, found)
         if path == skill.root / skill.manifest or not _looked_up(skill, path, relative, found):
             continue
+        if _is_manifest(path.name):
+            _check_nested(skill, path, found)
+        head = _past_head(path, relative, found)
         named = kind == "hook" or _named_to_run(skill, relative)
-        if script is None and _runnable(path, named=named):
+        if script is None and _runnable(path, head, named=named):
             script = path
-    message = f"the skill bundles more than {MAX_BUNDLED_FILES} files; the rest were not read"
+    message = f"the skill bundles more than {MAX_BUNDLED_FILES} files; the rest were not read whole"
     if script is None:
         out.append(_v("SCAN018", Grade.WARN, message, _TRIM))
     else:
@@ -2287,6 +2293,41 @@ def _past_the_limit(
             )
         )
     out.extend(found)
+
+
+def _past_head(path: Path, relative: str, out: list[ContractViolation]) -> bytes:
+    """The first two bytes of a file past the bundled-file limit, after the zip check of its
+    end (1.3.11, second review). One that cannot be opened or read fails, since it may be a
+    script or a zip archive Python runs."""
+    try:
+        fd = _open_regular(path)
+    except _NotRegular as exc:
+        _not_regular(relative, exc.kind, out)
+        return b""
+    except OSError as exc:
+        _past_unread(relative, exc, out)
+        return b""
+    try:
+        _zip_found(_zip_main_in(fd).why(path.suffix.lower()), relative, out)
+        return _read_at(fd, 0, 2)
+    except OSError as exc:
+        _past_unread(relative, exc, out)
+        return b""
+    finally:
+        os.close(fd)
+
+
+def _past_unread(relative: str, exc: OSError, out: list[ContractViolation]) -> None:
+    out.append(
+        _v(
+            "SCAN018",
+            Grade.FAIL,
+            f"{relative} could not be read ({_strerror(exc)}), so whether it is a script or a "
+            "zip archive Python runs was not checked",
+            "Make it readable, or leave it out of the skill.",
+            relative,
+        )
+    )
 
 
 _STOPPED = (
