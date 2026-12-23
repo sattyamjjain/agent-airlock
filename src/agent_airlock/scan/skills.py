@@ -1053,7 +1053,8 @@ def _bundled_files(root: Path, unlisted: list[OSError] | None = None) -> Iterato
 
     Each path comes with its kind: ``file`` outside a git folder, else
     :func:`_git_dir.kind` (1.3.11, second review: a ``.git`` folder in any case is walked,
-    and so is a submodule's or worktree's git folder in it, but not git's data in them)."""
+    and so is a submodule's or worktree's git folder in it; git's data is listed, not
+    read)."""
     stack: list[tuple[str, str | None]] = [(os.fspath(root), None)]
     while stack:
         current, git = stack.pop()
@@ -1078,12 +1079,8 @@ def _bundled_files(root: Path, unlisted: list[OSError] | None = None) -> Iterato
             path = os.path.join(current, entry.name)
             if _is_link(entry):  # a .git that is a link is graded as one (1.3.11)
                 yield Path(path), "file"
-            elif entry.name.casefold() == ".git":
-                below.append((path, path))
-            elif git is None:
-                below.append((path, None))
-            elif not _git_dir.unread_folder(_below(git, path)):
-                below.append((path, git))
+            else:
+                below.append((path, path if entry.name.casefold() == ".git" else git))
         stack.extend(reversed(below))
 
 
