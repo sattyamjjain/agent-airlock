@@ -596,3 +596,213 @@ class TestACarriageReturnIsAWordCharacter:
         monkeypatch.setattr(ShellCommandPolicy, "_read", counted)
         assert _CURL.decide(text).verdict == "allow"
         assert passes == [0], passes
+
+
+# ------------------------------------------------------------------ programs a runner starts
+
+_SH_TOUCH = "sh -c 'touch m'"
+_STARTED = [
+    pytest.param(f"uv run {_SH_TOUCH}", id="uv-run"),
+    pytest.param(f"uv run --with x {_SH_TOUCH}", id="uv-run-with"),
+    pytest.param(f"uv --directory d run {_SH_TOUCH}", id="uv-global-option"),
+    pytest.param(f"uv run --a-new-flag {_SH_TOUCH}", id="uv-unknown-option"),
+    pytest.param(f"uv run -p3.12 {_SH_TOUCH}", id="uv-attached-value"),
+    pytest.param(f"/home/u/bin/uv run {_SH_TOUCH}", id="uv-at-a-path"),
+    pytest.param(f"uv tool run {_SH_TOUCH}", id="uv-tool-run"),
+    pytest.param(f"uvx --from x {_SH_TOUCH}", id="uvx"),
+    pytest.param(f"conda run -n base {_SH_TOUCH}", id="conda-run"),
+    pytest.param(f"conda run --cwd /tmp {_SH_TOUCH}", id="conda-run-cwd"),
+    pytest.param(f"pipenv run {_SH_TOUCH}", id="pipenv-run"),
+    pytest.param(f"poetry run {_SH_TOUCH}", id="poetry-run"),
+    pytest.param(f"poetry -C d run {_SH_TOUCH}", id="poetry-directory"),
+    pytest.param(f"bundle exec {_SH_TOUCH}", id="bundle-exec"),
+    pytest.param(f"npx {_SH_TOUCH}", id="npx"),
+    pytest.param(f"npx --a-new-flag value {_SH_TOUCH}", id="npx-unknown-option"),
+    pytest.param(f"npx -Q value {_SH_TOUCH}", id="npx-unknown-short-option"),
+    pytest.param("npx -c 'touch m'", id="npx-call"),
+    pytest.param(f"npm exec -- {_SH_TOUCH}", id="npm-exec"),
+    pytest.param("npm x -c 'touch m'", id="npm-x-call"),
+    pytest.param("npm --call 'touch m' exec", id="npm-call-before"),
+    pytest.param("pnpm -c exec 'echo a; touch m'", id="pnpm-shell-mode-before"),
+    pytest.param(f"pnpm dlx {_SH_TOUCH}", id="pnpm-dlx"),
+    pytest.param(f"pnpm exec {_SH_TOUCH}", id="pnpm-exec"),
+    pytest.param("pnpm exec -c 'echo a; touch m'", id="pnpm-shell-mode"),
+    pytest.param(f"pnpx {_SH_TOUCH}", id="pnpx"),
+    pytest.param(f"yarn dlx {_SH_TOUCH}", id="yarn-dlx"),
+    pytest.param("yarn exec 'echo a; touch m'", id="yarn-exec"),
+    pytest.param(f"direnv exec . {_SH_TOUCH}", id="direnv-exec"),
+    pytest.param("nix-shell --run 'touch m'", id="nix-shell-run"),
+    pytest.param("nix-shell -p x --command 'touch m'", id="nix-shell-command"),
+    pytest.param("nix run nixpkgs#bash -- -c 'touch m'", id="nix-run"),
+    pytest.param(
+        "nix --option sandbox false run nixpkgs#bash -- -c 'touch m'", id="nix-global-pair"
+    ),
+    pytest.param(f"nix shell nixpkgs#x -c {_SH_TOUCH}", id="nix-shell-c"),
+    pytest.param(f"nix develop -c {_SH_TOUCH}", id="nix-develop-c"),
+    pytest.param(f"lxc exec c -- {_SH_TOUCH}", id="lxc-exec"),
+    pytest.param(f"lxc exec c --env A=B -- {_SH_TOUCH}", id="lxc-exec-option"),
+    pytest.param(f"lxc exec -- c {_SH_TOUCH}", id="lxc-exec-operand-after-dashes"),
+    pytest.param("vagrant ssh -c 'touch m'", id="vagrant-ssh"),
+    pytest.param("vagrant ssh -c'touch m'", id="vagrant-ssh-attached"),
+    pytest.param("vagrant ssh -- -o ProxyCommand='touch m' x", id="vagrant-ssh-arguments"),
+    pytest.param(f"xcrun {_SH_TOUCH}", id="xcrun"),
+    pytest.param("parallel ::: 'touch m'", id="parallel-arguments"),
+    pytest.param("/home/u/bin/parallel ::: 'touch m'", id="parallel-at-a-path"),
+    pytest.param("parallel 'touch {}' ::: m", id="parallel-command"),
+    pytest.param(f"parallel {_SH_TOUCH} ::: x", id="parallel-shell"),
+]
+
+
+class TestRunnersStartTheirCommand:
+    """A package manager's or environment's runner starts its operand as a program (or a
+    line a shell runs): that command is judged beside the runner, which stays a leaf an
+    allow rule must name."""
+
+    @pytest.mark.parametrize("command", _STARTED)
+    def test_the_command_it_starts_is_read(self, command: str) -> None:
+        _denied(NO_TOUCH, command, "touch")
+
+    @pytest.mark.parametrize(
+        ("command", "rule"),
+        [
+            pytest.param("uv run sh -c 'rm -rf /tmp/x'", "rm -*[rR]*", id="uv-run"),
+            pytest.param("npx -c 'git push --force'", "git push --force*", id="npx-call"),
+        ],
+    )
+    def test_the_preset_reads_it(self, command: str, rule: str) -> None:
+        _denied(PRESET, command, rule)
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param("echo 'touch m' | at now", id="at-stdin"),
+            pytest.param("at -f job.sh now", id="at-file"),
+            pytest.param("/home/u/bin/at now < job.sh", id="at-at-a-path"),
+            pytest.param("at -ql now < job.sh", id="at-queue-cluster"),
+            pytest.param("echo 'touch m' | batch", id="batch"),
+            pytest.param("echo '* * * * * touch m' | crontab -", id="crontab-stdin"),
+            pytest.param("crontab cron.txt", id="crontab-file"),
+            pytest.param("crontab -e", id="crontab-edit"),
+            pytest.param("cat cmds | parallel", id="parallel-stdin"),
+            pytest.param("parallel -a cmds", id="parallel-file"),
+            pytest.param("parallel :::: cmds", id="parallel-argfile"),
+            pytest.param("parallel -a cmds ::: x", id="parallel-file-and-arguments"),
+            pytest.param("parallel echo '{= $_=1 =}' ::: a", id="parallel-perl"),
+            pytest.param("parallel --rpl '{x} s/a/b/' echo ::: a", id="parallel-rpl"),
+            pytest.param("parallel --sql-master x echo ::: a", id="parallel-sql"),
+            pytest.param("parallel --parens ,, echo ,,1,, ::: a", id="parallel-parens"),
+            pytest.param("parallel -J prof echo ::: a", id="parallel-profile"),
+            pytest.param("parallel --fil cat echo ::: a", id="parallel-prefix"),
+            pytest.param("parallel --o echo ::: a", id="parallel-short-prefix"),
+            pytest.param("parallel -S host echo ::: a", id="parallel-sshlogin"),
+            pytest.param("parallel --sshlogin 'ssh -o X host' echo ::: a", id="parallel-ssh"),
+            pytest.param("PARALLEL=-j2 parallel echo ::: a", id="parallel-options-variable"),
+            pytest.param("PARALLEL_SHELL=bash parallel echo ::: a", id="parallel-shell-variable"),
+            pytest.param("npm_config_call='touch m' npx", id="npm-call-variable"),
+            pytest.param("Npm_Config_Call='touch m' npx", id="npm-call-variable-case"),
+            pytest.param("export npm_config_call='touch m'; npx", id="npm-call-exported"),
+            pytest.param("NPM_CONFIG_SCRIPT_SHELL=python npx -c ls", id="npm-shell-variable"),
+            pytest.param("nix-shell -p x", id="nix-shell-bare"),
+            pytest.param("nix shell nixpkgs#x", id="nix-shell-new-bare"),
+            pytest.param("nix develop", id="nix-develop-bare"),
+            pytest.param("npx --script-shell=python -c 'import os'", id="npx-script-shell"),
+            pytest.param('npx --script-shell="$S" -c ls', id="npx-script-shell-value"),
+            pytest.param("uv run -", id="uv-run-stdin"),
+            pytest.param("echo 'select 1' | uv run sqlite3 db", id="runner-stdin-tool"),
+        ],
+    )
+    def test_what_it_cannot_see_is_refused(self, command: str) -> None:
+        _denied(NO_TOUCH, command, "unanalyzable")
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "uv run pytest -q",
+            "uv run --frozen pytest tests/",
+            "uvx ruff check .",
+            "uvx --from 'ruff==0.6' ruff format",
+            "uv sync",
+            "poetry run pytest",
+            "bundle exec rspec",
+            "npx prettier --check .",
+            "npm exec -- vitest run",
+            "npm run build",
+            "pnpm exec jest",
+            "nix develop -c pytest",
+            "nix develop --build",
+            "nix-shell -p python3 --run 'pytest -q'",
+            "xcrun --show-sdk-path",
+            "xcrun --find clang",
+            "parallel gzip ::: a.log b.log",
+            "parallel -j4 --bar --colsep , --tag --res out echo ::: a",
+            "parallel --eof x echo ::: a",
+            "npm_config_yes=true npx prettier --check .",
+            "ls | parallel echo",
+            "crontab -l",
+            "at -l",
+            "atq",
+        ],
+    )
+    def test_ordinary_lines_keep_their_verdict(self, command: str) -> None:
+        assert NO_TOUCH.decide(command).verdict == "allow", command
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param("npx " + " ".join(f"--a{i} b{i}" for i in range(9)) + " x", id="npx"),
+            pytest.param("nix develop " + "-c " * 9 + "x", id="nix-develop"),
+            pytest.param("nix" + " --impure run" * 9 + " nixpkgs#x", id="nix"),
+            pytest.param("parallel " + "--q w " * 9 + "::: x", id="parallel"),
+        ],
+    )
+    def test_too_many_readings_are_refused(self, command: str) -> None:
+        _denied(NO_TOUCH, command, "unanalyzable")
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param("npx " + " ".join(f"--a{i} b{i}" for i in range(7)) + " x", id="npx"),
+            pytest.param("nix develop " + "-c " * 7 + "x", id="nix-develop"),
+        ],
+    )
+    def test_a_few_readings_are_read(self, command: str) -> None:
+        assert NO_TOUCH.decide(command).verdict == "allow", command
+
+    def test_an_allow_rule_names_the_command_too(self) -> None:
+        runner_only = ShellCommandPolicy(allow=("uv *",), default="deny")
+        both = ShellCommandPolicy(allow=("uv *", "pytest *"), default="deny")
+        assert runner_only.decide("uv run pytest -q").verdict == "deny"
+        assert both.decide("uv run pytest -q").verdict == "allow"
+
+    @pytest.mark.parametrize(
+        ("command", "program"),
+        [
+            pytest.param("uv run app.py", ["python", "app.py"], id="uv-script"),
+            pytest.param("uv run --script tool", ["python", "tool"], id="uv-script-option"),
+            pytest.param("npx cowsay@1.5 hi", ["cowsay", "hi"], id="npx-version"),
+            pytest.param("uvx ruff==0.6 check", ["ruff", "check"], id="uvx-version"),
+            pytest.param("nix run nixpkgs#python3Packages.black -- .", ["black", "."], id="nix"),
+        ],
+    )
+    def test_the_program_a_runner_names(self, command: str, program: list[str]) -> None:
+        leaves = [leaf for leaf, _ in _innermost_argvs(command, strict=True)]
+        assert program in leaves, leaves
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param("conda run --cwd /etc sh -c 'echo x > passwd'", id="conda"),
+            pytest.param("pnpm -C /etc exec sh -c 'echo x > passwd'", id="pnpm-before"),
+        ],
+    )
+    def test_a_directory_option_is_read(self, command: str) -> None:
+        _denied(NO_TOUCH, command, _ETC)
+
+    def test_an_option_that_starts_nothing_is_read(self) -> None:
+        xcrun = ShellCommandPolicy(allow=("xcrun *",), default="deny")
+        assert xcrun.decide("xcrun --find clang").verdict == "allow"
+        assert xcrun.decide("xcrun clang -v").verdict == "deny"
+
+    def test_the_install_checks_read_a_line_it_runs(self) -> None:
+        leaves = [leaf for leaf, _ in _innermost_argvs("npx -c 'npm i evil'", strict=True)]
+        assert ["npm", "i", "evil"] in leaves, leaves
