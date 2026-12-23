@@ -3,7 +3,7 @@ date: 2026-12-09
 decided_by: Claude Code session
 recorded_by: Sattyam Jain
 area: benchmarks-and-red-team
-status: accepted
+status: superseded-by 2026-12-22-harness-rerun-in-december.md
 source: session 2026-12-09; tracked on issue #630
 ---
 The harness row, dated 2026-12-08, is not re-run in December. Its re-run is due in the first
