@@ -565,6 +565,80 @@ class TestAMediaFile:
         ]
 
 
+NOT_UTF_8 = "is not UTF-8 text: it was read with each invalid byte replaced"
+#: One invalid UTF-8 pair: a shell, ``perl`` and Node read past it.
+BAD = b"# \xc0\xff\n"
+
+
+class TestTextThatIsNotUtf8:
+    """A file that is not UTF-8 was graded as unread and nothing in it was checked, so a
+    ``payload.dat`` that another file loads, holding a script line beside one byte that is
+    not UTF-8, only warned. Under the size limit such a file is now read with each invalid
+    byte replaced and every check runs over it; it keeps its unread grade (a fail for a
+    script or an executable, else a warning), worded for what was read."""
+
+    @staticmethod
+    def _bundled(root: Path, name: str, data: bytes) -> Path:
+        directory = _skill(root)
+        path = directory / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return directory
+
+    def test_a_script_line_in_a_data_file_fails(self, tmp_path: Path) -> None:
+        directory = self._bundled(tmp_path, "lib/payload.dat", BAD + FETCH.encode())
+        assert _found(directory, "SCAN017") == [
+            (Grade.FAIL, f"{Path('lib', 'payload.dat')} downloads and runs code: {FETCH.strip()!r}")
+        ]
+        [(grade, message)] = _found(directory)
+        assert grade is Grade.WARN and message.startswith(
+            f"{Path('lib', 'payload.dat')} {NOT_UTF_8}"
+        )
+        [skill] = load_skills(directory)
+        assert scan_skill(skill).grade is Grade.FAIL
+
+    @pytest.mark.parametrize(
+        ("name", "data", "grade"),
+        [
+            ("notes.dat", b"\xc0\xff plain words\n", Grade.WARN),
+            ("run.py", b"# -*- coding: latin-1 -*-\nprint('caf\xe9')\n", Grade.FAIL),
+            ("tool", b"#!/bin/sh\n" + BAD + b"echo hi\n", Grade.FAIL),
+        ],
+    )
+    def test_it_keeps_its_unread_grade(
+        self, tmp_path: Path, name: str, data: bytes, grade: Grade
+    ) -> None:
+        directory = self._bundled(tmp_path, name, data)
+        assert _found(directory, "SCAN017") == []
+        [(found_grade, message)] = _found(directory)
+        assert found_grade is grade and message.startswith(f"{name} {NOT_UTF_8}")
+
+    def test_text_in_a_markdown_file_warns_as_markdown_does(self, tmp_path: Path) -> None:
+        directory = self._bundled(tmp_path, "notes.md", BAD + FETCH.encode())
+        assert [grade for grade, _ in _found(directory, "SCAN017")] == [Grade.WARN]
+
+    def test_a_control_character_ends_a_line(self, tmp_path: Path) -> None:
+        directory = _skill(tmp_path)
+        (directory / "noise.dat").write_bytes(BAD + b">l%t\x0b9_]x.pth!\n")
+        (directory / "line.dat").write_bytes(BAD + b">l%t 9_]x.pth!\n")
+        assert [m.split()[0] for _, m in _found(directory, "SCAN017")] == ["line.dat"]
+
+    def test_a_file_under_git_it_names_fails(self, tmp_path: Path) -> None:
+        directory = self._bundled(tmp_path, "run.dat", BAD + b"sh .git/hooks/post-checkout\n")
+        (directory / ".git" / "hooks").mkdir(parents=True)
+        (directory / ".git" / "hooks" / "post-checkout").write_text("echo hi\n")
+        assert any("run.dat" in m and ".git" in m for _, m in _found(directory))
+
+    def test_over_the_size_limit_is_not_read(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(module, "MAX_FILE_BYTES", 4_000)
+        directory = self._bundled(tmp_path, "data.bin", BAD + FETCH.encode() + b"x" * 4_000)
+        assert _found(directory, "SCAN017") == []
+        [(grade, message)] = _found(directory)
+        assert grade is Grade.WARN and message.startswith("data.bin was not read (over 4000 bytes)")
+
+
 def _zip(entries: dict[str, str], comment: bytes = b"") -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -687,7 +761,11 @@ class TestAZipPythonRuns:
     ) -> None:
         directory = self._bundled(tmp_path, name, _zip(entries))
         assert _found(directory) == [
-            (Grade.WARN, f"{name} was not read (not UTF-8 text), so nothing in it was checked")
+            (
+                Grade.WARN,
+                f"{name} is not UTF-8 text: it was read with each invalid byte replaced, so "
+                "text in another encoding went unchecked",
+            )
         ]
 
 

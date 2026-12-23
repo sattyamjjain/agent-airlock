@@ -34,7 +34,9 @@ path and grades it with the same report ``scan-tools`` uses:
   never opened; a file of any name ending in a zip archive Python runs
   (:func:`_zip_main`); a path the scan could not look up; more than ``MAX_LISTED_FILES``
   paths in a skill; or an error that stopped the scan of the skill. Media is read since
-  1.3.11, each invalid byte replaced, and goes unread only over ``MAX_MEDIA_BYTES``.
+  1.3.11, each invalid byte replaced, and goes unread only over ``MAX_MEDIA_BYTES``; any
+  other file that is not UTF-8 is read so too, and every check runs over it, while it keeps
+  its unread grade (:func:`_not_utf_8`).
 
 A ``SKILL.md`` a skill bundles, in any case, meets the ``SKILL.md`` checks too (1.3.11),
 reported under the skill with its path.
@@ -112,7 +114,7 @@ _RUNS_NEXT = re.compile(
 )
 #: Media suffixes. Until 1.3.11 a file with one was never read; a shell, ``perl -x``,
 #: ``ruby -x`` and ``python3 -x`` all run a script line after a PNG, JPEG, ICO or MP4
-#: header, so it is now read with each invalid UTF-8 byte replaced (:func:`_read_media`).
+#: header, so it is now read with each invalid UTF-8 byte replaced (:func:`_read_replacing`).
 _MEDIA_SUFFIXES = frozenset(
     {
         ".png",
@@ -321,35 +323,38 @@ def _read(path: Path, *, follow: bool = True) -> tuple[str | None, str]:
         with open(_open_regular(path, follow), encoding="utf-8") as handle:
             return handle.read(), ""
     except UnicodeDecodeError:
-        return None, "not UTF-8 text"
+        return None, _NOT_UTF_8
     except OSError as exc:
         return None, f"unreadable ({exc.strerror or type(exc).__name__})"
 
 
-#: Control characters a media file's text breaks its lines at (1.3.11), tab and newline
-#: aside. Binary data holds one every few bytes, so a pattern's ``[^\n]*`` spans a few
-#: characters of it rather than a whole image (one generated PNG matched a pattern across
-#: 130 characters of noise); a control character inside a shell command breaks the command.
-_MEDIA_BREAKS = dict.fromkeys((*range(0x00, 0x09), *range(0x0B, 0x20), 0x7F), "\n")
+_NOT_UTF_8 = "not UTF-8 text"
+#: Control characters the text of a file read with replacement breaks its lines at
+#: (1.3.11), tab and newline aside. Binary data holds one every few bytes, so a pattern's
+#: ``[^\n]*`` spans a few characters of it rather than a whole image (one generated PNG
+#: matched a pattern across 130 characters of noise); a control character inside a shell
+#: command breaks the command.
+_CONTROL_BREAKS = dict.fromkeys((*range(0x00, 0x09), *range(0x0B, 0x20), 0x7F), "\n")
 
 
-def _read_media(path: Path) -> tuple[str | None, str]:
-    """A media file's text, each invalid UTF-8 byte replaced and each control character
-    read as a line break (1.3.11), or None and why it was not read (over
-    ``MAX_MEDIA_BYTES``, unreadable). A real image or font holds no script pattern; a
-    script line a shell or ``perl -x`` reaches past its header does.
+def _read_replacing(path: Path, limit: int) -> tuple[str | None, str]:
+    """A file's text, each invalid UTF-8 byte replaced and each control character read as
+    a line break (1.3.11), or None and why it was not read (over ``limit`` bytes,
+    unreadable). Media is read so, and so is any other file that is not UTF-8: a shell,
+    ``perl -x`` and Node all run a script past bytes that are not UTF-8, while a real image
+    or font holds no script pattern.
 
     Raises:
         _NotRegular: ``path`` is not a regular file.
     """
     try:
         with open(_open_regular(path), "rb") as handle:
-            data = handle.read(MAX_MEDIA_BYTES + 1)
+            data = handle.read(limit + 1)
     except OSError as exc:
         return None, f"unreadable ({_strerror(exc)})"
-    if len(data) > MAX_MEDIA_BYTES:
-        return None, f"over {MAX_MEDIA_BYTES} bytes"
-    return data.decode("utf-8", errors="replace").translate(_MEDIA_BREAKS), ""
+    if len(data) > limit:
+        return None, f"over {limit} bytes"
+    return data.decode("utf-8", errors="replace").translate(_CONTROL_BREAKS), ""
 
 
 def _read_text(path: Path, warnings: list[str]) -> str | None:
@@ -856,9 +861,13 @@ def _check_contents(root: Path, path: Path, relative: str, out: list[ContractVio
         )
         return
     if path.suffix.lower() in _MEDIA_SUFFIXES:
-        text, why = _read_media(path)
+        text, why = _read_replacing(path, MAX_MEDIA_BYTES)
     else:
         text, why = _read(path, follow=False)
+        if text is None and why == _NOT_UTF_8:
+            text, why = _read_replacing(path, MAX_FILE_BYTES)
+            if text is not None:
+                _not_utf_8(relative, out, runnable=_runnable(path, head))
     if text is None:
         _unread(relative, why, out, runnable=_runnable(path, head))
         return
@@ -1113,6 +1122,36 @@ def _runnable(path: Path, head: bytes = b"") -> bool:
     except OSError:
         return False
     return stat.S_ISREG(mode) and bool(mode & 0o111)
+
+
+def _not_utf_8(relative: str, out: list[ContractViolation], *, runnable: bool) -> None:
+    """A file that is not UTF-8, read with each invalid byte replaced (1.3.11): its unread
+    grade stays, a fail when it is a script or an executable, else a warning, since text
+    in another encoding (UTF-16, say) was not read as its reader reads it."""
+    message = (
+        f"{relative} is not UTF-8 text: it was read with each invalid byte replaced, so text "
+        "in another encoding went unchecked"
+    )
+    if runnable:
+        out.append(
+            _v(
+                "SCAN018",
+                Grade.FAIL,
+                f"{message}, and it is a script or an executable an agent could run",
+                "Ship it as UTF-8 text so it can be checked, or drop it.",
+                relative,
+            )
+        )
+        return
+    out.append(
+        _v(
+            "SCAN018",
+            Grade.WARN,
+            message,
+            "Review the file by hand, or ship it as UTF-8 text.",
+            relative,
+        )
+    )
 
 
 def _unread(relative: str, why: str, out: list[ContractViolation], *, runnable: bool) -> None:
