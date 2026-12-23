@@ -2519,8 +2519,76 @@ def _join_runless_call(context: AirlockContext[Any]) -> None:
 def _unkept(context: AirlockContext[Any]) -> dict[str, bool]:
     """``keep=False`` for a session-scoped guard's record call when a door keeps the call
     in no run (``context._door_unkept``, 1.3.11), else nothing: a guard subclass that
-    overrides the record call with its pre-1.3.11 signature still serves every other call."""
+    overrides the record call with its pre-1.3.11 signature still serves every other call,
+    and a call kept in no run is refused naming it (:func:`_keepless`)."""
     return {"keep": False} if context._door_unkept else {}
+
+
+#: Whether a guard's record method takes ``keep=`` (1.3.11), by function.
+_TAKES_KEEP: dict[Any, bool] = {}
+#: The record methods already logged as taking no ``keep=``: one log line each.
+_KEEPLESS_LOGGED: set[str] = set()
+
+
+def _takes_keep(method: Any) -> bool:
+    """Whether ``method`` takes ``keep`` by keyword (or any keyword). Read once per
+    function; one whose signature cannot be read takes none."""
+    function = getattr(method, "__func__", method)
+    with contextlib.suppress(TypeError):  # an unhashable callable is read every time
+        if function in _TAKES_KEEP:
+            return _TAKES_KEEP[function]
+    try:
+        parameters = inspect.signature(method).parameters.values()
+    except (TypeError, ValueError):
+        takes = False
+    else:
+        takes = any(
+            parameter.kind is inspect.Parameter.VAR_KEYWORD
+            or (
+                parameter.name == "keep" and parameter.kind is not inspect.Parameter.POSITIONAL_ONLY
+            )
+            for parameter in parameters
+        )
+    with contextlib.suppress(TypeError):
+        _TAKES_KEEP[function] = takes
+    return takes
+
+
+def _keepless(
+    func_name: str, guard: object, method: str, context: AirlockContext[Any]
+) -> AirlockResponse | None:
+    """The refusal of a call a door keeps in no run (``context._door_unkept``, 1.3.11) when
+    ``guard``'s record method takes no ``keep=``, else None. Calling it as it is would write
+    the call into a run every caller with no identity shares, and calling it with
+    ``keep=False`` raises a TypeError; it is refused, naming the guard and the parameter,
+    and logged once per method."""
+    if not context._door_unkept or _takes_keep(getattr(guard, method, None)):
+        return None
+    name = f"{type(guard).__qualname__}.{method}"
+    if name not in _KEEPLESS_LOGGED:
+        _KEEPLESS_LOGGED.add(name)
+        logger.error(
+            "guard_takes_no_keep",
+            guard=f"{type(guard).__module__}.{name}",
+            note=(
+                "a door keeps this call in no run and the method takes no keep= parameter; "
+                "such calls are refused until it takes keep= as its base class does (1.3.11)"
+            ),
+        )
+    return AirlockResponse.blocked_response(
+        reason=BlockReason.POLICY_INDETERMINATE,
+        error=(
+            f"AIRLOCK_BLOCK: Tool '{func_name}' refused: {name} takes no keep= parameter, so "
+            "this call, which is kept in no run, cannot be checked; it is refused rather than "
+            "allowed"
+        ),
+        fix_hints=[
+            "A guard is out of date; this is not about the arguments",
+            f"Give {name} the keep= parameter its base class takes (1.3.11)",
+        ],
+        metadata={"function": func_name, "policy": type(guard).__qualname__},
+        rule_id=f"guard_error:{name}",
+    )
 
 
 def join_run(context: AirlockContext[Any], run: AirlockContext[Any]) -> None:
@@ -5142,6 +5210,9 @@ class Airlock:
         guard = resolved_policy._amplification_guard
         if guard is None:
             return None
+        keepless = _keepless(func_name, guard, "record_and_check", context)
+        if keepless is not None:
+            return keepless
 
         decision = guard.record_and_check(
             # A door's key (doors/runs.guard_key): two principals naming one session have
@@ -6301,6 +6372,10 @@ class Airlock:
                 ),
             )
 
+        keepless = _keepless(func_name, guard, "record_and_check", context)
+        if keepless is not None:
+            return keepless
+
         # Lazy import to avoid the module-level cycle (sequence_guard
         # imports PolicyViolation from policy.py).
         from .sequence_guard import SequenceViolation
@@ -6400,6 +6475,9 @@ class Airlock:
         # policy.py).
         from .action_contradiction_gate import ActionContradictionViolation
 
+        keepless = _keepless(func_name, gate, "check_action", context)
+        if keepless is not None:
+            return keepless
         try:
             noted = gate.check_action(
                 context=context,
