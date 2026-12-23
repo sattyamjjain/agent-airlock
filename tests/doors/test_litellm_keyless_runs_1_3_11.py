@@ -1,11 +1,12 @@
-"""1.3.11: a LiteLLM call made with no virtual key is decided in a run of its own.
+"""1.3.11: a LiteLLM call that names no caller is decided in a run of its own.
 
 The guardrail keeps each virtual key's runs apart (``litellm-key:<hash>``), and a keyed
 request that names a session (``x-litellm-session-id``, else ``mcp-session-id``) belongs to
-that session's run under its key. A request with no key has no tenant, so its session header
-named a run that every keyless caller naming the same session shared: one caller's refusal
-halted another's calls, and their calls counted toward one loop. A keyless call now ignores
-its session header, as the 1.3.10 notes say: it is decided in a run of its own, its
+that session's run under its key. A request naming no key, user or team has no tenant
+(``test_litellm_caller_identity_1_3_11`` covers a user or team with no key), so its session
+header named a run that every such caller naming the same session shared: one caller's
+refusal halted another's calls, and their calls counted toward one loop. Such a call now
+ignores its session header, as the 1.3.10 notes say: it is decided in a run of its own, its
 refusals are recorded and halt nothing, whatever session it names.
 """
 
