@@ -981,11 +981,6 @@ class TestTextAfterAHeredocBody:
                 id="dash-ends-it-sooner",
             ),
             pytest.param(
-                # bash's body never ends, so its text runs nothing; dash's ends at `$E`
-                f"<<$'E'\n{_BODY}\n$E\ntouch m\necho 'x\n",
-                id="only-dash-ends-it",
-            ),
-            pytest.param(
                 f"cat <<A\n{_BODY} \\x\nA\ntouch m\ncat <<B\n{_BODY}\nB\n", id="a-backslash-in-it"
             ),
         ],
@@ -1060,7 +1055,6 @@ class TestTextAfterAHeredocBody:
                 "cat <<$'E'\n\n\n\n\n",
                 id="dollar-quote",
             ),
-            pytest.param("cat <<E\nx\n", "cat <<E\n\n", "cat <<E\n\n", id="never-ends"),
             pytest.param("echo '<<E'\nx\nE\n", None, None, id="quoted-operator"),
             pytest.param("echo x # <<E\nx\nE\n", None, None, id="comment"),
             pytest.param("cat <<<E\nx\nE\n", None, None, id="here-string"),
@@ -1083,7 +1077,6 @@ class TestTextAfterAHeredocBody:
             pytest.param(
                 f"cat <<$'E'\n{_BODY}\n$E\nnpm install evil\ncat <<F\n{_BODY}\nF\nE\n", id="dash"
             ),
-            pytest.param(f"<<$'E'\n{_BODY}\n$E\nnpm install evil\necho 'x\n", id="only-dash"),
         ],
     )
     def test_the_install_checks_read_the_command_after_it(self, line: str) -> None:
@@ -1112,6 +1105,111 @@ class TestTextAfterAHeredocBody:
         # split hands its filter to $SHELL -c; sqlite3 there reads its commands from stdin
         line = f"cat <<A\n{_BODY}\nA\nsqlite3 db\ncat <<B\n{_BODY}\nB\n"
         _denied(NO_TOUCH, f"split --filter={scp.shlex.quote(line)} x", "unanalyzable")
+
+
+_AFTER = f"touch m\ncat <<B\n{_BODY}\nB\n"
+
+
+class TestAHeredocDelimiterHoldingAnExpansion:
+    """Each shell ends a heredoc's delimiter word where it ends an expansion or substitution
+    in it, a space or ``;`` inside included: ``cat <<${X:-a b}`` ends its body at a line
+    ``${X:-a b}``, and bash 5.3 and 3.2 and zsh run what follows (dash refuses the word).
+    Where the shells end such a word, and how they take its quotes out, differ, so a line
+    whose delimiter holds one is refused; so is a line whose heredoc body runs to its end in
+    a text that blanks the bodies, rather than blanked to the end."""
+
+    @pytest.mark.parametrize(
+        ("word", "end"),
+        [
+            pytest.param("${X:-a b}", "${X:-a b}", id="space"),
+            pytest.param("${X:-a;b}", "${X:-a;b}", id="semicolon"),
+            pytest.param("${X:-a)b}", "${X:-a)b}", id="parenthesis"),
+            pytest.param("${X:-${Y:-a b}}", "${X:-${Y:-a b}}", id="nested"),
+            pytest.param('"${X:-a b}"', "${X:-a b}", id="double-quoted"),
+            pytest.param('${X:-"a b"}', "${X:-a b}", id="quotes-inside"),
+            pytest.param("${X}", "${X}", id="braced"),
+            pytest.param(f"${NL}{{X:-a b}}", "${X:-a b}", id="continued"),
+            pytest.param("$[1 + 2]", "$[1 + 2]", id="old-arithmetic"),
+            pytest.param("$(echo a b)", "$(echo a b)", id="substitution"),
+            pytest.param('"$(echo "a b")"', '$(echo "a b")', id="quoted-substitution"),
+            pytest.param("`echo a b`", "`echo a b`", id="backticks"),
+            pytest.param("$((1 + 2))", "$((1 + 2))", id="arithmetic"),
+            pytest.param("E@(a b)", "E@(a b)", id="extended-glob"),
+        ],
+    )
+    def test_the_line_is_refused(self, word: str, end: str) -> None:
+        _denied(NO_TOUCH, f"cat <<{word}\n{_BODY}\n{end}\n{_AFTER}", "unanalyzable")
+
+    def test_the_preset_refuses_it(self) -> None:
+        line = "cat <<${X:-a b}\nit's\n${X:-a b}\ntouch m\necho '"
+        _denied(PRESET, line, "unanalyzable")
+        _denied(PRESET, line.replace(" ", ";"), "unanalyzable")
+
+    @pytest.mark.parametrize(
+        ("word", "end"),
+        [
+            pytest.param('"a b"', "a b", id="double-quoted-space"),
+            pytest.param("'a b'", "a b", id="single-quoted-space"),
+            pytest.param("a\\ b", "a b", id="escaped-space"),
+            pytest.param('"a;b"', "a;b", id="quoted-semicolon"),
+            pytest.param("'${X:-a b}'", "${X:-a b}", id="single-quoted-expansion"),
+            pytest.param("\\${X}", "${X}", id="escaped-dollar"),
+            pytest.param("$X", "$X", id="plain-dollar"),
+        ],
+    )
+    def test_a_delimiter_the_check_reads_ends_the_body(self, word: str, end: str) -> None:
+        _denied(NO_TOUCH, f"cat <<{word}\n{_BODY}\n{end}\n{_AFTER}", "touch")
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param(f"cat <<E\n{_BODY}\nE \ntouch m\necho 'x", id="a-space-after-the-end"),
+            pytest.param(f"cat <<-E\n{_BODY}\n  E\ntouch m\necho 'x", id="spaces-not-tabs"),
+            # bash's body never ends, so its text runs nothing; dash's ends at `$E`
+            pytest.param(f"<<$'E'\n{_BODY}\n$E\ntouch m\necho 'x\n", id="only-dash-ends-it"),
+        ],
+    )
+    def test_a_body_that_never_ends_is_refused(self, command: str) -> None:
+        _denied(NO_TOUCH, command, "unanalyzable")
+
+    @pytest.mark.parametrize("dash", [False, True])
+    def test_the_texts_refuse_what_they_cannot_end(self, dash: bool) -> None:
+        with pytest.raises(scp._Unanalyzable):
+            _joined("cat <<E\nx\n", dash=dash, blank=True)
+        with pytest.raises(scp._Unanalyzable):
+            _joined("cat <<${X:-a b}\nx\n${X:-a b}\n", dash=dash, blank=True)
+        with pytest.raises(scp._Unanalyzable):
+            _joined(f"cat <<${{X:-a b}}{NL}\nx\n", dash=dash)
+        assert _joined("cat <<E", dash=dash, blank=True) == "cat <<E"  # no body to blank
+        assert _joined("cat <<E\n", dash=dash, blank=True) == "cat <<E\n"
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            pytest.param(f"<<$'E'\n{_BODY}\n$E\nnpm install evil\necho 'x\n", id="never-ends"),
+            pytest.param(
+                f"cat <<${{X:-a b}}\n{_BODY}\n${{X:-a b}}\nnpm install evil\necho 'x",
+                id="expansion",
+            ),
+        ],
+    )
+    def test_the_install_checks_refuse_it(self, line: str) -> None:
+        with pytest.raises(scp._Unanalyzable):
+            _innermost_argvs(line, strict=True)
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "cat > notes.txt <<'EOF'\nsay \"hi\" and 'bye'\nEOF\necho done",
+            "cat <<-'EOF'\n\tsay 'hi'\n\tEOF\n",
+            "git commit -F - <<'MSG'\nfix: say \"hi\"\nMSG\n",
+            "cat <<\"END TEXT\"\nsay 'hi'\nEND TEXT\necho 'done'",
+            "cat <<EOF\nsay 'hi'\nEOF",
+            "cat <<A; cat <<B\nsay 'a'\nA\nsay \"b\"\nB\nls",
+        ],
+    )
+    def test_ordinary_heredocs_keep_their_verdict(self, command: str) -> None:
+        assert NO_TOUCH.decide(command).verdict == "allow", command
 
 
 class TestHeredocCost:
