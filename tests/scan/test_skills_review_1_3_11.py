@@ -236,6 +236,31 @@ class TestTheTreeSearch:
         _skill(tmp_path / "node_modules" / "pkg")
         assert _roots(tmp_path) == ["a-clean"]
 
+    @pytest.mark.parametrize("name", ["node_modules", "venv", ".tox", "__pycache__"])
+    def test_a_plugin_named_like_a_skipped_folder_is_searched(
+        self, tmp_path: Path, name: str
+    ) -> None:
+        """The fo kit's ``fx/prune``: a marketplace's plugin may have any name."""
+        (tmp_path / ".claude-plugin").mkdir()
+        (tmp_path / ".claude-plugin" / "marketplace.json").write_text("{}", encoding="utf-8")
+        _skill(tmp_path / "plugins" / "good" / "skills", "s-good")
+        _skill(tmp_path / "plugins" / name / "skills", "s-named")
+        assert sorted(Path(root).name for root in _roots(tmp_path)) == ["s-good", "s-named"]
+
+    def test_a_skipped_folder_holding_a_plugin_is_searched(self, tmp_path: Path) -> None:
+        (tmp_path / "x" / "node_modules" / ".Claude-Plugin").mkdir(parents=True)
+        _skill(tmp_path / "x" / "node_modules" / "skills", "s-plugin")
+        _skill(tmp_path / "y" / "node_modules" / "skills", "s-dependency")
+        _skill(tmp_path / "plugins" / "venv" / "skills", "s-no-marketplace")
+        assert [Path(root).name for root in _roots(tmp_path)] == ["s-plugin"]
+
+    def test_a_marketplaces_own_dependencies_are_not_searched(self, tmp_path: Path) -> None:
+        (tmp_path / ".claude-plugin").mkdir()
+        (tmp_path / ".claude-plugin" / "marketplace.json").write_text("{}", encoding="utf-8")
+        _skill(tmp_path / "lib" / "node_modules" / "pkg", "s-dependency")
+        _skill(tmp_path / "plugins" / "good" / "skills", "s-good")
+        assert [Path(root).name for root in _roots(tmp_path)] == ["s-good"]
+
     def test_a_lowercase_skill_md(self, tmp_path: Path) -> None:
         directory = _skill(tmp_path, "d-evil")
         (directory / "SKILL.md").rename(directory / "skill.md")
