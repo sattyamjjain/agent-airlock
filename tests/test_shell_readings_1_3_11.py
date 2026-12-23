@@ -511,6 +511,75 @@ class TestDashReadsADollarBeforeAQuote:
         assert NO_TOUCH.decide('echo $"a\\" ; touch m ; \\""').verdict == "allow"
 
 
+class TestDashReadsAnAmpersandThenARedirection:
+    """dash has no ``&>``: it reads ``&``, which runs what comes before in the background,
+    then ``>``, so a word after the target starts a command. ``echo x &>/dev/null touch m``
+    runs ``touch m`` in dash 0.5; bash 5.3 and 3.2 and zsh pass ``touch m`` to echo. Such a
+    line is read as dash reads it too, and the stricter verdict stands."""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param("echo x &>/dev/null touch m", id="target"),
+            pytest.param("echo x &> /dev/null touch m", id="spaced"),
+            pytest.param("echo x &>>o touch m", id="append"),
+            pytest.param("echo x &>> o touch m", id="append-spaced"),
+            pytest.param("echo x&>o touch m", id="attached"),
+            pytest.param("echo x 1&>o touch m", id="after-a-number"),
+            pytest.param(f"echo x &>{NL}o touch m", id="continued-target"),
+            pytest.param(f"echo x &{NL}>o touch m", id="continued-operator"),
+            pytest.param("ls; echo x &>o touch m", id="second-command"),
+        ],
+    )
+    def test_the_command_after_the_target_is_read(self, command: str) -> None:
+        _denied(LISTED, command, "default")
+
+    def test_the_preset_reads_it(self) -> None:
+        # bash's reading is `cat` with four operands, which the preset allows
+        assert PRESET.decide("cat x &>/dev/null touch m").verdict == "ask"
+        _denied(PRESET, "git status &>/dev/null python3 -c 1", "unanalyzable")
+
+    @pytest.mark.parametrize(
+        ("line", "dash"),
+        [
+            pytest.param("echo x &>o touch m", "echo x & >o touch m", id="operator"),
+            pytest.param("a &>>o b", "a & >>o b", id="append"),
+            pytest.param(f"a &{NL}>o b", "a & >o b", id="continued"),
+            pytest.param("a &&>o b", "a && >o b", id="and"),
+            pytest.param('echo "&>" x', 'echo "&>" x', id="double-quoted"),
+            pytest.param("echo '&>' x", "echo '&>' x", id="single-quoted"),
+            pytest.param("echo ${X:-a&>b} x", "echo ${X:-a&>b} x", id="parameter"),
+            pytest.param("echo x # &>o", "echo x # &>o", id="comment"),
+            pytest.param("cat <<E\n&>x\nE\n", "cat <<E\n&>x\nE\n", id="heredoc-body"),
+            pytest.param("echo x 2>&1 &", "echo x 2>&1 &", id="descriptor"),
+        ],
+    )
+    def test_dash_text(self, line: str, dash: str) -> None:
+        assert _joined(line, dash=True) == dash
+        assert _joined(line) == line.replace(NL, "")
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "echo hi &>/dev/null",
+            "ls -la &>/tmp/out.txt",
+            "git status &> out.log",
+            "git fetch origin &>/dev/null &",
+            "cat x &>> log.txt",
+            'echo "a &> b"',
+            "ls -la &>/dev/null && echo ok",
+            # dash refuses `>&` before a name that is no descriptor and runs nothing
+            "echo x >&/dev/null touch m",
+        ],
+    )
+    def test_ordinary_lines_keep_their_verdict(self, command: str) -> None:
+        assert LISTED.decide(command).verdict == "allow", command
+
+    def test_a_write_dash_makes_is_read(self) -> None:
+        _denied(LISTED, "echo x &>/etc/passwd", _ETC)
+        assert PRESET.decide("git status &> out.log").verdict == "allow"
+
+
 # ------------------------------------------------------------------ carriage returns
 
 CR = "\r"
