@@ -6,7 +6,8 @@ one key: one caller's amplification ledger, sequence trace or contradiction flag
 every other caller with no user. Such a call is now judged on state of its own that is never
 stored, as a LiteLLM call with no virtual key is, so no userless caller's calls count
 against another's and a flood of them evicts no user's state. A call that names a user is
-unchanged. The engine logs once per process when such a call meets run-scoped guards.
+unchanged. The engine logs once per host and set of run-scoped guards when such a call
+meets them, saying what does not accumulate across such calls and that rate limits count.
 """
 
 from __future__ import annotations
@@ -171,6 +172,44 @@ class TestAUserlessCallKeepsNoGuardState:
         assert len(warned) == 1 and warned[0][0] == "warning"
         assert warned[0][1]["guards"] == ["run_guard"]
         assert warned[0][1]["host"] == "contextforge"
+
+    def test_the_warning_says_what_does_not_accumulate(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock.doors import engine as engine_module
+
+        monkeypatch.setattr(engine_module, "_WARNED_UNKEPT", set())
+        recorder = _Recorder()
+        monkeypatch.setattr(engine_module, "logger", recorder)
+        policy = SecurityPolicy(allowed_tools=["*"], run_guard=RunGuard(loop_repeats=3))
+        _invoke(_engine(tmp_path, policy), "read", None)
+        (note,) = [kw["note"] for _, e, kw in recorder.events if e == "door_call_in_no_kept_run"]
+        for named in ("budgets", "loop", "halts", "baseline", "rate limits still count"):
+            assert named in str(note)
+
+    def test_a_reload_that_adds_a_guard_warns_again(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock.doors import engine as engine_module
+        from agent_airlock.policy_file import PolicyFile
+
+        monkeypatch.setattr(engine_module, "_WARNED_UNKEPT", set())
+        recorder = _Recorder()
+        monkeypatch.setattr(engine_module, "logger", recorder)
+        path = tmp_path / "policy.toml"
+        head = 'schema_version = 1\nallowed_tools = ["*"]\n\n[amplification_budget]\n'
+        path.write_text(head + "max_calls_per_run = 50\n")
+        path.chmod(0o600)
+        engine = DecisionEngine(
+            PolicyFile(path, check_interval=0), agent_id="contextforge", state_dir=tmp_path / "s"
+        )
+        for _ in range(2):
+            _invoke(engine, "read", None)
+        path.write_text(head + "max_calls_per_run = 50\n\n[run_guard]\nloop_repeats = 3\n")
+        for _ in range(3):  # a save written a moment ago loads once it settles
+            _invoke(engine, "read", None)
+        warned = [kw["guards"] for _, e, kw in recorder.events if e == "door_call_in_no_kept_run"]
+        assert warned == [["amplification_budget"], ["amplification_budget", "run_guard"]]
 
     def test_no_warning_without_run_scoped_guards(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -42,8 +42,10 @@ external plugin's context carries no session or
 conversation id of the client's, and a user is shared by every run made as that user: each
 call is decided in a run of its own, and a refusal is recorded and halts nothing. A call that
 names no user (1.3.11) is judged by the session-scoped guards (amplification, sequence,
-contradiction) on state of its own that is never stored, so no such caller's calls count
-against another's (``DecisionEngine.check(keep_run=False)``).
+contradiction) as the first call of a new run that is never stored, so no such caller's
+calls count against another's, and nothing they count (budgets, loops, a learned sequence
+baseline) accumulates across such calls; rate limits still count every one
+(``DecisionEngine.check(keep_run=False)``).
 
 Checked against cpex 0.1.4 (``cpex/framework/external/mcp/client.py``,
 ``framework/models.py``) and ContextForge 1.1.2 at ``1c082902``; the user's reading against

@@ -41,7 +41,10 @@ headers LiteLLM passes on) belongs to that session's run under its tenant: the r
 from call to call and a refusal halts it as other doors halt theirs. A call naming no
 session, or naming no tenant (whatever session its headers name, since 1.3.11), is decided
 in a run of its own, so per-run limits count per tenant; its refusals are recorded, and halt
-nothing. Without LiteLLM installed the module imports, and the class refuses to be built
+nothing. A call naming no tenant is judged as the first call of a new run that is never
+stored (``check(keep_run=False)``): nothing a run counts (budgets, loops, a learned sequence
+baseline) accumulates across such calls, while rate limits still count every one. Without
+LiteLLM installed the module imports, and the class refuses to be built
 (``pip install 'litellm[proxy]'``).
 
 Checked against LiteLLM 1.112.2 (``litellm/proxy/utils.py`` ``_convert_mcp_to_llm_format``,

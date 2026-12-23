@@ -306,7 +306,8 @@ class SequenceGuard:
                 the first call of a new trace, which is never stored, so no other call's
                 history refuses it and it evicts no session's trace; in ``"baseline"`` mode
                 the stored baseline under ``session_key`` judges it as a first call and is
-                not written.
+                not written, so the baseline learns nothing from such calls and judges
+                them only by a first-call row another call stored under that key.
 
         Returns:
             The violation when ``action="warn"`` flagged the transition (0.13.0, so
