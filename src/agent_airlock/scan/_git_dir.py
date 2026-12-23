@@ -4,9 +4,10 @@ second review).
 Until then the scan read nothing under ``.git``, so a hook git runs on commit, or a
 ``core.fsmonitor`` command ``git status`` runs, passed. :func:`kind` sorts a path inside a
 git folder by its parts: a hook (any file in ``hooks/`` but a ``.sample``, which git never
-runs), the config, git's own small text files (read for the script patterns), git's own
-data (objects, logs, the index: not read), and anything else, which git does not write and
-which is read as any bundled file is. :func:`command_keys` reads a config the way git does
+runs), the config, git's own text files (read for the script patterns), git's own data
+(loose objects, packs and the index, by the names git gives them: not read), and anything
+else, which git does not write and which is read as any bundled file is. Every folder is
+listed, git's data folders too, since a file git does not write may sit in any of them. :func:`command_keys` reads a config the way git does
 and lists each key that makes git run a command (git-config(1), gitattributes(5),
 githooks(5), git-remote-ext(1)).
 
@@ -19,9 +20,24 @@ import fnmatch
 import re
 from dataclasses import dataclass
 
-#: Folders of git's own data, never read: objects and packs, reflogs, the reftable, git-lfs
-#: objects, rerere's cache and the fsmonitor daemon's socket.
-UNREAD_DIRS = frozenset({"objects", "logs", "reftable", "lfs", "rr-cache", "fsmonitor--daemon"})
+#: Git's data, by its path below a git folder, case-folded: what git (and git-lfs) write
+#: there under these names is not read. Any other file in these folders is read as a
+#: bundled file: a payload in ``.git/objects/run.sh`` is not git's (gitrepository-layout(5),
+#: git-lfs's layout, gitformat-index(5)).
+_HEX = r"[0-9a-f]"
+_OID = rf"(?:{_HEX}{{40}}|{_HEX}{{64}})"
+_DATA = re.compile(
+    rf"objects/(?:{_HEX}{{2}}/(?:{_HEX}{{38}}|{_HEX}{{62}}|tmp_obj_[\w.-]+)"
+    rf"|pack/(?:pack-{_OID}\.(?:pack|idx|rev|bitmap|keep|promisor|mtimes)"
+    rf"|multi-pack-index(?:-{_OID}\.(?:bitmap|rev))?|tmp_[\w.-]+|\.tmp-[\w.-]+)"
+    rf"|info/(?:packs|alternates|http-alternates|commit-graph"
+    rf"|commit-graphs/(?:commit-graph-chain|graph-{_OID}\.graph))"
+    rf"|incoming-[\w.-]+/.+|tmp_obj_[\w.-]+)"
+    rf"|lfs/(?:objects/{_HEX}{{2}}/{_HEX}{{2}}/{_HEX}{{64}}|tmp/.+|incomplete/.+)"
+    rf"|reftable/[\w.-]+\.ref"
+    rf"|fsmonitor--daemon/cookies/.+"
+    rf"|[^/]+\.lock"
+)
 #: Git's own text files at the top of a git folder, read for the script patterns: a shell
 #: fed ``.git/description`` runs what it holds. Any ``*_HEAD`` counts too.
 OWN_FILES = frozenset(
@@ -45,9 +61,12 @@ OWN_FILES = frozenset(
     }
 )
 #: Git's own data files at the top of a git folder, never read.
-UNREAD_FILES = frozenset({"index", "gc.pid", "gc.log", "gitk.cache", "merge_mode", "merge_rr"})
-#: Folders whose files are git's own text (``refs/**`` and the old remotes layouts).
-OWN_DIRS = frozenset({"refs", "branches", "remotes"})
+UNREAD_FILES = frozenset(
+    {"index", "gc.pid", "gitk.cache", "merge_mode", "merge_rr", "fsmonitor--daemon.ipc"}
+)
+#: Folders whose files are git's own text: refs, the old remotes layouts, reflogs,
+#: rerere's records and git-lfs's lock cache.
+OWN_DIRS = frozenset({"refs", "branches", "remotes", "logs", "rr-cache"})
 #: Git's own text files in ``info/``.
 OWN_INFO = frozenset({"exclude", "attributes", "sparse-checkout", "refs", "grafts"})
 #: Lists of commands ``git rebase --continue`` and ``git cherry-pick --continue`` run.
@@ -62,14 +81,14 @@ def kind(rest: tuple[str, ...]) -> str:
     case-folded: on a file system that ignores case ``HOOKS/pre-commit`` is the hook."""
     parts = tuple(part.casefold() for part in rest)
     first = parts[0]
-    if first in UNREAD_DIRS:
+    if _DATA.fullmatch("/".join(parts)):
         return "unread"
     if len(parts) == 1:
         if first in ("config", "config.worktree"):
             return "config"
-        if first in OWN_FILES or first.endswith("_head"):
+        if first in OWN_FILES or first.endswith("_head") or first == "gc.log":
             return "own"
-        if first in UNREAD_FILES or first.startswith("sharedindex.") or first.endswith(".lock"):
+        if first in UNREAD_FILES or first.startswith("sharedindex."):
             return "unread"
         return "file"
     if first == "hooks":
@@ -78,15 +97,11 @@ def kind(rest: tuple[str, ...]) -> str:
         return "unread" if parts[1].endswith(".sample") else "hook"
     if first in OWN_DIRS or (first == "info" and len(parts) == 2 and parts[1] in OWN_INFO):
         return "own"
+    if parts[:2] in (("lfs", "cache"), ("reftable", "tables.list")):
+        return "own"
     if len(parts) == 2 and (first, parts[1]) in TODO_FILES:
         return "todo"
     return "file"
-
-
-def unread_folder(rest: tuple[str, ...]) -> bool:
-    """Whether the folder at ``rest`` below a git folder holds only git's data, so the walk
-    does not list it."""
-    return len(rest) == 1 and rest[0].casefold() in UNREAD_DIRS
 
 
 @dataclass(frozen=True)

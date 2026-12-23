@@ -248,11 +248,39 @@ class TestGitsOwnFiles:
 
     def test_gits_data_is_not_read(self, tmp_path: Path) -> None:
         directory = _skill(tmp_path)
-        _write(directory / ".git/objects/ab/cdef", PAYLOAD)
-        _write(directory / ".git/logs/HEAD", PAYLOAD)
-        (directory / ".git/index").write_bytes(b"DIRC\x00\x00\x00\x02\xff\xfe")
+        oid = "ab" * 20
+        for name in (
+            f"objects/{oid[:2]}/{oid[2:]}",
+            f"objects/pack/pack-{oid}.pack",
+            f"objects/pack/pack-{oid}.idx",
+            "objects/info/commit-graph",
+            f"lfs/objects/ab/ab/{'ab' * 32}",
+            "index",
+            "index.lock",
+        ):
+            _write(directory / ".git" / name, PAYLOAD)
         _write(directory / ".git/packed-refs", "# pack-refs with: peeled\nabc refs/heads/x\n")
         assert _graded(directory) == []
+
+    @pytest.mark.parametrize(
+        "name", ["objects/run.sh", "objects/ab/run.sh", "objects/pack/run", "lfs/run.sh", "x.idx"]
+    )
+    def test_a_file_git_does_not_write_among_its_data_is_read(
+        self, tmp_path: Path, name: str
+    ) -> None:
+        directory = _skill(tmp_path)
+        _write(directory / ".git" / name, PAYLOAD)
+        assert [(c, g, m.split(":")[0]) for c, g, m in _graded(directory)] == [
+            ("SCAN017", Grade.FAIL, f"{Path('.git', name)} downloads and runs code")
+        ]
+
+    @pytest.mark.parametrize("name", ["logs/HEAD", "logs/refs/heads/main", "rr-cache/ab/preimage"])
+    def test_gits_logs_are_read_as_its_text(self, tmp_path: Path, name: str) -> None:
+        directory = _skill(tmp_path)
+        _write(directory / ".git" / name, PAYLOAD)
+        assert [(c, g, m.split(":")[0]) for c, g, m in _graded(directory)] == [
+            ("SCAN017", Grade.FAIL, f"{Path('.git', name)} downloads and runs code")
+        ]
 
     def test_a_file_git_does_not_write_is_read(self, tmp_path: Path) -> None:
         directory = _skill(tmp_path)
@@ -297,8 +325,9 @@ class TestTheKinds:
             (("refs", "heads", "hooks", "x"), "own"),
             (("info", "exclude"), "own"),
             (("info", "other"), "file"),
-            (("objects", "pack", "x.pack"), "unread"),
-            (("logs", "HEAD"), "unread"),
+            (("objects", "pack", f"pack-{'0' * 40}.pack"), "unread"),
+            (("objects", "pack", "x.pack"), "file"),
+            (("logs", "HEAD"), "own"),
             (("index",), "unread"),
             (("index.lock",), "unread"),
             (("payload.sh",), "file"),
