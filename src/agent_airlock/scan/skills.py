@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import codecs
 import contextlib
+import contextvars
 import errno
 import itertools
 import os
@@ -61,6 +62,7 @@ import re
 import stat
 import struct
 from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -80,6 +82,7 @@ from .contract import ContractViolation, Grade, ScanReport, ToolScanResult
 
 __all__ = [
     "FolderNotListed",
+    "ScanBudgetSpent",
     "Skill",
     "TooManySkills",
     "load_skills",
@@ -102,6 +105,13 @@ MAX_GIT_NAMES = 2_000
 #: it holds (1.3.11, second review): about its first 1.3 MiB.
 MAX_NATIVE_WORK = 8 * 1024 * 1024
 MAX_SKILLS = 2_000
+#: What one scan may read and look up (1.3.11, second review): bytes read from files, and
+#: paths listed, looked up or resolved (a link counts each part of its target). About five
+#: times what scanning the 858 skills on a developer machine took (390 MB read, 62,000
+#: paths); past either the scan stops with exit 2 (:class:`ScanBudgetSpent`), so links to
+#: one deep file cannot keep it running for minutes.
+MAX_SCAN_BYTES = 2_000_000_000
+MAX_SCAN_PATHS = 300_000
 #: Files read per skill; past this the skill is graded WARN ("not every file was read"),
 #: or FAIL when a file past it is a script or an executable (0.18.0).
 MAX_BUNDLED_FILES = 5_000
@@ -223,6 +233,85 @@ class TooManySkills(ValueError):
     """More skills under the path than the scan's limit: nothing is graded."""
 
 
+class ScanBudgetSpent(AirlockError):
+    """The scan read more bytes or looked up more paths than ``MAX_SCAN_BYTES`` or
+    ``MAX_SCAN_PATHS`` (1.3.11, second review): nothing is graded, as with
+    :class:`TooManySkills`, and the CLI exits 2."""
+
+    def __init__(self, what: str, limit: int) -> None:
+        self.what = what
+        self.limit = limit
+        super().__init__(
+            f"the scan {what} (its budget), so the tree was not graded whole; scan a narrower path"
+        )
+
+
+class _Budget:
+    """What is left of one scan's budget (:data:`MAX_SCAN_BYTES`, :data:`MAX_SCAN_PATHS`)."""
+
+    def __init__(self) -> None:
+        self.read = 0
+        self.looked = 0
+
+    def spend(self, read: int, looked: int) -> None:
+        self.read += read
+        self.looked += looked
+        if self.read > MAX_SCAN_BYTES:
+            raise ScanBudgetSpent(f"read more than {MAX_SCAN_BYTES} bytes", MAX_SCAN_BYTES)
+        if self.looked > MAX_SCAN_PATHS:
+            raise ScanBudgetSpent(f"looked up more than {MAX_SCAN_PATHS} paths", MAX_SCAN_PATHS)
+
+
+_BUDGET: contextvars.ContextVar[_Budget | None] = contextvars.ContextVar(
+    "agent_airlock_scan_budget", default=None
+)
+
+
+@contextmanager
+def _scan_budget() -> Iterator[_Budget]:
+    """The budget of the scan in progress, or a new one for a scan that starts here: the CLI
+    opens one around the search and every skill, and :func:`load_skills` and
+    :func:`scan_skill` each open their own when called alone."""
+    budget = _BUDGET.get()
+    if budget is not None:
+        yield budget
+        return
+    budget = _Budget()
+    token = _BUDGET.set(budget)
+    try:
+        yield budget
+    finally:
+        _BUDGET.reset(token)
+
+
+def _spend(read: int = 0, looked: int = 0) -> None:
+    """Count ``read`` bytes and ``looked`` paths against the scan's budget, when one is open.
+
+    Raises:
+        ScanBudgetSpent: The budget is spent.
+    """
+    budget = _BUDGET.get()
+    if budget is not None:
+        budget.spend(read, looked)
+
+
+def _folder_key(path: Path, status: os.stat_result | None = None) -> tuple[object, ...]:
+    """What tells one folder from another (1.3.11, second review): its device and inode
+    (``status``, else looked up), or, where the file system gives inode 0 (a number that
+    identifies nothing), its resolved path."""
+    if status is None:
+        try:
+            status = os.stat(path)
+        except OSError:
+            status = None
+    if status is not None and status.st_ino != 0:
+        return (status.st_dev, status.st_ino)
+    try:
+        return ("path", os.path.realpath(path))
+    except (OSError, ValueError):
+        return ("path", os.fspath(path))
+
+
 class FolderNotListed(AirlockError):
     """A folder under the path that the search for skills could not list and that holds no
     ``SKILL.md`` by name (1.3.11): a skill inside it would go ungraded, so nothing is
@@ -307,6 +396,9 @@ class Skill:
     #: The paths SKILL.md names after a program that runs them, by base name
     #: (:func:`_named_to_run`), worked out on first use.
     run_names: dict[str, set[str]] | None = field(default=None, repr=False, compare=False)
+    #: Other paths the search reached this same folder by (1.3.11, second review): a folder
+    #: is graded once, its name checked against each of these too.
+    aliases: list[Path] = field(default_factory=list)
 
     @property
     def name(self) -> str:
@@ -381,7 +473,9 @@ def _read(path: Path, *, follow: bool = True) -> tuple[str | None, str]:
         if path.stat().st_size > MAX_FILE_BYTES:
             return None, f"over {MAX_FILE_BYTES} bytes"
         with open(_open_regular(path, follow), encoding="utf-8", newline="") as handle:
-            return handle.read(), ""
+            text = handle.read()
+        _spend(read=len(text))
+        return text, ""
     except UnicodeDecodeError:
         return None, _NOT_UTF_8
     except OSError as exc:
@@ -496,13 +590,14 @@ def _skill_dirs(path: Path) -> Iterator[tuple[Path, str]]:
         if _is_manifest(path.name):
             yield path.parent, path.name
         return
-    searched: set[tuple[int, int]] = set()
+    searched: set[tuple[object, ...]] = set()
     stack = [path]
     while stack:
         folder = stack.pop()
         try:
             with os.scandir(folder) as listing:
                 entries = list(listing)
+            _spend(looked=1 + len(entries))
         except OSError as exc:
             if not _manifest_by_name(folder):
                 raise FolderNotListed(folder, exc) from exc
@@ -518,9 +613,10 @@ def _skill_dirs(path: Path) -> Iterator[tuple[Path, str]]:
             status = os.stat(folder)
         except OSError as exc:
             raise FolderNotListed(folder, exc) from exc
-        if (status.st_dev, status.st_ino) in searched:
+        key = _folder_key(folder, status)
+        if key in searched:
             continue
-        searched.add((status.st_dev, status.st_ino))
+        searched.add(key)
         below = sorted(entry.name for entry in entries if _is_folder(entry))
         stack.extend(folder / name for name in reversed(below))
 
@@ -544,24 +640,52 @@ def load_skills(path: str | Path, *, limit: int = MAX_SKILLS) -> list[Skill]:
     Searching a tree goes no deeper in ``_SKIP_DIRS`` (:func:`_skill_dirs`); inside a skill
     nothing but ``.git`` is skipped.
 
+    A folder the search reaches by more than one path (a link to it, or to a folder above
+    it) is loaded once, the other paths kept in :attr:`Skill.aliases` (1.3.11, second
+    review); each path counts against ``limit``.
+
     Raises:
         FileNotFoundError: ``path`` does not exist.
         TooManySkills: More than ``limit`` skills were found (none is returned, so a scan
             never passes on a part of the tree).
+        ScanBudgetSpent: The search looked up more than ``MAX_SCAN_PATHS`` paths.
         FolderNotListed: A folder the search could not list holds no ``SKILL.md`` by name
             (1.3.11; none is returned, for the same reason).
     """
     root = Path(path)
     if not root.exists():
         raise FileNotFoundError(f"scan-skills: path not found: {root}")
-    skills: list[Skill] = []
-    for directory, manifest in _skill_dirs(root):
-        if len(skills) >= limit:
-            raise TooManySkills(
-                f"more than {limit} skills under {root}; scan a narrower path or raise the limit"
-            )
-        skills.append(_load_one(directory, manifest))
-    return skills
+    paths: dict[tuple[object, ...], list[tuple[Path, str]]] = {}
+    with _scan_budget():
+        for found, (directory, manifest) in enumerate(_skill_dirs(root)):
+            if found >= limit:  # a second path to a skill counts too
+                raise TooManySkills(
+                    f"more than {limit} skills under {root}; scan a narrower path or raise the "
+                    "limit"
+                )
+            paths.setdefault(_folder_key(directory), []).append((directory, manifest))
+        return [_load_once(root, found) for found in paths.values()]
+
+
+def _load_once(root: Path, paths: list[tuple[Path, str]]) -> Skill:
+    """The skill at the first of ``paths`` the search reached through no link below
+    ``root`` (else the first), the others kept as its aliases (1.3.11, second review)."""
+    directory, manifest = next(
+        (found for found in paths if not _through_link(root, found[0])), paths[0]
+    )
+    skill = _load_one(directory, manifest)
+    skill.aliases = [other for other, _ in paths if other != directory]
+    return skill
+
+
+def _through_link(root: Path, directory: Path) -> bool:
+    """Whether ``directory`` is reached through a link below ``root``: it, or a folder
+    between it and ``root``, is one."""
+    try:
+        below = os.path.relpath(directory, root)
+        return os.path.realpath(directory) != os.path.join(os.path.realpath(root), below)
+    except (OSError, ValueError):
+        return True
 
 
 # -- checks -----------------------------------------------------------------------------
@@ -687,16 +811,20 @@ def _check_fields(skill: Skill, out: list[ContractViolation]) -> None:
                     "name",
                 )
             )
-        elif name != skill.root.name:
-            out.append(
-                _v(
-                    "SCAN013",
-                    Grade.WARN,
-                    f"name {name!r} does not match its directory {skill.root.name!r}",
-                    "Make the name match the directory.",
-                    "name",
+        else:
+            for directory in [skill.root, *skill.aliases]:
+                if name == directory.name:
+                    continue
+                where = "" if directory == skill.root else f" (at {directory}, a second path)"
+                out.append(
+                    _v(
+                        "SCAN013",
+                        Grade.WARN,
+                        f"name {name!r} does not match its directory {directory.name!r}{where}",
+                        "Make the name match the directory.",
+                        "name",
+                    )
                 )
-            )
     limits = {"description": 1024, "compatibility": 500}
     for key, limit in limits.items():
         value = front.get(key)
@@ -824,6 +952,7 @@ def _bundled_files(root: Path, unlisted: list[OSError] | None = None) -> Iterato
             if unlisted is not None:
                 unlisted.append(exc)
             continue
+        _spend(looked=1 + len(entries))
         folders = sorted((e for e in entries if _is_folder(e)), key=lambda e: e.name)
         for name in sorted(e.name for e in entries if not _is_folder(e)):
             yield Path(current) / name
@@ -867,6 +996,7 @@ def _looked_up(skill: Skill, path: Path, relative: str, out: list[ContractViolat
     """Whether ``path`` is a regular file by ``lstat``. A path that cannot be looked up (a
     folder listed but not searched, a name past the path limit) or is not a regular file is
     graded SCAN018 fail, and a link is graded as a link (1.3.11)."""
+    _spend(looked=1)
     try:
         kind = _kind_of(path)
     except OSError as exc:
@@ -942,6 +1072,7 @@ def _check_open(
     try:
         head = os.read(fd, _HEAD_BYTES)
         size = os.fstat(fd).st_size
+        _spend(read=len(head))
     except OSError as exc:
         why = f"unreadable ({_strerror(exc)})"
         _unread(relative, why, out, runnable=_runnable(path, named=named))
@@ -1047,7 +1178,7 @@ def _read_findings(fd: int, *, strict: bool, work: int | None = None) -> _readin
     """
     os.lseek(fd, 0, os.SEEK_SET)
     try:
-        return _reading.read_stream(
+        read = _reading.read_stream(
             fd,
             lambda: [_Findings()],
             strict=strict,
@@ -1055,7 +1186,10 @@ def _read_findings(fd: int, *, strict: bool, work: int | None = None) -> _readin
             work=MAX_WORK if work is None else work,
         )
     except _reading.NotUtf8:
+        _spend(read=os.lseek(fd, 0, os.SEEK_CUR))
         return None
+    _spend(read=read.size)
+    return read
 
 
 def _found(read: _reading.Read) -> list[_Findings]:
@@ -1188,6 +1322,7 @@ def _zip_main(path: Path, *, follow: bool = False) -> str | None:
         start = max(0, size - _ZIP_TAIL)
         handle.seek(start)
         tail = handle.read(_ZIP_TAIL)
+        _spend(read=len(tail))
         for at, directory_size in _zip_directories(tail):
             first = start + at - directory_size
             if first < 0:
@@ -1198,7 +1333,9 @@ def _zip_main(path: Path, *, follow: bool = False) -> str | None:
             if size - first > _MAX_ZIP_DIRECTORY:
                 return "its directory is too large to read"
             handle.seek(first)
-            name = _zip_main_name(handle.read(size - first))
+            directory = handle.read(size - first)
+            _spend(read=len(directory))
+            name = _zip_main_name(directory)
             if name is not None:
                 return f"it lists {name} at the top"
     return None
@@ -1320,6 +1457,7 @@ def _under_git(root: Path, bases: Iterable[Path], name: str, run: bool) -> bool:
             continue
         parts = full.relative_to(root).parts
         at = _pruned_at(parts)
+        _spend(looked=1)
         if at is None or not os.path.lexists(full) or os.path.isdir(full):
             continue
         if run or _GIT_OWN.fullmatch("/".join(parts[at + 1 :])) is None:
@@ -1363,6 +1501,7 @@ def _check_link(skill: Skill, path: Path, relative: str, out: list[ContractViola
         except (OSError, RuntimeError, ValueError) as exc:
             why = why or _unresolved(exc)
         else:
+            _spend(looked=len(target.parts))  # resolving looks up each part
             root = skill.root.resolve()
             if not target.is_relative_to(root):
                 out.append(
@@ -1406,6 +1545,7 @@ def _unfollowable(path: Path) -> str | None:
     """Why the link at ``path`` cannot be followed (1.3.11), or None when it can be or its
     target is only missing. Python 3.12's ``Path.resolve()`` raises on a loop and 3.13's
     returns a path inside it, so a loop is found by ``os.stat`` on every version."""
+    _spend(looked=1)
     try:
         os.stat(path)
     except (FileNotFoundError, NotADirectoryError):
@@ -1623,7 +1763,16 @@ def _check_nested(skill: Skill, path: Path, out: list[ContractViolation]) -> Non
 
 
 def scan_skill(skill: Skill) -> ToolScanResult:
-    """Grade one skill."""
+    """Grade one skill, within the scan's budget (:func:`_scan_budget`).
+
+    Raises:
+        ScanBudgetSpent: The scan read or looked up more than its budget.
+    """
+    with _scan_budget():
+        return _scan_skill(skill)
+
+
+def _scan_skill(skill: Skill) -> ToolScanResult:
     violations: list[ContractViolation] = []
     _check_manifest(skill, violations)
     # ``python3 SKILL.md`` reads through a link, as the scan read the file; one that is not
@@ -1669,13 +1818,27 @@ def skills_report_json(report: ScanReport, skills: list[Skill]) -> dict[str, Any
             for result in report.results
         ],
         "skills": [str(skill.root) for skill in skills],
+        **_aliases_json(skills),
     }
+
+
+def _aliases_json(skills: list[Skill]) -> dict[str, Any]:
+    """The ``aliases`` of the JSON document (1.3.11, second review): each skill reached by
+    more than one path, under the path it was graded at; absent when there are none."""
+    aliases = {str(s.root): [str(a) for a in s.aliases] for s in skills if s.aliases}
+    return {"aliases": aliases} if aliases else {}
 
 
 def scan_skills(skills: list[Skill]) -> ScanReport:
     """Grade every skill into one report (exit code 0 pass, 1 warn, 2 fail). An error while
-    grading one skill fails that skill (1.3.11); the rest are graded."""
-    return _report([_graded(s) for s in skills])
+    grading one skill fails that skill (1.3.11); the rest are graded.
+
+    Raises:
+        ScanBudgetSpent: The skills came to more than one scan's budget (1.3.11, second
+            review).
+    """
+    with _scan_budget():
+        return _report([_graded(s) for s in skills])
 
 
 def _graded(skill: Skill, errors: list[tuple[Skill, Exception]] | None = None) -> ToolScanResult:
@@ -1684,6 +1847,8 @@ def _graded(skill: Skill, errors: list[tuple[Skill, Exception]] | None = None) -
     the skills after it are still graded."""
     try:
         return scan_skill(skill)
+    except ScanBudgetSpent:  # the whole scan stops: nothing is graded
+        raise
     except Exception as exc:  # any error: the skill fails, never passes unread
         if errors is not None:
             errors.append((skill, exc))
