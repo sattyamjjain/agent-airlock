@@ -475,6 +475,27 @@ class TestAFileReadInParts:
         [(grade, message)] = _packed(directory)
         assert grade is Grade.FAIL and f"string of {length} characters" in message
 
+    @POSIX
+    def test_each_hard_link_is_read_in_its_own_language(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A file is read once however many hard links name it (1.3.11's second review),
+        and each link is graded in the spellings its own name asks for."""
+        directory = _skill(tmp_path, {"lib/a.js": _js()})
+        for name in ("b.py", "c.dat", "d.mjs"):
+            os.link(directory / "lib" / "a.js", directory / "lib" / name)
+        reads: list[bool] = []
+        original = module._read_findings
+
+        def counted(fd: int, *, strict: bool, work: int | None = None) -> object:
+            reads.append(strict)
+            return original(fd, strict=strict, work=work)
+
+        monkeypatch.setattr(module, "_read_findings", counted)
+        found = sorted(m.split()[0] for _, m in _packed(directory))
+        assert found == ["lib/a.js", "lib/c.dat", "lib/d.mjs"]
+        assert reads == [True]
+
     def test_a_string_cut_by_the_end_of_a_window_is_found(self, tmp_path: Path) -> None:
         """A line longer than a part is fed up to its last character, so the first window's
         text ends 300 characters into the string; the next window finds where it starts."""

@@ -62,9 +62,9 @@ class TestAFolderReachedTwice:
         checked: list[Path] = []
         original = module._check_file
 
-        def counted(skill: Any, path: Path, out: Any) -> None:
+        def counted(skill: Any, path: Path, *rest: Any) -> None:
             checked.append(path)
-            original(skill, path, out)
+            original(skill, path, *rest)
 
         monkeypatch.setattr(module, "_check_file", counted)
         report = scan_skills(load_skills(tree))

@@ -1068,12 +1068,15 @@ def _is_link(entry: os.DirEntry[str]) -> bool:
         return True
 
 
-def _check_file(skill: Skill, path: Path, out: list[ContractViolation]) -> None:
+def _check_file(
+    skill: Skill, path: Path, out: list[ContractViolation], seen: _Seen | None = None
+) -> None:
     relative = str(path.relative_to(skill.root))
     if not _looked_up(skill, path, relative, out):
         return
     try:
-        _check_contents(skill.root, path, relative, out, named=_named_to_run(skill, relative))
+        named = _named_to_run(skill, relative)
+        _check_contents(skill.root, path, relative, out, named=named, seen=seen)
     except _NotRegular as exc:
         _not_regular(relative, exc.kind, out)
 
@@ -1119,7 +1122,13 @@ def _not_regular(relative: str, kind: str, out: list[ContractViolation]) -> None
 
 
 def _check_contents(
-    root: Path, path: Path, relative: str, out: list[ContractViolation], *, named: bool = False
+    root: Path,
+    path: Path,
+    relative: str,
+    out: list[ContractViolation],
+    *,
+    named: bool = False,
+    seen: _Seen | None = None,
 ) -> None:
     """The checks of a bundled file :func:`_check_file` found to be a regular file by
     ``lstat``; ``named`` when SKILL.md names it after a program that runs it.
@@ -1128,7 +1137,6 @@ def _check_contents(
         _NotRegular: The file opened is not a regular file (1.3.11), by ``fstat`` on the
             descriptor.
     """
-    _check_zip(path, relative, out)
     try:
         fd = _open_regular(path)
     except OSError as exc:
@@ -1136,9 +1144,55 @@ def _check_contents(
         _unread(relative, why, out, runnable=_runnable(path, named=named))
         return
     try:
-        _check_open(root, path, relative, fd, out, named=named)
+        _check_open(root, path, relative, fd, out, named=named, seen=seen)
     finally:
         os.close(fd)
+
+
+@dataclass
+class _Content:
+    """What one file holds, read once however many hard links in the skill name it (1.3.11,
+    second review): the zip check's finding, its first bytes, its size and each reading
+    asked for, by strictness and work budget. Each path is graded from it by its own name."""
+
+    zip: str | None
+    head: bytes
+    size: int
+    reads: dict[tuple[bool, int], _reading.Read | None] = field(default_factory=dict)
+
+    def read(self, fd: int, *, strict: bool, work: int | None = None) -> _reading.Read | None:
+        """:func:`_read_findings` of the file, read on first use.
+
+        Raises:
+            OSError: The file cannot be read.
+        """
+        key = (strict, MAX_WORK if work is None else work)
+        if key not in self.reads:
+            self.reads[key] = _read_findings(fd, strict=strict, work=key[1])
+        return self.reads[key]
+
+
+#: The contents read in one skill, by device and inode (:class:`_Content`).
+_Seen = dict[tuple[int, int], _Content]
+
+
+def _content_of(fd: int, seen: _Seen | None) -> _Content:
+    """The :class:`_Content` of the file open at ``fd``: the one ``seen`` holds for its
+    device and inode, else read now and kept there. A file system that gives inode 0 says
+    nothing by it, so nothing is kept then.
+
+    Raises:
+        OSError: The file cannot be read.
+    """
+    status = os.fstat(fd)
+    key = (status.st_dev, status.st_ino)
+    if seen is not None and status.st_ino != 0 and key in seen:
+        return seen[key]
+    why = _zip_main_in(fd)
+    content = _Content(why, _read_at(fd, 0, _HEAD_BYTES), status.st_size)
+    if seen is not None and status.st_ino != 0:
+        seen[key] = content
+    return content
 
 
 #: Bytes of a file's head read to tell what it is.
@@ -1153,17 +1207,18 @@ def _check_open(
     out: list[ContractViolation],
     *,
     named: bool = False,
+    seen: _Seen | None = None,
 ) -> None:
     """:func:`_check_contents` on the file open at ``fd``."""
     suffix = path.suffix.lower()
     try:
-        head = os.read(fd, _HEAD_BYTES)
-        size = os.fstat(fd).st_size
-        _spend(read=len(head))
+        content = _content_of(fd, seen)
     except OSError as exc:
         why = f"unreadable ({_strerror(exc)})"
         _unread(relative, why, out, runnable=_runnable(path, named=named))
         return
+    _zip_found(content.zip, relative, out)
+    head, size = content.head, content.size
     runnable = _runnable(path, head, named=named)
     if suffix in (".pyc", ".pyo"):
         _compiled(relative, out, runnable=runnable)
@@ -1188,9 +1243,9 @@ def _check_open(
     media = _is_media(suffix, head)
     try:
         work = MAX_NATIVE_WORK if native else MAX_WORK
-        read = _read_findings(fd, suffix, strict=not (media or native), work=work)
+        read = content.read(fd, strict=not (media or native), work=work)
         if read is None:
-            read = _read_findings(fd, suffix, strict=False)
+            read = content.read(fd, strict=False)
             _not_utf_8(relative, out, runnable=runnable)
         elif native:
             _native_runnable(relative, out, whole=not read.spent)
@@ -1209,7 +1264,7 @@ def _check_open(
         _large(relative, out, runnable=runnable)
     findings = [] if read is None else _found(read)
     if read is not None:
-        _packed(read).report(relative, out)
+        _packed(read).report(relative, suffix, out)
     prose = suffix in (".md", ".markdown", ".txt") and not runnable
     _report_findings(findings, relative, Grade.WARN if prose else Grade.FAIL, out)
     _git_named(
@@ -1256,12 +1311,10 @@ def _native_runnable(relative: str, out: list[ContractViolation], *, whole: bool
     )
 
 
-def _read_findings(
-    fd: int, suffix: str, *, strict: bool, work: int | None = None
-) -> _reading.Read | None:
+def _read_findings(fd: int, *, strict: bool, work: int | None = None) -> _reading.Read | None:
     """Each reading of the file open at ``fd``, read from its start with a :class:`_Findings`
-    check and a :class:`_Packed` one for its suffix, until its readings come to ``work``
-    characters (default ``MAX_WORK``); None when ``strict`` and it is not UTF-8.
+    and a :class:`_Packed` check, until its readings come to ``work`` characters (default
+    ``MAX_WORK``); None when ``strict`` and it is not UTF-8.
 
     Raises:
         OSError: The file cannot be read.
@@ -1270,7 +1323,7 @@ def _read_findings(
     try:
         read = _reading.read_stream(
             fd,
-            lambda: [_Findings(), _Packed(suffix)],
+            lambda: [_Findings(), _Packed()],
             strict=strict,
             limit=MAX_CHECKED_BYTES,
             work=MAX_WORK if work is None else work,
@@ -1389,6 +1442,11 @@ def _check_zip(
         why = _zip_main(path, follow=follow)
     except OSError:  # the read that follows reports a file it cannot open
         return
+    _zip_found(why, relative, out)
+
+
+def _zip_found(why: str | None, relative: str, out: list[ContractViolation]) -> None:
+    """:func:`_check_zip`'s fail, for ``why`` :func:`_zip_main_in` gave."""
     if why is not None:
         out.append(
             _v(
@@ -1407,28 +1465,53 @@ def _zip_main(path: Path, *, follow: bool = False) -> str | None:
     last :data:`_ZIP_TAIL` bytes whose directory lists a :data:`_ZIP_MAINS` name at the top,
     or whose directory is too large to read. Both Python 3.12's reading (the standard end
     record) and 3.13's (a zip64 end record just before it) count."""
-    with open(_open_regular(path, follow), "rb") as handle:
-        size = os.fstat(handle.fileno()).st_size
-        start = max(0, size - _ZIP_TAIL)
-        handle.seek(start)
-        tail = handle.read(_ZIP_TAIL)
-        _spend(read=len(tail))
-        for at, directory_size in _zip_directories(tail):
-            first = start + at - directory_size
-            if first < 0:
-                continue
-            handle.seek(first)
-            if handle.read(4) != _ZIP_ENTRY:
-                continue
-            if size - first > _MAX_ZIP_DIRECTORY:
-                return "its directory is too large to read"
-            handle.seek(first)
-            directory = handle.read(size - first)
-            _spend(read=len(directory))
-            name = _zip_main_name(directory)
-            if name is not None:
-                return f"it lists {name} at the top"
+    fd = _open_regular(path, follow)
+    try:
+        return _zip_main_in(fd)
+    finally:
+        os.close(fd)
+
+
+def _zip_main_in(fd: int) -> str | None:
+    """:func:`_zip_main` of the file open at ``fd``.
+
+    Raises:
+        OSError: The file cannot be read.
+    """
+    size = os.fstat(fd).st_size
+    start = max(0, size - _ZIP_TAIL)
+    tail = _read_at(fd, start, _ZIP_TAIL)
+    for at, directory_size in _zip_directories(tail):
+        first = start + at - directory_size
+        if first < 0 or _read_at(fd, first, 4) != _ZIP_ENTRY:
+            continue
+        if size - first > _MAX_ZIP_DIRECTORY:
+            return "its directory is too large to read"
+        name = _zip_main_name(_read_at(fd, first, size - first))
+        if name is not None:
+            return f"it lists {name} at the top"
     return None
+
+
+def _read_at(fd: int, offset: int, size: int) -> bytes:
+    """Up to ``size`` bytes of the file open at ``fd`` from ``offset``, counted against the
+    scan's budget.
+
+    Raises:
+        OSError: The file cannot be read.
+    """
+    os.lseek(fd, offset, os.SEEK_SET)
+    parts: list[bytes] = []
+    left = size
+    while left > 0:
+        data = os.read(fd, min(left, _reading.CHUNK_BYTES))
+        if not data:
+            break
+        parts.append(data)
+        left -= len(data)
+    data = b"".join(parts)
+    _spend(read=len(data))
+    return data
 
 
 def _zip_directories(tail: bytes) -> Iterator[tuple[int, int]]:
@@ -1675,13 +1758,13 @@ class _Packed:
     check of each window of the reading as before 1.3.11, the text 1.4.0 read: a file of up
     to ``MAX_FILE_BYTES`` is one window and is graded as 1.4.0 graded it. A run in the text
     as written is followed across windows; one only the decoded escapes make is measured in
-    the window it starts in."""
+    the window it starts in.
 
-    def __init__(self, suffix: str) -> None:
-        if suffix in _PY_SUFFIXES:
-            self.pairs: tuple[tuple[re.Pattern[str], re.Pattern[str]], ...] = (_PY_PAIR,)
-        else:
-            self.pairs = (_JS_PAIR,) if suffix in _JS_SUFFIXES else (_JS_PAIR, _PY_PAIR)
+    Both languages' calls are looked for whatever the file's name, and :meth:`report` reads
+    the ones its name asks for, so one reading serves every hard link to the file."""
+
+    def __init__(self) -> None:
+        self.pairs = (_JS_PAIR, _PY_PAIR)
         self.runs = [False] * len(self.pairs)
         self.decodes = [False] * len(self.pairs)
         #: The first run in the text as written: where it starts, and its length once known.
@@ -1727,8 +1810,14 @@ class _Packed:
             else:
                 self.searched_to = base + len(text)
 
-    def report(self, relative: str, out: list[ContractViolation]) -> None:
-        if not any(r and d for r, d in zip(self.runs, self.decodes, strict=True)):
+    def report(self, relative: str, suffix: str, out: list[ContractViolation]) -> None:
+        """The finding for the file named ``relative``, read in Python's spellings for a
+        Python suffix, JavaScript's for a JavaScript one and both for any other name."""
+        if suffix in _PY_SUFFIXES:
+            languages: tuple[int, ...] = (1,)
+        else:
+            languages = (0,) if suffix in _JS_SUFFIXES else (0, 1)
+        if not any(self.runs[at] and self.decodes[at] for at in languages):
             return
         length = self.length if self.start is not None else self.escaped
         if length is None:
@@ -1990,6 +2079,7 @@ def _scan_skill(skill: Skill) -> ToolScanResult:
     with contextlib.suppress(_NotRegular):
         _check_zip(skill.root / skill.manifest, skill.manifest, violations, follow=True)
     unlisted: list[OSError] = []
+    seen: _Seen = {}
     files = _bundled_files(skill.root, unlisted)
     vendored: str | None = None
     for count, path in enumerate(files):
@@ -1997,7 +2087,7 @@ def _scan_skill(skill: Skill) -> ToolScanResult:
             _past_the_limit(skill, itertools.chain([path], files), violations)
             break
         if path != skill.root / skill.manifest:
-            _check_file(skill, path, violations)
+            _check_file(skill, path, violations, seen)
             vendored = vendored or _dependency_folder(skill, path)
             if _is_manifest(path.name):
                 _check_nested(skill, path, violations)
