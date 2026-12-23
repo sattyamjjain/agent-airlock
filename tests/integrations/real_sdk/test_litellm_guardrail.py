@@ -69,6 +69,15 @@ def run_guarded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AirlockGuard
 KEY = "sk-tenant-a"
 
 
+def _virtual_key(key: str, user: str | None = None, team: str | None = "t-1") -> UserAPIKeyAuth:
+    """A virtual key's caller as LiteLLM's key path builds it (``auth/host/identity.py``
+    ``_virtual_key``): ``via_virtual_key`` is set after the object is built, since LiteLLM's
+    validator drops it from any input."""
+    auth = UserAPIKeyAuth(user_id=user, team_id=team, api_key=key)
+    auth.via_virtual_key = True
+    return auth
+
+
 async def _call(
     name: str,
     arguments: dict[str, Any],
@@ -78,15 +87,16 @@ async def _call(
     auth: UserAPIKeyAuth | None = None,
 ) -> dict[str, Any]:
     """One MCP ``tools/call`` through LiteLLM's own pre-call check, made with the virtual
-    key ``key`` (or as ``auth``, 1.3.11); the arguments it would send. ``headers`` are the
-    client's request headers, which LiteLLM passes on without its credentials."""
+    key ``key`` (a team's key with no user, or as ``auth``, 1.3.11); the arguments it would
+    send. ``headers`` are the client's request headers, which LiteLLM passes on without its
+    credentials."""
     from litellm.proxy.mcp_server.mcp_server_manager import MCPServerManager
     from litellm.types.mcp_server.mcp_server_manager import MCPServer
     from mcp.types import Tool as MCPTool
 
     proxy = ProxyLogging(user_api_key_cache=DualCache())
     if auth is None:
-        auth = UserAPIKeyAuth(user_id="u-1", team_id="t-1", api_key=key)
+        auth = _virtual_key(key)
     server = MCPServer(
         server_id="fixture", name="fixture", url="http://127.0.0.1:9/mcp", transport="http"
     )
@@ -161,8 +171,8 @@ class TestAirlockGuardrail:
     ) -> None:
         data = {"mcp_tool_name": "lookup", "mcp_arguments": {"city": "Pune"},
                 "modified_arguments": {"city": 5}, "mcp_input_schema": SCHEMA}  # fmt: skip
-        with pytest.raises(Exception, match="AIRLOCK_BLOCK"):
-            await guardrail.async_pre_call_hook(None, None, data, "call_mcp_tool")
+        with pytest.raises(Exception, match="AIRLOCK_BLOCK.*lookup"):
+            await guardrail.async_pre_call_hook(_virtual_key(KEY), None, data, "call_mcp_tool")
 
 
 class TestARunThroughLiteLLMsOwnPath:
@@ -260,7 +270,8 @@ class TestACallerWithNoKey:
 
 class TestAKeyLiteLLMLeavesUnhashed:
     """(1.3.11) LiteLLM hashes only ``sk-`` keys and JWTs; a custom auth's opaque 64-hex
-    token stays as sent on ``UserAPIKeyAuth.api_key``. No part of it is kept."""
+    token stays as sent on ``UserAPIKeyAuth.api_key``. No part of it is kept, and the
+    caller custom auth admitted keeps its runs under it (a verified bearer)."""
 
     async def test_no_part_of_it_is_kept(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -277,6 +288,7 @@ class TestAKeyLiteLLMLeavesUnhashed:
         )
         headers = {"mcp-session-id": "conv-1"}
         auth = UserAPIKeyAuth(api_key=raw)
+        auth.authenticated_by_custom_auth = True  # as LiteLLM marks a custom auth's caller
         await _call("lookup", {"city": "Pune"}, headers=headers, auth=auth)
         with pytest.raises(Exception, match="AIRLOCK_BLOCK"):
             await _call("delete_repo", {"city": "Pune"}, headers=headers, auth=auth)
@@ -284,6 +296,190 @@ class TestAKeyLiteLLMLeavesUnhashed:
         written = "".join(p.read_text() for p in tmp_path.rglob("*") if p.is_file())
         kept = written + repr(built.airlock_engine._runs._order)
         assert not any(raw[i : i + 8] in kept for i in range(0, 57, 2))
+
+
+def _shapes() -> dict[str, tuple[Any, str | None]]:
+    """(1.3.11) Every caller shape LiteLLM 1.114.2 builds for an MCP call, as its own code
+    builds it, and the tenant kind Airlock keeps it under (None: no tenant)."""
+    from litellm.constants import LITELLM_PROXY_MASTER_KEY_ALIAS
+    from litellm.proxy._types import LitellmUserRoles
+    from litellm.proxy.auth.host.identity import _linked_key, auto_registered_key
+    from litellm.proxy.auth.jwt import auth_from_result
+    from litellm.types.proxy.auth.user_api_key_auth import MCPUnsignedCaller
+
+    claims = {"iss": "https://idp.example", "sub": "alice"}
+
+    def jwt(user: str | None, team: str | None) -> UserAPIKeyAuth:
+        return auth_from_result(
+            {"user_object": None, "is_proxy_admin": False, "user_id": user,  # type: ignore[typeddict-item]
+             "user_email": None, "team_id": team, "org_id": None, "end_user_id": None,
+             "jwt_claims": claims, "team_object": None, "team_membership": None}
+        )  # fmt: skip
+
+    def flagged(auth: UserAPIKeyAuth, **flags: bool) -> UserAPIKeyAuth:
+        for name, value in flags.items():
+            setattr(auth, name, value)  # LiteLLM sets these after building the object
+        return auth
+
+    linked = flagged(
+        _linked_key(_virtual_key("sk-mapped"), claims, None, None), via_virtual_key=True
+    )
+    auto = auto_registered_key(UserAPIKeyAuth(token="f" * 64), claims, None, None, None, None)
+    return {
+        # identity.py _virtual_key: a key with no owner, and one a user owns
+        "virtual_key": (_virtual_key("sk-team-key"), "key"),
+        "virtual_key_of_a_user": (_virtual_key("sk-users-key", user="alice"), "user"),
+        # identity.py _master_key: valid_token_dict={"user_id": litellm_proxy_admin_name}
+        "master_key": (
+            UserAPIKeyAuth(
+                api_key=LITELLM_PROXY_MASTER_KEY_ALIAS,
+                user_id="default_user_id",
+                user_role=LitellmUserRoles.PROXY_ADMIN,
+            ).model_copy(update={"via_virtual_key": True}),
+            "user",
+        ),
+        # jwt.py auth_from_result: api_key=None
+        "jwt_user": (jwt("alice", "t-1"), "user"),
+        "jwt_team": (jwt(None, "t-1"), "team"),
+        "jwt_neither": (jwt(None, None), "jwt"),
+        # identity.py MappedJwtKey: _virtual_key(_linked_key(...))
+        "jwt_mapped_to_a_key": (linked, "key"),
+        # identity.py AutoRegisteredJwt: auto_registered_key(...), no _virtual_key
+        "jwt_auto_registered": (auto, "jwt"),
+        # oauth2_check.py: UserAPIKeyAuth(api_key=token, team_id=..., user_id=..., user_role=)
+        "oauth2_user": (UserAPIKeyAuth(api_key="opaque-1", user_id="alice", team_id="t-1"), "user"),
+        "oauth2_team": (UserAPIKeyAuth(api_key="opaque-1", team_id="t-1"), "team"),
+        "oauth2_neither": (UserAPIKeyAuth(api_key="opaque-1"), "bearer"),
+        "oauth2_jwt_neither": (UserAPIKeyAuth(api_key="a.b.c"), "bearer"),
+        # oauth2_proxy_hook.py: header fields, MCPUnsignedCaller when it names no caller
+        "oauth2_proxy_user": (UserAPIKeyAuth.model_validate({"user_id": "alice"}), "user"),
+        "oauth2_proxy_email_only": (UserAPIKeyAuth.model_validate({"user_email": "a@b"}), None),
+        "oauth2_proxy_models_only": (MCPUnsignedCaller.model_validate({"models": ["m"]}), None),
+        # auth_checks.py CLI session: token=<prefix>-<random>, is_session_token=True
+        "cli_session": (
+            UserAPIKeyAuth(token="sk-cli-x", user_id="alice", team_id="t-1", is_session_token=True),
+            "user",
+        ),
+        "session_token_alone": (
+            flagged(UserAPIKeyAuth(token="sk-ui-x", is_session_token=True), via_virtual_key=True),
+            None,
+        ),
+        # user_api_key_auth_mcp.py reload_admitted_user
+        "admitted_mcp_user": (
+            flagged(UserAPIKeyAuth(user_id="alice"), mcp_admitted_user_subject=True),
+            "user",
+        ),
+        # custom auth: authenticated_by_custom_auth set on whatever it returned
+        "custom_auth_bearer": (
+            flagged(UserAPIKeyAuth(api_key="9f" * 32), authenticated_by_custom_auth=True),
+            "bearer",
+        ),
+        # identity.py NoMasterKey, in no-auth mode: UserAPIKeyAuth(api_key=token, ...)
+        "no_auth_mode": (
+            UserAPIKeyAuth(api_key="anything", user_role=LitellmUserRoles.INTERNAL_USER),
+            None,
+        ),
+        # identity.py UserAuthRoute
+        "public_route": (UserAPIKeyAuth(), None),
+        # user_api_key_auth_mcp.py: an MCP request admitted without a LiteLLM sign-in
+        "mcp_unsigned": (MCPUnsignedCaller(), None),
+        "mcp_unsigned_forwarding": (
+            MCPUnsignedCaller().model_copy(update={"mcp_forwards_caller_authorization": True}),
+            None,
+        ),
+        # not built by 1.114.2: whatever an unsigned caller carries, LiteLLM vouched for none
+        "mcp_unsigned_naming_a_user": (MCPUnsignedCaller(user_id="alice", team_id="t"), None),
+        # user_api_key_auth.py service accounts
+        "health_check": (
+            UserAPIKeyAuth.get_litellm_internal_health_check_user_api_key_auth(),
+            "team",
+        ),
+        "internal_jobs": (UserAPIKeyAuth.get_litellm_internal_jobs_user_api_key_auth(), "user"),
+    }
+
+
+class TestEveryCallerShapeLiteLLMBuilds:
+    """(1.3.11) The tenant follows the authenticated user: the user, else a key LiteLLM
+    issued, else the team, else a JWT's subject, else a bearer LiteLLM verified."""
+
+    @pytest.mark.parametrize("shape", sorted(_shapes()))
+    def test_each_is_kept_under_its_kind(self, shape: str, monkeypatch: pytest.MonkeyPatch) -> None:
+        from litellm.proxy import proxy_server
+
+        from agent_airlock.integrations.litellm_guardrail import _litellm_caller, _tenant
+
+        auth, kind = _shapes()[shape]
+        verified = shape != "no_auth_mode"  # every other shape is built with auth on
+        monkeypatch.setattr(proxy_server, "master_key", "sk-master" if verified else None)
+        monkeypatch.setattr(proxy_server, "general_settings", {})
+        tenant = _tenant(_litellm_caller(auth))
+        assert (tenant.split(":", 1)[0] if tenant else None) == (
+            f"litellm-{kind}" if kind else None
+        )
+
+    def test_no_auth_mode_verifies_no_bearer(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from litellm.proxy import proxy_server
+
+        from agent_airlock.integrations.litellm_guardrail import _tenant
+
+        monkeypatch.setattr(proxy_server, "master_key", None)
+        bearer = UserAPIKeyAuth(api_key="opaque-1")
+        monkeypatch.setattr(proxy_server, "general_settings", {})
+        assert _tenant(bearer) is None
+        monkeypatch.setattr(proxy_server, "general_settings", {"enable_oauth2_auth": True})
+        assert str(_tenant(bearer)).startswith("litellm-bearer:")
+
+    @pytest.mark.parametrize(
+        "make",
+        [
+            lambda token: UserAPIKeyAuth(api_key=token, team_id="t-1", user_id="alice"),
+            lambda token: UserAPIKeyAuth(token=token, user_id="alice", is_session_token=True),
+        ],
+        ids=["oauth2", "cli_session"],
+    )
+    async def test_a_rotated_credential_keeps_the_users_halt(
+        self, bounded: AirlockGuardrail, make: Any
+    ) -> None:
+        async def answer(name: str, auth: UserAPIKeyAuth, city: str = "P") -> str:
+            try:
+                await _call(name, {"city": city}, headers={"mcp-session-id": "c"}, auth=auth)
+            except Exception as exc:  # noqa: BLE001 - LiteLLM's refusal
+                return str(exc)
+            return "allow"
+
+        one, two = make("credential-1"), make("credential-2")
+        assert "AIRLOCK_BLOCK" in await answer("delete_repo", one)
+        assert "halted" in await answer("lookup", two)
+
+    async def test_a_hook_caller_that_is_not_litellms_is_refused(
+        self, guardrail: AirlockGuardrail
+    ) -> None:
+        data = {"mcp_tool_name": "lookup", "mcp_arguments": {"city": "Pune"},
+                "mcp_input_schema": SCHEMA}  # fmt: skip
+        for caller in (None, {"user_id": "alice"}, _virtual_key(KEY).model_dump()):
+            with pytest.raises(Exception, match="could not check this call"):
+                await guardrail.async_pre_call_hook(caller, None, dict(data), "call_mcp_tool")
+
+
+class TestTheVirtualRoute:
+    """(1.3.11) LiteLLM's virtual ``mcp_tool_call`` REST route runs the guardrail first on
+    the client's own body: what that body names is never the tenant."""
+
+    async def test_a_body_naming_anothers_hash_reaches_none_of_their_state(
+        self, bounded: AirlockGuardrail
+    ) -> None:
+        from agent_airlock.integrations.litellm_guardrail import _tenant
+
+        alice, bob = _virtual_key("sk-alice", user="alice"), _virtual_key("sk-bob", user="bob")
+        body = {"mcp_tool_name": "delete_repo", "mcp_arguments": {"city": "P"},
+                "mcp_input_schema": SCHEMA, "user_api_key_hash": _tenant(bob),
+                "user_api_key_user_id": "bob",
+                "metadata": {"headers": {"mcp-session-id": "conv-1"}}}  # fmt: skip
+        with pytest.raises(Exception, match="AIRLOCK_BLOCK"):
+            await bounded.async_pre_call_hook(alice, None, body, "call_mcp_tool")
+        await _call("lookup", {"city": "P"}, headers={"mcp-session-id": "conv-1"}, auth=bob)
+        with pytest.raises(Exception, match="halted"):
+            await _call("lookup", {"city": "P"}, headers={"mcp-session-id": "conv-1"}, auth=alice)
 
 
 class TestTheConfigLoader:

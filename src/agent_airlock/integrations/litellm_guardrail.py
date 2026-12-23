@@ -24,31 +24,39 @@ masked secret) are what the server receives (``modified_arguments``). LiteLLM ap
 argument from is refused. An escalation is refused: no person can be asked. Anything that
 goes wrong inside the check refuses the call.
 
-The identity is ``airlock_agent_id`` (default ``litellm``); the LiteLLM key's user and team
-ids, which LiteLLM authenticated, go into the call's metadata. Each virtual key is a
-tenant of its own (``check(tenant=)``, ``litellm-key:<hash>``): its runs, their bounds,
-the per-run limits and the effect records are its own, so no key's traffic refuses or
-replays another's, while the policy still sees ``airlock_agent_id``. Since 1.3.11 the
-tenant is read from the hook's ``UserAPIKeyAuth`` when the call's data names no key hash:
-the key, else the user (a JWT caller, a user LiteLLM's MCP gateway admits), else the team,
-each kept as a tagged digest (``litellm-key:``, ``litellm-user:``, ``litellm-team:``), so
-no part of a key is kept or logged. A call whose request
-names a session (the ``x-litellm-session-id`` header, else MCP's ``mcp-session-id``, read
-from the request's headers LiteLLM passes on) belongs to that session's run under its
-tenant: the run carries from call to call and a refusal halts it as other doors halt theirs.
-A call naming no session, or naming no tenant (whatever session its headers name, since
-1.3.11), is decided in a run of its own, so per-run limits count per tenant; its refusals
-are recorded, and halt nothing. Without LiteLLM installed the module imports, and the
-class refuses to be built (``pip install 'litellm[proxy]'``).
+The identity is ``airlock_agent_id`` (default ``litellm``); the user and team LiteLLM
+authenticated go into the call's metadata. Each caller is a tenant of its own
+(``check(tenant=)``): its runs, their bounds, the per-run limits and the effect records are
+its own, so no caller's traffic refuses or replays another's, while the policy still sees
+``airlock_agent_id``. Since 1.3.11 the tenant, and the user and team in the metadata, are
+read from the hook's ``UserAPIKeyAuth`` only, never from the call's data, which on LiteLLM's
+virtual ``mcp_tool_call`` REST route is the client's own request body. The tenant follows the
+authenticated user, so a credential that rotates (an OAuth2 access token, a CLI session)
+keeps its runs: the user, else a key LiteLLM issued (a virtual key), else the team, else a
+JWT's issuer and subject, else a bearer LiteLLM verified (:func:`_tenant`), each kept as a
+tagged digest, so no part of a key is kept or logged. A caller hook that is not LiteLLM's
+``UserAPIKeyAuth`` is refused. A call whose request names a session (the
+``x-litellm-session-id`` header, else MCP's ``mcp-session-id``, read from the request's
+headers LiteLLM passes on) belongs to that session's run under its tenant: the run carries
+from call to call and a refusal halts it as other doors halt theirs. A call naming no
+session, or naming no tenant (whatever session its headers name, since 1.3.11), is decided
+in a run of its own, so per-run limits count per tenant; its refusals are recorded, and halt
+nothing. Without LiteLLM installed the module imports, and the class refuses to be built
+(``pip install 'litellm[proxy]'``).
 
 Checked against LiteLLM 1.112.2 (``litellm/proxy/utils.py`` ``_convert_mcp_to_llm_format``,
-``convert_mcp_hook_response_to_kwargs``; ``guardrail_registry.initialize_custom_guardrail``).
+``convert_mcp_hook_response_to_kwargs``; ``guardrail_registry.initialize_custom_guardrail``);
+the caller's reading against LiteLLM 1.114.2 (``proxy/auth/host/identity.py`` ``project``,
+``proxy/auth/auth_checks.py``, ``proxy/auth/oauth2_check.py``, ``proxy/auth/jwt.py``).
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import importlib
+import json
+import sys
 from collections.abc import Mapping
 from typing import Any
 
@@ -118,23 +126,58 @@ def _client_session(data: Mapping[str, Any]) -> str | None:
     return None
 
 
-def _call_metadata(data: Mapping[str, Any]) -> dict[str, Any]:
+def _call_metadata(data: Mapping[str, Any], caller: Any = None) -> dict[str, Any]:
     """The metadata a call is checked with, and the guardrail's own refusals halted under:
-    the key's user and team ids LiteLLM authenticated, and the MCP server."""
+    the user and team LiteLLM authenticated, read from the hook's caller (1.3.11, never the
+    call's data), and the MCP server."""
     metadata = {
-        "litellm_user_id": data.get("user_api_key_user_id"),
-        "litellm_team_id": data.get("user_api_key_team_id"),
+        "litellm_user_id": _text(caller, "user_id"),
+        "litellm_team_id": _text(caller, "team_id"),
         "mcp_server": data.get("mcp_server_name"),
     }
     return {name: value for name, value in metadata.items() if value}
 
 
-#: (1.3.11) What the hook's ``UserAPIKeyAuth`` names a caller by, in the order read, and the
-#: kind of tenant each names: the virtual key (``api_key``, else ``token``, which LiteLLM sets
-#: from it), else the user (a JWT caller, a user the MCP gateway admits), else the team. Only
-#: what LiteLLM authenticated is read: never the call's data, never ``end_user_id``, which
-#: the request body names.
-_HOOK_IDENTITIES = (("api_key", "key"), ("token", "key"), ("user_id", "user"), ("team_id", "team"))
+def _litellm_caller(user_api_key_dict: Any) -> Any:
+    """The hook's caller, which LiteLLM passes as its ``UserAPIKeyAuth`` (1.3.11).
+
+    Raises:
+        ValueError: It is not a ``UserAPIKeyAuth``, or LiteLLM's class cannot be imported:
+            refused, never read as a caller naming no one.
+    """
+    try:
+        auth_class = importlib.import_module("litellm.proxy._types").UserAPIKeyAuth
+    except (ImportError, AttributeError) as exc:
+        raise ValueError("LiteLLM's UserAPIKeyAuth cannot be imported") from exc
+    if not isinstance(user_api_key_dict, auth_class):
+        raise ValueError("the caller LiteLLM passed is not a UserAPIKeyAuth")
+    return user_api_key_dict
+
+
+def _text(caller: Any, field: str) -> str | None:
+    """A text field of the caller, None when unset or empty.
+
+    Raises:
+        ValueError: The field holds something other than text.
+    """
+    value = getattr(caller, field, None)
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"the caller's {field} is not text")
+    return value
+
+
+def _flag(caller: Any, field: str) -> bool:
+    """A flag of the caller, False when unset.
+
+    Raises:
+        ValueError: The field holds something other than a bool.
+    """
+    value = getattr(caller, field, False)
+    if not isinstance(value, bool):
+        raise ValueError(f"the caller's {field} is not a flag")
+    return value
 
 
 def _digest(kind: str, value: str) -> str:
@@ -145,32 +188,115 @@ def _digest(kind: str, value: str) -> str:
     return hashlib.sha256(tag + value.encode("utf-8", "surrogatepass")).hexdigest()[:32]
 
 
-def _tenant(data: Mapping[str, Any], user_api_key_dict: Any = None) -> str | None:
-    """The tenant a call is kept under, or None for a call that names no one: the key's hash
-    LiteLLM put in the call's data (``user_api_key_hash``), as 1.3.10 read it
-    (``litellm-key:<32 characters>``), else (1.3.11) the first identity the hook's
-    ``user_api_key_dict`` carries (:data:`_HOOK_IDENTITIES`), as
-    ``litellm-<kind>:<digest>`` (:func:`_digest`). LiteLLM's MCP ``tools/call`` path leaves
-    ``user_api_key_hash`` empty and passes the caller on the hook."""
-    key_hash = data.get("user_api_key_hash")
-    if isinstance(key_hash, str) and key_hash:
-        return f"litellm-key:{key_hash[:32]}"
-    for attribute, kind in _HOOK_IDENTITIES:
-        value = getattr(user_api_key_dict, attribute, None)
-        if isinstance(value, str) and value:
-            return f"litellm-{kind}:{_digest(kind, value)}"
+def _jwt_subject(caller: Any) -> str | None:
+    """A JWT caller's issuer and subject from the claims LiteLLM verified (``jwt_claims``),
+    which a re-issued JWT keeps; None unless both are text.
+
+    Raises:
+        ValueError: ``jwt_claims`` is set and is not an object.
+    """
+    claims = getattr(caller, "jwt_claims", None)
+    if claims is None:
+        return None
+    if not isinstance(claims, Mapping):
+        raise ValueError("the caller's jwt_claims is not an object")
+    issuer, subject = claims.get("iss"), claims.get("sub")
+    if not (isinstance(issuer, str) and issuer and isinstance(subject, str) and subject):
+        return None
+    return json.dumps([issuer, subject])
+
+
+def _bearer_verified(caller: Any) -> bool:
+    """Whether LiteLLM checked the bearer the caller presented (1.3.11), as LiteLLM itself
+    tells (``MCPServerManager``'s ``admission_ran``): its custom auth admitted the caller, or
+    the proxy runs with authentication on (``is_no_auth_dev_mode`` false: a master key, JWT
+    or OAuth2 set). In no-auth mode LiteLLM admits any bearer, so the caller picks it. False
+    whenever that cannot be read."""
+    if _flag(caller, "authenticated_by_custom_auth"):
+        return True
+    proxy_server = sys.modules.get("litellm.proxy.proxy_server")
+    if proxy_server is None:
+        return False
+    try:
+        from litellm.proxy.auth.user_api_key_auth import is_no_auth_dev_mode
+    except ImportError:
+        return False
+    settings = getattr(proxy_server, "general_settings", None)
+    master_key = getattr(proxy_server, "master_key", None)
+    if not isinstance(settings, Mapping) or not (master_key is None or isinstance(master_key, str)):
+        return False
+    try:
+        return is_no_auth_dev_mode(master_key, settings) is False
+    except Exception:  # noqa: BLE001 - unread is unverified
+        return False
+
+
+def _unsigned(caller: Any) -> bool:
+    """Whether the caller is LiteLLM's ``MCPUnsignedCaller``, an MCP request admitted
+    without a LiteLLM sign-in (LiteLLM 1.114.2; an older LiteLLM has no such class)."""
+    module = sys.modules.get(type(caller).__module__)
+    unsigned = getattr(module, "MCPUnsignedCaller", None)
+    return isinstance(unsigned, type) and isinstance(caller, unsigned)
+
+
+def _tenant(caller: Any) -> str | None:
+    """The tenant a call is kept under, read from the hook's caller only (1.3.11), or None
+    for a caller naming no one. The first of:
+
+    - ``litellm-user``: ``user_id``, the user LiteLLM authenticated (a key's owner, a JWT's
+      or an OAuth2 user, a CLI or UI session's, a user the MCP gateway admits, the proxy
+      admin for the master key), so a rotating credential keeps its user's runs;
+    - ``litellm-key``: a key LiteLLM issued, which does not rotate: ``via_virtual_key`` set
+      (LiteLLM's virtual-key and master-key paths set it after building the object, and its
+      validator drops it from any input) and ``is_session_token`` not set, as LiteLLM tells a
+      virtual key (``auth_checks.py``); its ``api_key`` (the key's hash), else ``token``;
+    - ``litellm-team``: ``team_id``;
+    - ``litellm-jwt``: a JWT's issuer and subject (:func:`_jwt_subject`);
+    - ``litellm-bearer``: the ``api_key``, else ``token``, of a caller LiteLLM verified but
+      did not issue (an OAuth2 token LiteLLM introspected, a custom auth's), not a session
+      token (:func:`_bearer_verified`).
+
+    Each is a tagged digest (:func:`_digest`). Never the call's data, never ``end_user_id``,
+    which the request body names, and never anything of an ``MCPUnsignedCaller``.
+
+    Raises:
+        ValueError: A field read holds something other than its type.
+    """
+    if caller is None:
+        return None
+    # every field is read, so one of another type refuses whichever names the tenant
+    user, team = _text(caller, "user_id"), _text(caller, "team_id")
+    api_key, token = _text(caller, "api_key"), _text(caller, "token")
+    issued, session_token = _flag(caller, "via_virtual_key"), _flag(caller, "is_session_token")
+    _flag(caller, "authenticated_by_custom_auth")
+    subject = _jwt_subject(caller)
+    bearer = api_key or token
+    if _unsigned(caller):
+        return None
+    if user is not None:
+        return f"litellm-user:{_digest('user', user)}"
+    if bearer is not None and issued and not session_token:
+        return f"litellm-key:{_digest('key', bearer)}"
+    if team is not None:
+        return f"litellm-team:{_digest('team', team)}"
+    if subject is not None:
+        return f"litellm-jwt:{_digest('jwt', subject)}"
+    if bearer is not None and not session_token and _bearer_verified(caller):
+        return f"litellm-bearer:{_digest('bearer', bearer)}"
     return None
 
 
-def _key_session(
-    data: Mapping[str, Any], user_api_key_dict: Any = None
-) -> tuple[str | None, str | None]:
+def _key_session(data: Mapping[str, Any], caller: Any = None) -> tuple[str | None, str | None]:
     """The tenant a call is kept under (:func:`_tenant`) and the session its request names,
     either None: each tenant's runs, bounds, guard keys and effect records are its own, and a
     call naming no session is decided in a run of its own. A call that names no tenant names
     no session whatever its headers say (1.3.11): with no tenant to keep it under, its
-    session would name a run every such caller naming it shares."""
-    tenant = _tenant(data, user_api_key_dict)
+    session would name a run every such caller naming it shares.
+
+    Raises:
+        ValueError: The caller cannot be read (:func:`_tenant`).
+    """
+    tenant = _tenant(caller)
     if tenant is None:
         return None, None
     return tenant, _client_session(data)
@@ -262,14 +388,16 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
         if call_type != _CALL_MCP_TOOL:
             return data
         name = data.get("mcp_tool_name")
+        caller: Any = None
         try:
-            verdict = await asyncio.to_thread(self._verdict, data, user_api_key_dict)
+            caller = _litellm_caller(user_api_key_dict)
+            verdict = await asyncio.to_thread(self._verdict, data, caller)
         except Exception as exc:  # noqa: BLE001 - a check that cannot finish refuses
             logger.error(
                 "litellm_guardrail_failed", tool=name, error_type=type(exc).__name__, error=str(exc)
             )
             text = f"AIRLOCK_BLOCK: Airlock could not check this call ({exc})"
-            self._audit(name, text, "litellm_check_failed", data, user_api_key_dict)
+            self._audit(name, text, "litellm_check_failed", data, caller)
             raise _refuse(self.guardrail_name, text, judged=False) from exc
         if verdict.decision != "allow":
             from ..self_heal import refusal_text
@@ -288,7 +416,7 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
                 f"AIRLOCK_BLOCK: every argument of '{name}' would be stripped, so the call is "
                 "refused"
             )
-            self._audit(name, text, _ALL_STRIPPED, data, user_api_key_dict)
+            self._audit(name, text, _ALL_STRIPPED, data, caller)
             raise _refuse(self.guardrail_name, text)
         return {**data, "modified_arguments": dict(updated)}
 
@@ -316,20 +444,24 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
             input_digest="-",
         )
         self.airlock_engine.audit_refusal(name, refused)
-        tenant, session = _key_session(data, user_api_key_dict)
+        try:
+            tenant, session = _key_session(data, user_api_key_dict)
+            metadata = _call_metadata(data, user_api_key_dict)
+        except ValueError:
+            return  # a caller Airlock cannot read names no run to halt
         if session is None:
             return  # a call naming no session is decided in a run of its own: nothing to halt
         # A call every argument of which the checks would strip is decided, not undecided:
         # halted as arguments the schema refuses, so only irreversible_tools halts on it.
         halts_as = "validation_error" if rule_id == _ALL_STRIPPED else refused.block_reason
         self.airlock_engine.halt_on_refusal(
-            name, halts_as, session_id=session, tenant=tenant, metadata=_call_metadata(data)
+            name, halts_as, session_id=session, tenant=tenant, metadata=metadata
         )
 
     def _verdict(self, data: Mapping[str, Any], user_api_key_dict: Any = None) -> Any:
         """The engine's verdict on one ``tools/call``, kept under the caller
-        ``user_api_key_dict`` (the hook's, 1.3.11) names when the data names no key hash
-        (:func:`_tenant`)."""
+        ``user_api_key_dict`` (the hook's, 1.3.11) names (:func:`_tenant`); no caller names
+        no one."""
         name = data.get("mcp_tool_name")
         modified = data.get("modified_arguments")
         arguments = modified if modified else data.get("mcp_arguments")
@@ -340,7 +472,7 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
             raise ValueError("the arguments are not an object")
         if not isinstance(schema, Mapping):
             raise ValueError("LiteLLM passed no input schema for the tool")
-        context: dict[str, Any] = {"metadata": _call_metadata(data)}
+        context: dict[str, Any] = {"metadata": _call_metadata(data, user_api_key_dict)}
         tenant, session = _key_session(data, user_api_key_dict)
         if session is not None:
             context["session_id"] = session
