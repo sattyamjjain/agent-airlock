@@ -67,8 +67,9 @@ looser one. Over 31,450 generated door calls the verdicts match 1.3.10's.
   `nix run` / `shell` / `develop`, `lxc exec`, `vagrant ssh`, `xcrun`, GNU `parallel`).
 - Shell commands: a line where a quote follows a heredoc's first line break is also judged
   with each heredoc body blanked, ending each body where bash and dash end it; the stricter
-  verdict stands. A heredoc whose delimiter word holds an expansion, a substitution or a
-  backtick, or runs into a `(`, is refused as unanalyzable.
+  verdict stands. On such a line, and on a line holding a backslash-newline, a heredoc whose
+  delimiter word holds `${`, `$(`, `$[` or a backtick, or runs into a `(`, is refused as
+  unanalyzable.
 - `airlock scan-skills` grades a symlink it cannot resolve (a loop, or a chain longer than
   the system follows) as SCAN018 fail, like a link out of the skill. On Python 3.12 such a
   link stopped the scan with a traceback; on 3.13 it passed.
@@ -139,9 +140,10 @@ looser one. Over 31,450 generated door calls the verdicts match 1.3.10's.
   its lines from stdin or a file, or given options that run code or name an ssh command;
   the `PARALLEL`, `PARALLEL_SHELL`, `npm_config_call` and `npm_config_script_shell`
   assignments.
-- Shell commands: a heredoc whose body never reaches its delimiter line (a space after the
-  closing word, or `<<-` with the closing word indented by spaces) is refused as
-  unanalyzable; in a shell, its command reads the rest of the line as its input.
+- Shell commands: on a line where a quote follows a heredoc's first line break, a heredoc
+  whose body never reaches its delimiter line in bash or dash (a space after the closing
+  word, or `<<-` with the closing word indented by spaces) is refused as unanalyzable. On any
+  other line such a body is read as commands, as 1.3.10 read it.
 - Shell commands: the commands that runners start are spent from one budget per decision
   (8 characters per character of the line, at least 4,096), shared by every reading and by
   every text a reader walks on its own; past it the line is refused as unanalyzable.
