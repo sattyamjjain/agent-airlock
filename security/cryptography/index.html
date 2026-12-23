@@ -7817,6 +7817,12 @@
 <td>not Shor-exposed (symmetric or hash)</td>
 </tr>
 <tr>
+<td><code>agent_airlock.doors.contextforge</code></td>
+<td>SHA-256 (<code>hashlib.sha256</code>)</td>
+<td>A tagged SHA-256 of a ContextForge user and tenant, the name of their run when the plain name does not fit or a tenant is named (1.3.11).</td>
+<td>not Shor-exposed (symmetric or hash)</td>
+</tr>
+<tr>
 <td><code>agent_airlock.doors.contract</code></td>
 <td>SHA-256 (<code>hashlib.sha256</code>)</td>
 <td>SHA-256 of a tool's canonical JSON Schema, the key its contract is cached under (0.14.0).</td>
@@ -7903,7 +7909,7 @@
 <tr>
 <td><code>agent_airlock.integrations.litellm_guardrail</code></td>
 <td>SHA-256 (<code>hashlib.sha256</code>)</td>
-<td>SHA-256 of a session id over 160 characters, the name of its run under the LiteLLM key (1.3.10).</td>
+<td>SHA-256 of a session id over 160 characters, the name of its run under the LiteLLM key (1.3.10); a tagged SHA-256 of the user, key, team, JWT subject or bearer LiteLLM authenticated, the tenant its runs are kept under (1.3.11).</td>
 <td>not Shor-exposed (symmetric or hash)</td>
 </tr>
 <tr>

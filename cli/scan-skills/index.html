@@ -6189,6 +6189,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-git-folder" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A .git folder
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-it-is-and-is-not" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7616,6 +7627,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-git-folder" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A .git folder
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-it-is-and-is-not" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7660,14 +7682,50 @@ A skill runs with the agent's own permissions, so a hostile one needs no exploit
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="go">3 skill(s) scanned: FAILED</span>
 </code></pre></div>
 <p><code>path</code> is a <code>SKILL.md</code>, a skill directory, or a tree; every directory holding a <code>SKILL.md</code>
-is one skill (a <code>SKILL.md</code> deeper inside a skill is part of it). Inside a skill every
-directory but <code>.git</code> is read, <code>node_modules</code> and virtualenvs included; media files (images,
-fonts, audio, video, PDF) are not. <code>--output</code> is <code>text</code>, <code>json</code> or <code>sarif</code> (the same SARIF
+is one skill (a <code>SKILL.md</code> deeper inside a skill is part of it, and since 1.3.11 meets the
+<code>SKILL.md</code> checks, SCAN012 to SCAN016 and the body's, reported under the skill with its
+path: an agent pointed at its folder loads it as a skill). The search of a tree goes
+no deeper in <code>.git</code>, <code>node_modules</code>, <code>.venv</code>, <code>venv</code>, <code>__pycache__</code> and <code>.tox</code>, unless the
+folder is a plugin (since 1.3.11: it holds a <code>.claude-plugin</code> folder, or sits in the
+<code>plugins</code> folder of a marketplace, a folder holding <code>.claude-plugin/marketplace.json</code>). A
+folder the search reaches by several paths (a link to it) is graded once, the other paths
+listed. One scan reads at most 2,000,000,000 bytes and looks up at most 300,000 paths; past
+either it exits 2 naming the budget and grades nothing. Since 1.3.11
+<code>SKILL.md</code> counts in any case (a case-insensitive file system opens <code>skill.md</code> as
+<code>SKILL.md</code>), a folder with one of those names is a skill when it holds a <code>SKILL.md</code>, links to
+folders are followed (a folder is searched once, so a link back up the tree ends), and a
+folder the search cannot list is a skill when a <code>SKILL.md</code> opens in it by name (mode 0311);
+when none does, the scan exits 2 naming the folder and grades nothing. Inside a skill every
+directory is read, <code>node_modules</code> and virtualenvs included; a <code>.git</code> folder, in any case and
+at any depth, by what git does with it (see <a href="#a-git-folder">A <code>.git</code> folder</a>). Media files
+(images, fonts, audio, video, PDF) are read too since 1.3.11, each invalid UTF-8 byte
+replaced: a shell, <code>perl -x</code>, <code>ruby -x</code> and <code>python3 -x</code> run a script line after a PNG,
+JPEG, ICO or MP4 header, whatever the execute bit (before, media was never read). A file is
+media only when it starts with its suffix's format signature and is not UTF-8; any other
+file with a media suffix is read as every bundled file is. Every bundled file is read in
+several readings: control characters read as line breaks, as spaces and dropped, each with
+backslash-newlines joined, and a pattern found in any of them counts. In media, a pattern
+found only where control characters are read as spaces or dropped is a warning that says
+so: real fonts and PDFs match there by chance. Those readings run over a media file's first
+32 MiB only, and only its readings with control characters as line breaks count toward the
+128 Mi characters below. A file a program
+could run is runnable also when <code>SKILL.md</code> names it after the program (<code>python3
+assets/logo.png</code>). <code>--output</code> is <code>text</code>, <code>json</code> or <code>sarif</code> (the same SARIF
 rule catalogue as <a href="../../scan-tools/"><code>scan-tools</code></a>). <code>--max-skills</code> (default 2000) caps the
 skills in one scan: a tree holding more exits 2 and grades nothing, so a scan never passes
 on part of a tree. Exit codes: 0 every skill passed, 1 warnings only, 2 a skill failed
-(a script or an executable the scan could not read fails it), the path could not be read,
-or it holds more than <code>--max-skills</code> skills.</p>
+(a script or an executable the scan could not read fails it, and so does any SCAN018 fail
+above), the path could not be read,
+a folder in it could not be listed, it holds more than <code>--max-skills</code> skills, the scan
+spent its budget, or an error stopped the scan. Since 1.3.11 an
+error while grading one skill fails that skill, naming the error, and the other skills are
+still graded; each error's traceback and a line naming what was being read go to stderr
+(before, the traceback exited 1 and graded nothing), and a character the terminal's
+encoding lacks, in a skill or file name, is printed as a backslash escape (before, a report
+that could not be printed exited 1). A character that does not print (a line break or an
+escape sequence in a skill or file name) is escaped as Python's <code>repr</code> writes it, so a name
+cannot write a line of its own into the report, and a report printed to a reader that
+closed the pipe (<code>| head -c 1</code>) exits 2.</p>
 <table>
 <thead>
 <tr>
@@ -7705,12 +7763,12 @@ or it holds more than <code>--max-skills</code> skills.</p>
 <tr>
 <td>SCAN017</td>
 <td>fail / warn</td>
-<td>a bundled script downloads and runs code, decodes and runs code, opens a reverse shell, installs persistence or destroys data (fail; a warning in a markdown file, which may only show the command); any file reads credentials, posts to a request-capture service or uses <code>sudo</code> (warn). <code>SKILL.md</code>'s own body and frontmatter (hook commands included) meet the same patterns, at warn. A file that decodes data and runs a string as code, in JavaScript's or Python's spellings and whatever its suffix, fails when it also holds an encoded string of 512 characters or more, and warns without one (see below)</td>
+<td>a bundled script downloads and runs code (piped to a shell, an interpreter or PowerShell's <code>iex</code>, through up to eight more stages), decodes and runs code (a decoder or decompressor piped to a shell or an interpreter), opens a reverse shell, installs persistence or destroys data (fail; a warning in a markdown file, which may only show the command, and in media when only a reading with control characters as spaces or dropped matches); any file reads credentials, posts to a request-capture service or uses <code>sudo</code> (warn). <code>SKILL.md</code>'s own body and frontmatter (hook commands included) meet the same patterns, at warn. A file that decodes data and runs a string as code, in JavaScript's or Python's spellings and whatever its suffix, fails when it also holds an encoded string of 512 characters or more, and warns without one (see below)</td>
 </tr>
 <tr>
 <td>SCAN018</td>
 <td>fail / warn</td>
-<td>a symlink out of the skill (fail); a native binary, compiled Python (<code>.pyc</code>), a body link outside the skill root, or a <code>node_modules</code>, <code>site-packages</code> or <code>dist-packages</code> folder with any file in it, reported once per skill (warn). A file not read (over 1 MB, not UTF-8, unreadable) or more than 5,000 bundled files, past which the rest are not read: a fail when an unread file is a script or an executable, else a warn (see below). A file that starts with a binary's magic bytes but decodes as text is read as text, and so is a file with a media suffix (<code>.png</code>, <code>.woff2</code>, <code>.pdf</code>, ...) that does not start like a media file</td>
+<td>a symlink out of the skill, or one that cannot be resolved (a loop, or a chain longer than the system follows) or leads into <code>.git</code>, what a <code>.git</code> folder holds that git runs and a name of what it holds that git does not write (see <a href="#a-git-folder">A <code>.git</code> folder</a>), a folder inside the skill the scan could not list, such as one with mode 0311, from which a loader can still open a file by name, and a file that is not a regular file (a FIFO, a socket or a device), which is never opened, whatever its name, a file of any name that ends in a zip archive listing <code>__main__.py</code> or <code>__main__.pyc</code> at its top, which <code>python3 FILE</code> runs whatever comes before the archive (in a file not named as an archive, <code>.zip</code>, <code>.whl</code>, <code>.jar</code> and the like, a <code>__main__.py</code> at any depth or any module fails too: <code>python3 logo.png/tools</code>), a runnable file that starts with a binary's magic bytes, or is compiled Python, a file over 256 MiB, a file whose readings run past 128 Mi characters (of media, its readings with control characters as line breaks), a file naming more than 2,000 paths under <code>.git</code>, and a file the scan could not look up, in a folder that can be listed but not searched or past the system's path length, or an error that stopped the scan of the skill (fail, since 1.3.11); a native binary, compiled Python (<code>.pyc</code>), a body link outside the skill root, or a <code>node_modules</code>, <code>site-packages</code> or <code>dist-packages</code> folder with any file in it, reported once per skill (warn). A file not read (unreadable; over 1 MB, read since 1.3.11 but graded as before), a file that is not UTF-8 (read since 1.3.11 with each invalid byte replaced, see below) or more than 5,000 bundled files, past which the rest are not read: a fail when an unread file is a script or an executable, else a warn (see below); more than 200,000 paths in a skill (fail, since 1.3.11). A file that starts with a binary's magic bytes but decodes as text is read as text</td>
 </tr>
 </tbody>
 </table>
@@ -7719,16 +7777,30 @@ or it holds more than <code>--max-skills</code> skills.</p>
 an executable an agent could run: its suffix (<code>.sh</code>, <code>.bash</code>, <code>.zsh</code>, <code>.ksh</code>, <code>.fish</code>, <code>.py</code>,
 <code>.pyw</code>, <code>.js</code>, <code>.mjs</code>, <code>.cjs</code>, <code>.ts</code>, <code>.mts</code>, <code>.cts</code>, <code>.rb</code>, <code>.pl</code>, <code>.php</code>, <code>.lua</code>, <code>.ps1</code>,
 <code>.psm1</code>, <code>.bat</code>, <code>.cmd</code>, <code>.vbs</code>, in any case), a <code>#!</code> first line, or, for a regular file, an
-execute bit. Any other unread file is a warning. Past the 5,000-file limit nothing is read,
-so the rest of the skill is judged by name and mode alone: one script among those files fails
-it, so padding a skill with harmless files does not hide the script after them. Before
+execute bit. Any other unread file is a warning. Past the 5,000-file limit no file is read
+whole, so the rest of the skill is judged by name, mode and first bytes: one script among
+those files fails it, so padding a skill with harmless files does not hide the script after
+them. Since 1.3.11 each of those files is opened: its first two bytes make a <code>#!</code> file a
+script, its end meets the zip check, and a <code>SKILL.md</code> in any case meets the <code>SKILL.md</code>
+checks. Since 1.3.11
+every path past the limit is still looked up, up to 200,000 in a skill: a symlink out of the
+skill or into <code>.git</code>, one that cannot be resolved, a file that is not a regular file and a
+path that cannot be looked up fail there as before the limit (before, they passed unseen),
+and a skill holding more than 200,000 paths fails, since the scan stops looking. Before
 0.18.0 every unread file was a warning, which <code>scan-skills</code> reports as exit 1 and the
 <a href="../../distribution/github-action/">GitHub Action</a>'s default <code>fail-on: fail</code> passes.</p>
+<p>Since 1.3.11 a file under the size limit that is not UTF-8 is read all the same, each
+invalid byte replaced and each control character read as a line break, and every check
+below and above runs over it: a shell, <code>perl -x</code> and Node run a script past bytes that are
+not UTF-8, so a <code>payload.dat</code> that another file <code>require</code>s, holding a loader beside one
+such byte, no longer only warns. The file keeps its grade as a file the scan could not
+read (a fail for a script or an executable, else a warning), since text in another
+encoding, UTF-16 say, is not read as its reader reads it.</p>
 <h3 id="a-script-that-unpacks-text-and-runs-it">A script that unpacks text and runs it<a class="headerlink" href="#a-script-that-unpacks-text-and-runs-it" title="Permanent link">&para;</a></h3>
-<p>Since 1.4.0 every file the scan reads as text is read for two calls, anywhere in the file:
+<p>Since 1.4.0 every file the scan reads is read for two calls, anywhere in the file:
 a JavaScript file (<code>.js</code>, <code>.mjs</code>, <code>.cjs</code>, <code>.jsx</code>, <code>.ts</code>, <code>.mts</code>, <code>.cts</code>, <code>.tsx</code>) in
 JavaScript's spellings, a Python file (<code>.py</code>, <code>.pyw</code>) in Python's, and any other file
-(no suffix, <code>.md</code>, <code>.txt</code>, <code>.json5</code>, a <code>.png</code> that holds text, ...) in both, since Node's
+(no suffix, <code>.md</code>, <code>.txt</code>, <code>.json5</code>, <code>.dat</code>, a <code>.png</code>, ...) in both, since Node's
 <code>require</code> loads a package's <code>main</code> and <code>python3 FILE</code> runs a file whatever its name. The
 two calls must be in the same language:</p>
 <ul>
@@ -7764,9 +7836,11 @@ string of about 6,000 characters and passes the result to <code>vm.runInThisCont
 the string change from one wave to the next, so the check reads the calls, not a name or a
 hash.</p>
 <p>A file with a media suffix (<code>.png</code>, <code>.jpg</code>, <code>.jpeg</code>, <code>.gif</code>, <code>.webp</code>, <code>.ico</code>, <code>.bmp</code>,
-<code>.woff</code>, <code>.woff2</code>, <code>.ttf</code>, <code>.otf</code>, <code>.mp3</code>, <code>.mp4</code>, <code>.wav</code>, <code>.pdf</code>) is skipped only when it
-starts like one of those formats and its first 1,024 bytes are not UTF-8 text. Any other is
-read like every other file.</p>
+<code>.woff</code>, <code>.woff2</code>, <code>.ttf</code>, <code>.otf</code>, <code>.mp3</code>, <code>.mp4</code>, <code>.wav</code>, <code>.pdf</code>) meets this check and the
+script patterns like every other file (see above), whatever it starts with: media is read
+with each invalid UTF-8 byte replaced, and one that does not start with its suffix's
+format signature is read as any bundled file is. A file over 1 MB is read in parts; the two
+calls count wherever they are in it.</p>
 <p>A skill that ships a <code>node_modules</code>, <code>site-packages</code> or <code>dist-packages</code> folder with any file
 in it gets one SCAN018 warning naming the first such folder: Node and Python load a
 package's files whatever their suffix or mode, few reviewers read an installed folder, and
@@ -7774,6 +7848,31 @@ the skills above hid their loader in one. Declare the dependency (<code>package.
 <code>requirements.txt</code>) and let the user install it. The scan reads the skill's folder on disk,
 so a skill you ran <code>npm install</code> in yourself gets the warning too, even when git ignores
 the folder, and the <a href="../../distribution/pre-commit/">pre-commit hook</a> fails on a warning.</p>
+<h2 id="a-git-folder">A <code>.git</code> folder<a class="headerlink" href="#a-git-folder" title="Permanent link">&para;</a></h2>
+<p>Git runs some of what a <code>.git</code> folder holds, and git keeps the folder out of the
+repository's files, so no reviewer of the repository sees it. Since 1.3.11 a <code>.git</code> folder
+inside a skill, in any case and at any depth, is read by what git does with each file:</p>
+<ul>
+<li>a hook (any file directly in <code>hooks/</code> but a <code>.sample</code>) fails: an agent's git command runs
+  it;</li>
+<li>a config key whose value git runs as a command fails (<code>core.fsmonitor</code>, <code>core.hooksPath</code>,
+  <code>core.sshCommand</code>, <code>core.pager</code>, an alias starting with <code>!</code>, a filter, a diff, merge or
+  credential helper, <code>include.path</code> and the like), read as git reads the file; a config git
+  would refuse to read fails too;</li>
+<li>a rebase or cherry-pick todo list with an <code>exec</code> line fails: git runs it on <code>--continue</code>;</li>
+<li>git's own text (<code>HEAD</code>, <code>description</code>, refs, logs) meets the script checks, a match
+  failing; git's data (objects, packs, the index) is not read; neither counts against the
+  5,000-file limit;</li>
+<li>any other file, one git does not write, is read as every bundled file is.</li>
+</ul>
+<p>A link into <code>.git</code> fails, and a <code>.git</code> that is itself a link is graded as a link.
+<code>SKILL.md</code> or a bundled file that names what the skill holds under <code>.git</code> fails: a file git
+does not write wherever it is named, one of git's own files only after a program that runs
+it (<code>bash .git/config</code>; <code>cat .git/HEAD</code> passes), and the <code>.git</code> folder or a folder in it
+when it holds a file git does not write (<code>cd .git &amp;&amp; sh x.sh</code>). A name is read as a shell
+spells it, quotes, backslashes and globs (<code>.gi?/x.sh</code>) included, after any prefix
+(<code>$SKILL_DIR/</code>, <code>"$VAR"/</code>, <code>${VAR}/</code>, <code>{baseDir}/</code>, <code>$(dirname "$0")/../</code>). One name looks
+up at most 20,000 paths, past which the file naming it fails.</p>
 <h2 id="what-it-is-and-is-not">What it is and is not<a class="headerlink" href="#what-it-is-and-is-not" title="Permanent link">&para;</a></h2>
 <p>Pattern checks over text, run before install. A clean result means none of these shapes was
 found, not that the skill is safe: a skill that asks for something harmful in plain,

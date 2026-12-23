@@ -7867,6 +7867,20 @@ shell: <code>echo 'a; rm -rf /'</code> is one command, and <code>ls; rm -rf /</c
 words. A run of operator characters is read as the operators a shell reads in it, so
 <code>ls ;&gt;x rm -rf /</code> is <code>ls</code>, then <code>rm -rf /</code> writing to <code>x</code>. Every command of the line is
 judged.</p>
+<p>Since 1.3.11 a line is also judged as bash, zsh and dash read it where they part from the
+reading above, and the stricter verdict stands: a line holding a backslash-newline with each
+pair deleted (<code>$\</code>, a newline and <code>(</code> make <code>$(</code>); a line holding a carriage return with no
+line feed after it with that carriage return read as the word character those shells read,
+so a <code>#</code> after one starts no comment (CRLF text reads as before); a line holding <code>$'</code> with an escaped quote as dash reads it (a
+<code>$</code> before a single-quoted string); a line holding <code>&amp;&gt;</code> as dash reads it (<code>&amp;</code>, then a <code>&gt;</code>
+redirection, so dash runs <code>touch m</code> in <code>echo x &amp;&gt;o touch m</code>); and a line where a quote
+follows a heredoc's first line break with each heredoc body blanked, ending each body where
+bash and dash end it. On a line of that last kind, and on a line holding a backslash-newline,
+a heredoc whose delimiter word holds <code>${</code>, <code>$(</code>, <code>$[</code> or a backtick, or runs into a <code>(</code>, is
+refused as unanalyzable. On a line of that last kind a heredoc whose body never reaches its
+delimiter line in bash or dash (a space after the closing word, or <code>&lt;&lt;-</code> with the closing
+word indented by spaces) is refused as unanalyzable too; on any other line such a body is
+read as commands.</p>
 <p>Since 0.10.35 the policy also reads where a command writes. A redirection that writes
 (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&gt;|</code>, <code>&amp;&gt;</code>, <code>&amp;&gt;&gt;</code>, <code>&lt;&gt;</code>, and <code>&gt;&amp;</code> to a file) has its target checked against
 <code>redirect_deny</code> and <code>redirect_allow</code> (below), after the deny rules and whatever <code>default</code>
@@ -7957,6 +7971,14 @@ which <code>find -delete</code> admits. A <code>find</code> that also runs <code
 <td>the program the variable names</td>
 </tr>
 <tr>
+<td><code>GH_PAGER=</code>, <code>AWS_PAGER=</code>, <code>KUBE_EDITOR=</code>, <code>SVN_SSH=</code>, <code>BORG_PASSCOMMAND=</code> and the other variables a tool reads its pager, editor, browser, ssh or password command from, in front of a command (1.3.11)</td>
+<td>the program the variable names; <code>BORG_PASSCOMMAND</code> also as the words borg splits it into. <code>SHELL=</code> in front of kubectl is refused</td>
+</tr>
+<tr>
+<td><code>uv run</code>, <code>uvx</code>, <code>conda run</code>, <code>pipenv run</code>, <code>poetry run</code>, <code>bundle exec</code>, <code>npx</code>, <code>npm exec</code>, <code>pnpm dlx</code> / <code>exec</code>, <code>yarn dlx</code> / <code>exec</code>, <code>direnv exec</code>, <code>nix-shell</code>, <code>nix run</code> / <code>shell</code> / <code>develop</code>, <code>lxc exec</code>, <code>vagrant ssh</code>, <code>xcrun</code>, GNU <code>parallel</code> (1.3.11)</td>
+<td>the command they start, walked beside them</td>
+</tr>
+<tr>
 <td>the time program (<code>/usr/bin/time</code>) and <code>toybox</code>; <code>eval</code>, the line <code>trap</code> sets and the text <code>alias</code> defines; <code>rbash</code>, <code>ksh93</code>, <code>bash5.2</code> and the other shells below (1.2.1)</td>
 <td>what they run, walked beside them: they are still commands judged by their own rules</td>
 </tr>
@@ -7986,6 +8008,19 @@ version after the name (<code>bash5.2</code>, <code>zsh-5.9</code>). Those added
 them by name through <code>su -s</code> is still refused, as in 1.2.0. <code>time</code>, <code>eval</code>, <code>trap</code> and
 <code>alias</code> work the same way: an allow rule for <code>eval</code> admits <code>eval 'ls'</code> only when <code>ls</code> is
 allowed too.</p>
+<p>Since 1.3.11 a package or environment runner's command is walked beside it, so an allow rule
+naming only the runner no longer admits what it starts: <code>uv run pytest -q</code> needs
+<code>pytest *</code> beside <code>uv *</code>, and <code>allow=("uv *",)</code> refuses <code>uv run app.py</code>. A runner that
+starts an interpreter's inline code is refused as that inline code is on its own
+(<code>uv run python -c '...'</code>, <code>poetry run python -c '...'</code>,
+<code>conda run -n base python -c '...'</code>). What a runner would start out of the policy's sight
+is refused: <code>nix-shell</code>, <code>nix shell</code> and <code>nix develop</code> with no command, jobs queued with
+<code>at</code> and <code>batch</code>, crontab installs and <code>crontab -e</code>, <code>parallel</code> reading its lines from
+stdin or a file or given options that run code or name an ssh command, and the
+<code>PARALLEL</code>, <code>PARALLEL_SHELL</code>, <code>npm_config_call</code> and <code>npm_config_script_shell</code> assignments
+(<code>npm_config_call='touch m' npx</code> runs <code>touch m</code>). The commands runners start are spent
+from one budget per decision (8 characters per character of the line, at least 4,096),
+shared by every reading; past it the line is refused as unanalyzable.</p>
 <p>The last five rows are options that name a program (0.10.39). The command itself is still
 judged by its own rules, and what the option runs by its rules too, so
 <code>rsync -e "ssh -p 2222" a b:c</code> needs both <code>rsync</code> and <code>ssh</code> allowed. Until 0.10.39
