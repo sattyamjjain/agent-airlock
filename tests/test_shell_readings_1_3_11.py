@@ -1140,6 +1140,22 @@ class TestAHeredocDelimiterHoldingAnExpansion:
     def test_the_line_is_refused(self, word: str, end: str) -> None:
         _denied(NO_TOUCH, f"cat <<{word}\n{_BODY}\n{end}\n{_AFTER}", "unanalyzable")
 
+    @pytest.mark.parametrize(
+        ("word", "early", "end"),
+        [
+            pytest.param("${X:-a b}", "${X:-a", "${X:-a b}", id="space"),
+            pytest.param("$[a b]", "$[a", "$[a b]", id="old-arithmetic"),
+            pytest.param(f"${NL}{{X:-a b}}", "${X:-a", "${X:-a b}", id="continued"),
+        ],
+    )
+    def test_a_body_is_not_ended_where_the_word_would_end_too_soon(
+        self, word: str, early: str, end: str
+    ) -> None:
+        # read up to the space, the word would end the body at the `early` line, and the
+        # quote in the body would pair with the one after `touch m`, which bash runs
+        line = f"cat <<{word}\nx\n{early}\n{_BODY}\n{end}\ntouch m\necho 'x"
+        _denied(NO_TOUCH, line, "unanalyzable")
+
     def test_the_preset_refuses_it(self) -> None:
         line = "cat <<${X:-a b}\nit's\n${X:-a b}\ntouch m\necho '"
         _denied(PRESET, line, "unanalyzable")
@@ -1180,6 +1196,11 @@ class TestAHeredocDelimiterHoldingAnExpansion:
             _joined("cat <<${X:-a b}\nx\n${X:-a b}\n", dash=dash, blank=True)
         with pytest.raises(scp._Unanalyzable):
             _joined(f"cat <<${{X:-a b}}{NL}\nx\n", dash=dash)
+        # the line's own reading refuses these too: a substitution on a heredoc's line, and
+        # a parenthesis after a word
+        for line in ("cat <<`E`\nx\n`E`\n", "cat <<E@(a)\nx\nE@\n"):
+            with pytest.raises(scp._Unanalyzable):
+                _joined(line, dash=dash, blank=True)
         assert _joined("cat <<E", dash=dash, blank=True) == "cat <<E"  # no body to blank
         assert _joined("cat <<E\n", dash=dash, blank=True) == "cat <<E\n"
 
