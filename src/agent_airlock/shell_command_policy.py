@@ -700,7 +700,14 @@ _LAUNCH_ENV_VARS = frozenset(
     # (1.3.4) zsh runs `stty $STTY` as a command line before a command whose environment
     # sets it, when stdin is a terminal: `STTY='; cmd' true` runs cmd
     | {"STTY"}
+    # (1.3.11) GNU parallel's options, read before its command line (they can carry --rpl
+    # or --filter, which run code), and the shell it runs its command lines with
+    | {"PARALLEL", "PARALLEL_SHELL"}
 )
+#: (1.3.11) npm settings, read from any variable whose name is ``npm_config_`` and the
+#: setting in any case, that run a line: ``npm_config_call='LINE' npx`` runs LINE as
+#: ``npx -c`` does, and the script shell runs it (npm 10.9, checked).
+_NPM_LINE_SETTINGS = frozenset({"npm_config_call", "npm_config_script_shell"})
 #: Variables whose value is a program many tools run (man and git page through ``PAGER``,
 #: ``git commit`` opens ``EDITOR``, ``man -H`` starts ``BROWSER``). An assignment in front
 #: of a command is followed to that program as a line, judged by its own rules
@@ -802,6 +809,7 @@ def _dangerous_assignment(token: str) -> bool:
         name in _DEFAULT_DANGEROUS_ENV_VARS
         or name in _LAUNCH_ENV_VARS
         or name in _SHELL_LOADER_VARIABLES
+        or name.casefold() in _NPM_LINE_SETTINGS
         or name.startswith("GIT_")
         or name == "IFS"
         or (name in _PROMPT_VARIABLES and _prompt_runs(value))
@@ -10500,8 +10508,600 @@ def _data_url_word(args: list[str]) -> str:
 
 
 _LAUNCHING_OPTIONS.update(dict.fromkeys(("deno", "bun", "tsx"), _runtime_inline))
-#: The programs whose command is walked beside them (1.3.3).
-_RUNNER_PROGRAMS = frozenset(_RUNNERS) | {"script"}
+# --------------------------- programs that start their operand as a program (1.3.11)
+#
+# ``uv run sh -c 'touch m'`` ran a line the walk never read: a package manager's runner was
+# a leaf, so a deny rule met only the words written beside it, and a line in one of them
+# was text. Each runner here is read with the options its own help or documentation
+# shows, and what it starts is walked beside it, as a 1.3.3 runner's command is: the
+# runner stays a leaf an allow rule must name, so this only adds refusals. Their options
+# change from release to release, so an option a table does not know is read both ways,
+# as a flag and as taking the next word, and each place the program may then start is
+# walked: refusing it would refuse ordinary work, and reading both only adds commands.
+
+
+@dataclass(frozen=True)
+class _Starter:
+    """How one subcommand that starts a program reads its words (1.3.11). ``values``,
+    ``pairs`` and ``flags``: its options that take the next word, the next two, or none,
+    written whole (``-p``, ``--python``), a long one also as ``--name=VALUE`` and a short
+    one with its value in the same word; ``operands``, words before the program (direnv's
+    directory, lxc's instance); ``lines``, options whose value is a line a shell runs
+    (``npx -c``); ``joined``, options with which the program and its words are run as one
+    line (``pnpm exec -c``), and ``line``, a starter that always does (``yarn exec``);
+    ``trailing``, options whose value is the program, the words after it its arguments
+    (``nix develop -c``); ``directory``, options naming where the program runs;
+    ``idle``, options with which it starts nothing (``xcrun --find``); ``program``, False
+    for a starter whose operands name no program (``nix-shell``, ``vagrant ssh``), whose
+    words are only searched for its ``lines`` and ``trailing`` options; ``dash_line``, the
+    words after ``--`` are a line (vagrant hands them to ssh); ``bare``, with nothing to
+    start it opens a shell that reads stdin; ``python``, uv run's reading (``-m``, ``-s``,
+    a ``.py`` file, a URL or ``-`` run by python); ``package``, the program word is a
+    package that may carry a version (``npx cowsay@1``); ``installable``, the program is
+    a Nix installable's attribute (``nixpkgs#bash``)."""
+
+    values: frozenset[str] = frozenset()
+    pairs: frozenset[str] = frozenset()
+    flags: frozenset[str] = frozenset()
+    operands: int = 0
+    lines: frozenset[str] = frozenset()
+    joined: frozenset[str] = frozenset()
+    line: bool = False
+    trailing: frozenset[str] = frozenset()
+    directory: frozenset[str] = frozenset()
+    idle: frozenset[str] = frozenset()
+    program: bool = True
+    dash_line: bool = False
+    bare: bool = False
+    python: bool = False
+    package: bool = False
+    installable: bool = False
+
+
+#: uv run, ``uv run --help`` (uv 0.9.18), https://docs.astral.sh/uv/reference/cli/#uv-run:
+#: "When used with a file ending in .py or an HTTP(S) URL, the file will be treated as a
+#: script and run with a Python interpreter ... When used with -, the input will be read
+#: from stdin, and treated as a Python script"; ``--directory`` changes to it first.
+_UV_COMMON_VALUES = _names(
+    "--env-file -w --with --with-editable --with-requirements --python-platform --index "
+    "--default-index -i --index-url --extra-index-url -f --find-links --index-strategy "
+    "--keyring-provider -P --upgrade-package --resolution --prerelease --fork-strategy "
+    "--exclude-newer --exclude-newer-package --reinstall-package --link-mode -C "
+    "--config-setting --config-settings-package --no-build-isolation-package "
+    "--no-build-package --no-binary-package --cache-dir --refresh-package -p --python "
+    "--color --allow-insecure-host --directory --project --config-file"
+)
+_UV_COMMON_FLAGS = _names(
+    "--isolated --no-env-file --no-index -U --upgrade --no-sources --reinstall "
+    "--compile-bytecode --no-build-isolation --no-build --no-binary -n --no-cache --refresh "
+    "--managed-python --no-managed-python --no-python-downloads -q --quiet -v --verbose "
+    "--native-tls --offline --no-progress --no-config -h --help"
+)
+_UV_RUN = _Starter(
+    values=_UV_COMMON_VALUES
+    | _names("--extra --no-extra --group --no-group --only-group --package"),
+    flags=_UV_COMMON_FLAGS
+    | _names(
+        "--all-extras --no-dev --no-default-groups --all-groups -m --module --only-dev "
+        "--no-editable --exact --active --no-sync --locked --frozen -s --script --gui-script "
+        "--all-packages --no-project"
+    ),
+    directory=_names("--directory"),
+    python=True,
+)
+#: uv tool run and uvx, ``uv tool run --help`` and ``uvx --help`` (uv 0.9.18),
+#: https://docs.astral.sh/uv/reference/cli/#uv-tool-run: the command is a package's
+#: executable, ``ruff@0.6`` naming a version.
+_UV_TOOL_RUN = _Starter(
+    values=_UV_COMMON_VALUES | _names("--from -c --constraints -b --build-constraints --overrides"),
+    flags=_UV_COMMON_FLAGS | _names("--lfs -V --version"),
+    directory=_names("--directory"),
+    package=True,
+)
+#: conda run, ``conda run --help`` (conda 24.9): ``conda run [-h] [-n ENVIRONMENT | -p
+#: PATH] [-v] [--dev] [--debug-wrapper-scripts] [--cwd CWD] [--no-capture-output] ...``,
+#: https://docs.conda.io/projects/conda/en/stable/commands/run.html
+_CONDA_RUN = _Starter(
+    values=_names("-n --name -p --prefix --cwd"),
+    flags=_names(
+        "-h --help -v --verbose --dev --debug-wrapper-scripts --no-capture-output --live-stream"
+    ),
+    directory=_names("--cwd"),
+)
+#: pipenv run, https://pipenv.pypa.io/en/latest/cli.html: ``pipenv run [OPTIONS] COMMAND
+#: [ARGS]...``, with the global ``--python`` and ``--pypi-mirror``.
+_PIPENV_RUN = _Starter(values=_names("--python --pypi-mirror"))
+#: poetry run, https://python-poetry.org/docs/cli/#run: "Any extra arguments are forwarded
+#: to the command"; the global ``--directory`` / ``-C`` runs it there.
+_POETRY_RUN = _Starter(
+    values=_names("-C --directory -P --project"),
+    flags=_names(
+        "-h --help -q --quiet -v -vv -vvv --verbose -V --version --ansi --no-ansi -n "
+        "--no-interaction --no-plugins --no-cache"
+    ),
+    directory=_names("-C --directory"),
+)
+#: bundle exec, bundle-exec(1) (Bundler 4.1): ``bundle exec [--gemfile=GEMFILE] command``,
+#: https://bundler.io/man/bundle-exec.1.html
+_BUNDLE_EXEC = _Starter(
+    values=_names("--gemfile"), flags=_names("--keep-file-descriptors -h --help")
+)
+#: npm exec and npx, ``npm exec --help`` (npm 10.9),
+#: https://docs.npmjs.com/cli/v11/commands/npm-exec: ``npm exec -- <pkg>[@<version>]
+#: [args...]``, ``npm exec --package=<pkg> -- <cmd> [args...]``, ``npm exec -c '<cmd>
+#: [args...]'``; npx reads ``-p`` as ``--package``, npm exec as ``--parseable``. The
+#: line ``-c`` gives is run by npm's ``script-shell``.
+_NPM_VALUES = _names(
+    "--package -c --call -w --workspace --registry --cache --prefix --userconfig "
+    "--globalconfig --loglevel --node-options --script-shell"
+)
+_NPM_FLAGS = _names(
+    "--ws --workspaces --include-workspace-root --yes -y --no --quiet -q --silent -s "
+    "--offline --prefer-offline --prefer-online --verbose -d --force -h --help"
+)
+_NPM_EXEC = _Starter(
+    values=_NPM_VALUES, flags=_NPM_FLAGS | {"-p"}, lines=_names("-c --call"), package=True
+)
+_NPX = _Starter(
+    values=_NPM_VALUES | {"-p"}, flags=_NPM_FLAGS, lines=_names("-c --call"), package=True
+)
+#: pnpm dlx and pnpm exec, ``pnpm dlx --help`` (pnpm 11.8), https://pnpm.io/cli/dlx and
+#: https://pnpm.io/cli/exec: ``-c`` / ``--shell-mode`` "Runs the command inside of a
+#: shell"; pnpx is pnpm dlx.
+_PNPM_VALUES = _names("--allow-build --minimum-release-age --reporter -C --dir --filter")
+_PNPM_DLX = _Starter(
+    values=_PNPM_VALUES | {"--package"},
+    flags=_names("-c --shell-mode -s --silent -h --help"),
+    joined=_names("-c --shell-mode"),
+    directory=_names("-C --dir"),
+    package=True,
+)
+_PNPM_EXEC = _Starter(
+    values=_PNPM_VALUES | {"--resume-from"},
+    flags=_names(
+        "-r --recursive --parallel -c --shell-mode --report-summary -w --workspace-root -s "
+        "--silent -h --help"
+    ),
+    joined=_names("-c --shell-mode"),
+    directory=_names("-C --dir"),
+)
+#: yarn dlx and yarn exec (Yarn Berry), https://yarnpkg.com/cli/dlx (``yarn dlx <NAME>
+#: <ARGS…>``, ``-p`` / ``--package``, ``-q``) and https://yarnpkg.com/cli/exec ("executes
+#: a shell command").
+_YARN_DLX = _Starter(
+    values=_names("-p --package"), flags=_names("-q --quiet -h --help"), package=True
+)
+_YARN_EXEC = _Starter(flags=_names("-h --help"), line=True)
+#: direnv exec, direnv(1), https://direnv.net/man/direnv.1.html: ``direnv exec DIR COMMAND
+#: [...ARGS]``.
+_DIRENV_EXEC = _Starter(operands=1)
+#: nix-shell, https://nix.dev/manual/nix/stable/command-ref/nix-shell.html: ``--command
+#: cmd`` and ``--run cmd`` run cmd in a shell; with neither it "starts an interactive
+#: shell".
+_NIX_SHELL = _Starter(lines=_names("--run --command"), program=False, bare=True)
+#: The new Nix CLI's options that take two words (``--option NAME VALUE``).
+_NIX_PAIRS = _names("--option --arg --argstr --arg-from-file --override-input --override-flake")
+#: nix run, https://nix.dev/manual/nix/stable/command-ref/new-cli/nix3-run.html: ``nix run
+#: [option…] installable args…``, the args passed to the installable's program.
+_NIX_RUN = _Starter(
+    values=_names(
+        "-f --file --expr --inputs-from --reference-lock-file --output-lock-file "
+        "--update-input --store --eval-store --log-format -j --max-jobs --cores --builders "
+        "-I --include"
+    ),
+    pairs=_NIX_PAIRS,
+    flags=_names(
+        "--impure -L --print-build-logs --offline --refresh --no-write-lock-file "
+        "--recreate-lock-file --commit-lock-file --no-update-lock-file --debug -v --verbose "
+        "--quiet -k --keep-going --derivation -h --help"
+    ),
+    installable=True,
+)
+#: nix shell and nix develop, https://nix.dev/manual/nix/stable/command-ref/new-cli/
+#: nix3-env-shell.html and nix3-develop.html: ``-c`` / ``--command`` "Command and arguments
+#: to be executed"; without it they start a shell. nix develop's phase options run a
+#: phase of the build instead.
+_NIX_SHELL3 = _Starter(trailing=_names("-c --command"), program=False, bare=True)
+_NIX_DEVELOP = _Starter(
+    trailing=_names("-c --command"),
+    idle=_names("--unpack --configure --build --check --install --installcheck --phase"),
+    program=False,
+    bare=True,
+)
+#: lxc exec, https://documentation.ubuntu.com/lxd/latest/reference/manpages/lxc/exec/:
+#: ``lxc exec [<remote>:]<instance> [flags] [--] <command line>``, "executed directly using
+#: exec".
+_LXC_EXEC = _Starter(
+    values=_names("--cwd --env --group --mode --user --project"),
+    flags=_names(
+        "-n --disable-stdin -t -T --force-interactive --force-noninteractive --debug -q "
+        "--quiet -v --verbose -h --help"
+    ),
+    operands=1,
+    directory=_names("--cwd"),
+)
+#: vagrant ssh, https://developer.hashicorp.com/vagrant/docs/cli/ssh: ``vagrant ssh
+#: [name|id] [-- extra_ssh_args]``, ``-c`` / ``--command`` "executes a single command on
+#: the machine via SSH"; the extra arguments reach ``ssh``.
+_VAGRANT_SSH = _Starter(lines=_names("-c --command"), program=False, dash_line=True)
+#: xcrun, xcrun(1) (macOS): ``xcrun [--sdk <SDK name>] <tool name> ... tool arguments
+#: ...``; with ``--find`` or a ``--show-*`` option it prints and runs nothing.
+_XCRUN = _Starter(
+    values=_names("--sdk --toolchain"),
+    flags=_names("-v --verbose -n --no-cache -k --kill-cache -l --log -r --run -h --help"),
+    idle=_names(
+        "-f --find --show-sdk-path --show-sdk-version --show-sdk-build-version "
+        "--show-sdk-platform-path --show-sdk-platform-version --show-toolchain-path"
+    ),
+)
+
+#: Each program, and the subcommand words that start a program with it ("" for the
+#: program itself).
+_STARTERS: dict[str, dict[tuple[str, ...], _Starter]] = {
+    "uv": {("run",): _UV_RUN, ("tool", "run"): _UV_TOOL_RUN},
+    "uvx": {(): _UV_TOOL_RUN},
+    "conda": {("run",): _CONDA_RUN},
+    "pipenv": {("run",): _PIPENV_RUN},
+    "poetry": {("run",): _POETRY_RUN},
+    "bundle": {("exec",): _BUNDLE_EXEC},
+    "bundler": {("exec",): _BUNDLE_EXEC},
+    "npx": {(): _NPX},
+    "npm": {("exec",): _NPM_EXEC, ("x",): _NPM_EXEC},
+    "pnpm": {("dlx",): _PNPM_DLX, ("exec",): _PNPM_EXEC},
+    "pnpx": {(): _PNPM_DLX},
+    "yarn": {("dlx",): _YARN_DLX, ("exec",): _YARN_EXEC},
+    "direnv": {("exec",): _DIRENV_EXEC},
+    "nix-shell": {(): _NIX_SHELL},
+    "nix": {("run",): _NIX_RUN, ("shell",): _NIX_SHELL3, ("develop",): _NIX_DEVELOP},
+    "lxc": {("exec",): _LXC_EXEC},
+    "vagrant": {("ssh",): _VAGRANT_SSH},
+    "xcrun": {(): _XCRUN},
+}
+#: Global options before a subcommand that take two words.
+_STARTER_GLOBAL_PAIRS = {"nix": _NIX_PAIRS}
+#: The most places a starter's subcommand or program may start, or commands it may run,
+#: that the check reads (1.3.11): each option it does not know adds a place, and reading
+#: them all would cost the square of the line. Past it the line is refused.
+_MAX_STARTS = 8
+
+
+def _within_starts(name: str, count: int) -> None:
+    """Refuse a starter read in more places than :data:`_MAX_STARTS` (1.3.11)."""
+    if count > _MAX_STARTS:
+        raise _Unanalyzable(f"{_label(name)} has more readings than the check follows")
+
+
+def _subcommand_places(name: str, argv: list[str]) -> list[tuple[int, int, _Starter]]:
+    """Where each :data:`_STARTERS` subcommand of ``name`` may start in ``argv``: the index
+    of its first word and of the word after it, and its reading. It is right after the
+    program, or after options before it, each option word read as perhaps taking the next
+    word (a two-word one, :data:`_STARTER_GLOBAL_PAIRS`, the next two), so a value that
+    spells a subcommand is read as one too (it only adds commands)."""
+    table = _STARTERS[name]
+    found: list[tuple[int, int, _Starter]] = [(1, 1, table[()])] if () in table else []
+    pairs = _STARTER_GLOBAL_PAIRS.get(name, frozenset())
+    optional = 0  # how many words after the last option may be its values
+    for index in range(1, len(argv)):
+        found += [
+            (index, index + len(path), starter)
+            for path, starter in table.items()
+            if path and tuple(argv[index : index + len(path)]) == path
+        ]
+        word = argv[index]
+        if word.startswith("-") and word not in ("-", "--"):
+            optional = 2 if word in pairs else 0 if "=" in word else 1
+        elif optional > 0:
+            optional -= 1
+        else:
+            break
+    return found
+
+
+#: One reading of an option word: the options it gives, and where the next word is.
+_OptionStep = tuple[list[tuple[str, str]], int]
+
+
+def _starter_step(starter: _Starter, args: list[str], index: int) -> list[_OptionStep]:
+    """The readings of the option word ``args[index]`` (1.3.11): one for an option the
+    starter knows (none when its value is missing), two for one it does not, read as a
+    flag and as taking the next word."""
+    word = args[index]
+    takes = starter.values | starter.lines | starter.directory
+    known = starter.flags | starter.joined | starter.idle | starter.trailing
+    following = args[index + 1] if index + 1 < len(args) else ""
+    if word.startswith("--"):
+        name, equals, value = word.partition("=")
+        if equals:
+            return [([(name, value)], index + 1)]
+        if name in starter.pairs:
+            return [([(name, " ".join(args[index + 1 : index + 3]))], index + 3)]
+        if name in takes:
+            return [([(name, following)], index + 2)] if index + 1 < len(args) else []
+        if name in known:
+            return [([(name, "")], index + 1)]
+        return [([(name, "")], index + 1), ([(name, following)], index + 2)]
+    found: list[tuple[str, str]] = []
+    for position in range(1, len(word)):
+        letter, rest = f"-{word[position]}", word[position + 1 :]
+        if letter in takes:
+            if rest:
+                return [([*found, (letter, rest)], index + 1)]
+            return [([*found, (letter, following)], index + 2)] if index + 1 < len(args) else []
+        if letter not in known:
+            return [
+                ([*found, (letter, rest)], index + 1),
+                ([*found, (letter, following)], index + 2),
+            ]
+        found.append((letter, ""))
+    return [(found, index + 1)]
+
+
+def _starter_options(starter: _Starter, args: list[str]) -> tuple[set[int], list[tuple[str, str]]]:
+    """Each place in ``args`` where the program may start, past the options and the
+    starter's operands, and every option read before one (1.3.11). An option the starter
+    does not know is read both ways (:func:`_starter_step`), so a start may have several
+    places; options may follow its operands (lxc's ``exec c --cwd D -- cmd``)."""
+    starts: set[int] = set()
+    options: list[tuple[str, str]] = []
+    seen: set[tuple[int, int]] = set()
+    todo = [(0, 0)]
+    while todo:
+        index, operands = todo.pop()
+        if (index, operands) in seen or index > len(args):
+            continue
+        seen.add((index, operands))
+        word = args[index] if index < len(args) else None
+        if word == "--":
+            starts.add(index + 1 + max(starter.operands - operands, 0))
+            continue
+        if word is None or word == "-" or not word.startswith("-"):
+            if word is not None and operands < starter.operands:
+                todo.append((index + 1, operands + 1))
+            else:
+                starts.add(index)
+            continue
+        for given, after in _starter_step(starter, args, index):
+            options += given
+            todo.append((after, operands))
+    return starts, options
+
+
+def _package_program(word: str) -> str:
+    """The program a package spec names (1.3.11): its name less a version or extra
+    (``cowsay@1.5``, ``ruff==0.6``, ``black[jupyter]``), a scope kept (``@scope/pkg``)."""
+    scoped = word.startswith("@")
+    name = re.split(r"[@\[=<>~!]", word[1:] if scoped else word, maxsplit=1)[0]
+    return (f"@{name}" if scoped else name) or word
+
+
+def _installable_program(word: str) -> str:
+    """The program a Nix installable runs (1.3.11): its attribute's last part
+    (``nixpkgs#bash``, ``nixpkgs#python3Packages.black``) less an output (``^out``), or
+    the installable as written when it names no attribute (a flake's default app)."""
+    attribute = word.partition("#")[2].split("^", 1)[0]
+    return attribute.rsplit(".", 1)[-1].strip('"') or word
+
+
+#: uv run's options that run the program's words with python.
+_UV_PYTHON = _names("-m --module -s --script --gui-script")
+
+
+def _starter_program(starter: _Starter, rest: list[str], names: set[str]) -> Inner:
+    """The command a starter runs from the words ``rest`` at one place (1.3.11)."""
+    if starter.line or names & starter.joined:
+        return " ".join(rest)
+    if starter.installable:
+        tail = rest[1:]
+        if "--" in tail:
+            tail.remove("--")
+        return [_installable_program(rest[0]), *tail]
+    if starter.python and (
+        names & _UV_PYTHON
+        or rest[0] == "-"
+        or rest[0].casefold().endswith((".py", ".pyw"))
+        or rest[0].casefold().startswith(("http://", "https://"))
+    ):
+        return ["python", "-m", *rest] if names & {"-m", "--module"} else ["python", *rest]
+    if starter.package:
+        return [_package_program(rest[0]), *rest[1:]]
+    return list(rest)
+
+
+def _starter_search(name: str, starter: _Starter, args: list[str]) -> list[Inner]:
+    """What a starter whose operands name no program runs (1.3.11): each line its
+    ``lines`` options give, the program and words after a ``trailing`` option, and for
+    vagrant the words after ``--``, which reach ``ssh``. Every word is searched, a value
+    that spells such an option included (it only adds commands)."""
+    found: list[Inner] = []
+    for index, word in enumerate(args):
+        _within_starts(name, len(found))
+        option, equals, value = word.partition("=")
+        if option in starter.lines:
+            if equals or index + 1 < len(args):
+                found.append(value if equals else args[index + 1])
+        elif word[:2] in starter.lines and not word.startswith("--") and len(word) > 2:
+            found.append(word[2:])
+        elif word in starter.trailing and index + 1 < len(args):
+            found.append(args[index + 1 :])
+        elif word == "--" and starter.dash_line and index + 1 < len(args):
+            found.append(["ssh", "vagrant", *args[index + 1 :]])
+    idle = any(word.partition("=")[0] in starter.idle for word in args)
+    if starter.bare and not found and not idle:
+        raise _Unanalyzable(f"{_label(name)} with no command starts a shell that reads stdin")
+    return found
+
+
+def _options_before(starter: _Starter, words: list[str]) -> list[tuple[str, str]]:
+    """The options written before a subcommand, read with the subcommand's table (1.3.11):
+    npm and pnpm take them there (``npm --call LINE exec``, pnpm 11's ``pnpm -c exec
+    LINE`` and ``pnpm -C DIR exec``). Each option word is read every way it may be."""
+    options: list[tuple[str, str]] = []
+    for index, word in enumerate(words):
+        if word.startswith("-") and word not in ("-", "--"):
+            for given, _ in _starter_step(starter, words, index):
+                options += given
+    return options
+
+
+def _starter_reading(
+    name: str, starter: _Starter, args: list[str], before: list[str]
+) -> list[Inner]:
+    """What a starter whose first operand is a program runs (1.3.11): that program with
+    its words at each place it may start, again after a ``cd`` into a directory an option
+    names, and each line an option gives, the options ``before`` the subcommand counted
+    too. A line run by a ``--script-shell`` the policy does not know as a shell is
+    refused."""
+    starts, options = _starter_options(starter, args)
+    _within_starts(name, len(starts))
+    options += _options_before(starter, before)
+    names = {option for option, _ in options}
+    found: list[Inner] = [value for option, value in options if option in starter.lines]
+    shells = [value for option, value in options if option == "--script-shell"]
+    if found and any(not _is_shell(_program(v)) for v in shells):  # a `$` value: no shell
+        raise _Unanalyzable(f"{_label(name)} runs its line with a program it does not know")
+    if names & starter.idle:
+        return found
+    places = [value for option, value in options if option in starter.directory and value]
+    for start in sorted(starts):
+        rest = args[start:]
+        if not rest:
+            continue
+        command = _starter_program(starter, rest, names)
+        found.append(command)
+        if isinstance(command, list):
+            found += [_in_directory(place, command) for place in places]
+    return found
+
+
+def _started(argv: list[str]) -> _Found:
+    """What a :data:`_STARTERS` program starts (1.3.11), at each place one of its
+    subcommands may begin, walked beside it as a runner's command is."""
+    name = _tool_name(argv[0])
+    found = _Found()
+    places = _subcommand_places(name, argv)
+    _within_starts(name, len(places))
+    for first, start, starter in places:
+        if starter.program:
+            items = _starter_reading(name, starter, argv[start:], argv[1:first])
+        else:
+            items = _starter_search(name, starter, argv[start:])
+        found.launched += [item for item in items if item not in found.launched]
+    return found
+
+
+_LAUNCHING_OPTIONS.update(dict.fromkeys(_STARTERS, _started))
+
+#: GNU parallel's options (parallel(1), GNU Parallel 20261122,
+#: https://www.gnu.org/software/parallel/parallel.html): "If command is given, GNU parallel
+#: solve the same tasks as xargs. If command is not given GNU parallel will behave similar
+#: to cat | sh"; the command's words are a line its shell runs, each argument put in
+#: quoted. An option with an optional value (``--eof``, ``--max-lines``) is read both ways.
+_PARALLEL = _Starter(
+    values=_names(
+        "-a --arg-file --arg-file-sep --arg-sep --basefile --bf --basenamereplace --bnr "
+        "--basenameextensionreplace --bner --bin --block --block-size --block-timeout --bt "
+        "-C --colsep --delay -d --delimiter --dirnamereplace --dnr -E --env "
+        "--extensionreplace --er --halt --halt-on-error --header -I --joblog --jl -j --jobs "
+        "-P --max-procs --limit --load --memfree --memsuspend --milestone --minversion -n "
+        "--max-args -N --max-replace-args -s --max-chars --nice --recstart --recend "
+        "--results --res --retries --return --semaphore-name --id --semaphore-timeout --st "
+        "--seqreplace --shard --shell-completion --slotreplace --ssh-delay --tagstring "
+        "--term-seq --total-jobs --total --tmpdir --timeout --transferfile --tf --trc "
+        "--trim --workdir --wd -L --match --process-slot-var --group-by"
+    ),
+    flags=_names(
+        "-k --keep-order --tag -v --verbose -q --quote -0 --null --dry-run --pipe "
+        "--pipe-part --progress --bar --eta --will-cite --citation -u --ungroup -X -m "
+        "--xargs --shuf --nonall --onall --plus --line-buffer --group --cat --fifo --csv "
+        "--fg --bg --semaphore --tmux --tmuxpane --lb -h --help --version"
+    ),
+)
+#: parallel's options that run a program or Perl code of their own (``--rpl``,
+#: ``--filter``, ``--parens``, which renames ``{= =}``, the compressors, ``--combineexec``,
+#: the SQL modes), that read options from a file (``--profile``, ``--shebang``), or that
+#: run the command elsewhere through an ssh command an sshlogin may name; refused. Perl's
+#: Getopt::Long takes a unique prefix of a long option, so a prefix of one is refused too.
+_PARALLEL_CODE = _names(
+    "--rpl --filter --parens --compress-program --decompress-program --combineexec "
+    "--combine-executable --sql --sql-master --sql-worker --sql-and-worker -J --profile "
+    "--shebang --hashbang --shebang-wrap -S --sshlogin --slf --sshloginfile --ssh "
+    "--rsync-opts --onall --nonall"
+)
+#: The words that start parallel's argument sources.
+_PARALLEL_SOURCES = frozenset({":::", ":::+", "::::", "::::+"})
+
+
+def _parallel(argv: list[str]) -> list[Inner]:
+    """What GNU parallel runs (1.3.11): its command's words as one line at each place the
+    command may start (:func:`_starter_options`); with no command, each ``:::`` argument
+    as a line. With no command and arguments it reads from stdin or a file (``::::``,
+    ``-a``) the lines it runs are unseen, and a replacement string or an option that runs
+    Perl code or a program of its own is unread: those are refused."""
+    args = argv[1:]
+    if any("{=" in word for word in args):
+        raise _Unanalyzable("parallel runs Perl code in a replacement string")
+    starts, options = _starter_options(_PARALLEL, args)
+    _within_starts("parallel", len(starts))
+    names = {option for option, _ in options}
+    if any(
+        name in _PARALLEL_CODE
+        or (name.startswith("--") and any(code.startswith(name) for code in _PARALLEL_CODE))
+        for name in names
+    ):
+        raise _Unanalyzable("parallel is given an option that runs code of its own")
+    found: list[Inner] = []
+    for start in sorted(starts):
+        rest = args[start:]
+        cut = next((i for i, word in enumerate(rest) if word in _PARALLEL_SOURCES), len(rest))
+        if rest[:cut]:
+            found.append(" ".join(rest[:cut]))
+            continue
+        sources = rest[cut:]
+        if (
+            not sources
+            or any(w.startswith("::::") for w in sources)
+            or names & {"-a", "--arg-file"}
+        ):
+            raise _Unanalyzable("parallel runs the lines it reads from stdin or a file")
+        found += [word for word in sources if word not in _PARALLEL_SOURCES]
+    return found
+
+
+_LAUNCHING_OPTIONS["parallel"] = _parallel
+
+
+def _queued(argv: list[str]) -> list[Inner]:
+    """at, batch and crontab (1.3.11) hand atd or cron commands they read from stdin or a
+    file, to run later (at(1): "read commands from standard input or a specified file which
+    are to be executed at a later time, using sh(1)"; crontab(1): ``crontab [-u user]
+    file``, ``-`` for stdin). The policy sees neither, so a line that queues them is
+    refused, and so is ``crontab -e``, which installs what an editor leaves; listing,
+    showing and removing jobs (at's ``-l``, ``-c``, ``-r``, ``-d``, crontab's ``-l``,
+    ``-r``, ``-T``) and the version start nothing."""
+    name = _tool_name(argv[0])
+    values, inert = ("un", "lrTV") if name == "crontab" else ("qftu", "lcrdV")
+    letters: set[str] = set()
+    for word in argv[1:]:
+        if word in ("--help", "--version"):
+            return []
+        if not word.startswith("-") or word.startswith("--") or word == "-":
+            continue
+        for letter in word[1:]:
+            if letter in values:
+                break
+            letters.add(letter)
+    if not letters & set(inert):
+        raise _Unanalyzable(f"{name} queues commands it reads from stdin or a file")
+    return []
+
+
+#: The programs that queue commands for atd or cron (1.3.11).
+_QUEUERS = ("at", "batch", "crontab")
+_LAUNCHING_OPTIONS.update(dict.fromkeys(_QUEUERS, _queued))
+
+#: The programs whose command is walked beside them (1.3.3), and (1.3.11) the starters,
+#: parallel and the queuers (read at any path, as these are).
+_RUNNER_PROGRAMS = frozenset(_RUNNERS) | {"script", "parallel", *_QUEUERS} | frozenset(_STARTERS)
 
 
 #: tee's readings (1.3.2): GNU coreutils 9.12 and BSD.
