@@ -282,11 +282,15 @@ class TestAFolderThatCannotBeListed:
         assert code == 2
         assert "FAIL  a-locked" in out and "PASS  b-clean" in out
 
-    def test_a_git_folder_is_not_read_as_before(self, tmp_path: Path) -> None:
+    def test_a_git_folder_that_cannot_be_listed_fails(self, tmp_path: Path) -> None:
+        """Not read until the second review, which reads what git runs from ``.git``: one
+        that cannot be listed may hold a hook."""
         directory = _skill(tmp_path)
         (directory / ".git").mkdir()
         with _mode(directory / ".git", 0o311):
-            assert _scan018(directory) == []
+            assert [(g, m.split(" (")[0]) for g, m in _scan018(directory)] == [
+                (Grade.FAIL, "could not read folder .git")
+            ]
 
 
 @FIFOS

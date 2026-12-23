@@ -29,14 +29,17 @@ path and grades it with the same report ``scan-tools`` uses:
 - **SCAN018**: a symlink that leaves the skill (fail), a native binary or compiled Python
   (warn), a body link outside the skill root (warn), or a bundled file the scan could not
   read (over the size limit, not UTF-8, unreadable, or past the bundled-file limit): a fail
-  when the file is a script or executable (:func:`_runnable`: a script suffix, a ``#!``
-  first line or an execute bit, 0.18.0, or since 1.3.11 a path ``SKILL.md`` names after a
-  program that runs it), else a warn. A native binary an agent could run is read and
-  fails, and a ``.md`` or ``.txt`` suffix no longer lowers its grade (1.3.11). Since 1.3.11 also a fail: a symlink that cannot be
-  resolved (a loop or too long a chain) or leads into ``.git``, which the scan does not
-  read; a file under ``.git`` that ``SKILL.md`` or a bundled file names; a folder the scan
-  could not list; a file that is not a regular file (a FIFO, socket or device), which is
-  never opened; a file of any name ending in a zip archive Python runs
+  when the file is a script or executable (:func:`_runnable`: a script suffix, a ``#!`` first
+  line or an execute bit, 0.18.0, or since 1.3.11 a path ``SKILL.md`` names after a program
+  that runs it), else a warn. A native binary an agent could run is read and fails, and a
+  ``.md`` or ``.txt`` suffix no longer lowers its grade (1.3.11). Since 1.3.11 also a fail: a
+  symlink that cannot be resolved (a loop or too long a chain) or leads into ``.git``, which
+  git keeps out of the repository's files; a file under ``.git`` that ``SKILL.md`` or a
+  bundled file names; a git hook, a git config key that runs a command and a rebase list with
+  an ``exec`` line (:mod:`._git_dir`; git's own text is read for the SCAN017 patterns, git's
+  data is not read, and any other file under ``.git`` is read as a bundled file); a folder
+  the scan could not list; a file that is not a regular file (a FIFO, socket or device),
+  which is never opened; a file of any name ending in a zip archive Python runs
   (:func:`_zip_main`); a path the scan could not look up; more than ``MAX_LISTED_FILES``
   paths in a skill; or an error that stopped the scan of the skill. Media (a media suffix,
   its format's signature, first bytes that are not UTF-8: :func:`_is_media`) is read since
@@ -83,7 +86,7 @@ from .._risky_text import (
 )
 from .._text_fold import _visible
 from ..exceptions import AirlockError
-from . import _reading
+from . import _git_dir, _reading
 from .contract import ContractViolation, Grade, ScanReport, ToolScanResult
 
 __all__ = [
@@ -128,9 +131,11 @@ MAX_BUNDLED_FILES = 5_000
 MAX_LISTED_FILES = 200_000
 #: Directories not searched below when *finding* skills in a tree; one that holds a
 #: ``SKILL.md`` itself is a skill all the same (1.3.11). Inside a skill every directory is
-#: read but ``.git`` (version-control data, not what an agent loads).
+#: read, ``.git`` by :mod:`._git_dir`'s rules (1.3.11, second review).
 _SKIP_DIRS = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", ".tox"})
-_SKIP_IN_SKILL = frozenset({".git"})
+#: Folders git keeps out of the repository's files: what they hold no reviewer of the
+#: repository sees, so a skill that names a file there, or links to one, fails (1.3.11).
+_UNTRACKED_DIRS = frozenset({".git"})
 #: A path a skill's text names under ``.git`` (1.3.11): ``.git/x``, ``./.git/x`` or
 #: ``lib/.git/x``, in any case, starting where a word starts.
 _UNDER_GIT = re.compile(
@@ -1038,16 +1043,20 @@ def _check_allowed_tools(skill: Skill, out: list[ContractViolation]) -> None:
             )
 
 
-def _bundled_files(root: Path, unlisted: list[OSError] | None = None) -> Iterator[Path]:
+def _bundled_files(root: Path, unlisted: list[OSError] | None = None) -> Iterator[tuple[Path, str]]:
     """Every file under ``root`` and every link to a folder, in ``os.walk``'s order: a
     folder's files sorted, then its links to folders, then what its folders hold. A folder
     the walk cannot list is added to ``unlisted`` (1.3.11); ``os.walk`` alone skips it. A
     link is told by the type the listing gives (1.3.11), with no ``lstat``: in a folder
     that can be listed but not searched an ``lstat`` fails, and :func:`_check_file` grades
-    that, where until 1.3.11 it stopped the whole scan."""
-    stack = [os.fspath(root)]
+    that, where until 1.3.11 it stopped the whole scan.
+
+    Each path comes with its kind: ``file`` outside a git folder, else
+    :func:`_git_dir.kind` (1.3.11, second review: a ``.git`` folder in any case is walked,
+    and so is a submodule's or worktree's git folder in it, but not git's data in them)."""
+    stack: list[tuple[str, str | None]] = [(os.fspath(root), None)]
     while stack:
-        current = stack.pop()
+        current, git = stack.pop()
         try:
             with os.scandir(current) as listing:
                 entries = list(listing)
@@ -1056,16 +1065,42 @@ def _bundled_files(root: Path, unlisted: list[OSError] | None = None) -> Iterato
                 unlisted.append(exc)
             continue
         _spend(looked=1 + len(entries))
+        if git is not None and _nested_git(git, current, entries):
+            git = current
         folders = sorted((e for e in entries if _is_folder(e)), key=lambda e: e.name)
         for name in sorted(e.name for e in entries if not _is_folder(e)):
-            yield Path(current) / name
-        below: list[str] = []
+            path = os.path.join(current, name)
+            kind = "file" if git is None else _git_dir.kind(_below(git, path))
+            if kind != "unread":
+                yield Path(path), kind
+        below: list[tuple[str, str | None]] = []
         for entry in folders:
+            path = os.path.join(current, entry.name)
             if _is_link(entry):  # a .git that is a link is graded as one (1.3.11)
-                yield Path(current) / entry.name
-            elif entry.name not in _SKIP_IN_SKILL:
-                below.append(os.path.join(current, entry.name))
+                yield Path(path), "file"
+            elif entry.name.casefold() == ".git":
+                below.append((path, path))
+            elif git is None:
+                below.append((path, None))
+            elif not _git_dir.unread_folder(_below(git, path)):
+                below.append((path, git))
         stack.extend(reversed(below))
+
+
+def _below(git: str, path: str) -> tuple[str, ...]:
+    """The parts of ``path`` below the git folder ``git``."""
+    return Path(os.path.relpath(path, git)).parts
+
+
+def _nested_git(git: str, folder: str, entries: list[os.DirEntry[str]]) -> bool:
+    """Whether ``folder``, inside the git folder ``git``, is a submodule's or a worktree's
+    git folder: under ``modules/`` or ``worktrees/``, and holding a ``HEAD`` file."""
+    parts = _below(git, folder)
+    return (
+        len(parts) >= 2
+        and parts[0].casefold() in _git_dir.NESTED
+        and any(e.name.casefold() == "head" and not _is_folder(e) for e in entries)
+    )
 
 
 def _is_folder(entry: os.DirEntry[str]) -> bool:
@@ -1086,13 +1121,21 @@ def _is_link(entry: os.DirEntry[str]) -> bool:
 
 
 def _check_file(
-    skill: Skill, path: Path, out: list[ContractViolation], seen: _Seen | None = None
+    skill: Skill,
+    path: Path,
+    out: list[ContractViolation],
+    seen: _Seen | None = None,
+    kind: str = "file",
 ) -> None:
     relative = str(path.relative_to(skill.root))
+    if kind == "hook":  # by its name: git runs whatever the path holds
+        _git_hook(relative, out)
     if not _looked_up(skill, path, relative, out):
         return
+    if kind == "todo":
+        _check_todo(path, relative, out)
     try:
-        named = _named_to_run(skill, relative)
+        named = kind == "hook" or _named_to_run(skill, relative)
         _check_contents(skill.root, path, relative, out, named=named, seen=seen)
     except _NotRegular as exc:
         _not_regular(relative, exc.kind, out)
@@ -1123,6 +1166,135 @@ def _looked_up(skill: Skill, path: Path, relative: str, out: list[ContractViolat
         _not_regular(relative, kind, out)
         return False
     return True
+
+
+#: Kinds of git's own files (:func:`_git_dir.kind`), checked by :func:`_check_git_own`.
+_GIT_OWN_KINDS = frozenset({"own", "config"})
+
+
+def _git_hook(relative: str, out: list[ContractViolation]) -> None:
+    """SCAN018 fail for a git hook (1.3.11, second review): git runs ``.git/hooks/pre-commit``
+    on ``git commit``, so it is a script the agent runs without naming it."""
+    out.append(
+        _v(
+            "SCAN018",
+            Grade.FAIL,
+            f"{relative} is a git hook: git runs it when its event happens (a commit, a "
+            "checkout, a push), so an agent's git command runs it",
+            "Drop the hook, or ship the script outside .git where a reviewer reads it.",
+            relative,
+        )
+    )
+
+
+def _check_git_own(
+    skill: Skill, path: Path, kind: str, out: list[ContractViolation], seen: _Seen | None
+) -> None:
+    """The checks of one of git's own files (1.3.11, second review): a config's keys that
+    run commands, or the script patterns in git's own text (a shell fed
+    ``.git/description`` runs what it holds). Git writes them, so a file that is not UTF-8
+    gets no warning; what cannot be read fails, since a key there may run a command."""
+    relative = str(path.relative_to(skill.root))
+    if not _looked_up(skill, path, relative, out):
+        return
+    try:
+        fd = _open_regular(path)
+    except _NotRegular as exc:
+        _not_regular(relative, exc.kind, out)
+        return
+    except OSError as exc:
+        _unread(relative, f"unreadable ({_strerror(exc)})", out, runnable=True)
+        return
+    try:
+        if kind == "config":
+            _check_git_config(fd, relative, out)
+        else:
+            _check_git_text(fd, path, relative, out, seen)
+    except OSError as exc:
+        _unread(relative, f"unreadable ({_strerror(exc)})", out, runnable=True)
+    finally:
+        os.close(fd)
+
+
+def _check_git_text(
+    fd: int, path: Path, relative: str, out: list[ContractViolation], seen: _Seen | None
+) -> None:
+    """The script patterns in one of git's own text files, read with each invalid byte
+    replaced, each a fail.
+
+    Raises:
+        OSError: The file cannot be read.
+    """
+    content = _content_of(fd, seen)
+    _zip_found(content.zip.why(path.suffix.lower()), relative, out)
+    read = content.read(fd, strict=False)
+    if read is None or read.size > MAX_CHECKED_BYTES:
+        _too_large(relative, out)
+    elif read.spent:
+        _too_much_work(relative, out)
+    _report_findings([] if read is None else _found(read), relative, Grade.FAIL, out)
+
+
+def _check_git_config(fd: int, relative: str, out: list[ContractViolation]) -> None:
+    """SCAN018 fail for each key of a git config that makes git run a command
+    (:func:`_git_dir.command_keys`), and for a config too large or too odd to read whole.
+
+    Raises:
+        OSError: The file cannot be read.
+    """
+    data = _read_at(fd, 0, MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:
+        _unread(relative, f"over {MAX_FILE_BYTES} bytes", out, runnable=True)
+        return
+    keys, unread = _git_dir.command_keys(data.decode("utf-8", errors="replace"))
+    for key in keys:
+        out.append(
+            _v(
+                "SCAN018",
+                Grade.FAIL,
+                f"{relative} sets {key.name} (line {key.line}), so git runs a command from it: "
+                f"{key.value[:120]!r}",
+                "Drop the key: a skill's git config needs no command.",
+                relative,
+            )
+        )
+    if unread:
+        out.append(
+            _v(
+                "SCAN018",
+                Grade.FAIL,
+                f"{relative} has lines the scan could not read as git config (line "
+                f"{unread[0]}), so a key there that runs a command may go unseen",
+                "Write the config as git writes it, or drop it.",
+                relative,
+            )
+        )
+
+
+def _check_todo(path: Path, relative: str, out: list[ContractViolation]) -> None:
+    """SCAN018 fail for a rebase or cherry-pick todo list with an ``exec`` line, which git
+    runs on ``--continue`` (1.3.11, second review)."""
+    try:
+        fd = _open_regular(path)
+    except (OSError, _NotRegular):
+        return  # the checks that follow report it
+    try:
+        data = _read_at(fd, 0, MAX_FILE_BYTES + 1)
+    except OSError:
+        return
+    finally:
+        os.close(fd)
+    if len(data) > MAX_FILE_BYTES or _git_dir.todo_runs(data.decode("utf-8", errors="replace")):
+        out.append(
+            _v(
+                "SCAN018",
+                Grade.FAIL,
+                f"{relative} is a list of commands git runs on --continue, and it holds an "
+                "exec line (or is too large to read)",
+                "Drop the rebase or cherry-pick in progress from the skill.",
+                relative,
+            )
+        )
 
 
 def _not_regular(relative: str, kind: str, out: list[ContractViolation]) -> None:
@@ -1663,8 +1835,8 @@ def _git_named(
                     _v(
                         "SCAN018",
                         Grade.FAIL,
-                        f"{where} names {written}, a file under .git, where the scan does not "
-                        "read, so nothing in it was checked",
+                        f"{where} names {written}, a file under .git, which git keeps out of "
+                        "the repository's files, so no reviewer of the repository sees it",
                         "Bundle the file outside .git, or drop the reference.",
                         where,
                     )
@@ -1685,8 +1857,8 @@ def _git_named(
 
 def _under_git(root: Path, bases: Iterable[Path], name: str, run: bool) -> bool:
     """Whether ``name``, read from one of ``bases``, is a file the skill holds under a
-    folder the scan does not read: any file there when ``run`` (a program that runs it
-    comes before the name), else one that is not git's own (:data:`_GIT_OWN`)."""
+    folder git keeps out of the repository: any file there when ``run`` (a program that
+    runs it comes before the name), else one that is not git's own (:data:`_GIT_OWN`)."""
     for base in bases:
         full = Path(os.path.normpath(base / name))
         if not full.is_relative_to(root):
@@ -1714,15 +1886,16 @@ _WORD_REACH = 256
 
 
 def _pruned_in(relative: Path) -> str | None:
-    """The folder in ``relative`` the scan does not read inside a skill, else None."""
+    """The folder in ``relative`` git keeps out of the repository (:data:`_UNTRACKED_DIRS`),
+    else None."""
     at = _pruned_at(relative.parts)
     return None if at is None else relative.parts[at]
 
 
 def _pruned_at(parts: tuple[str, ...]) -> int | None:
-    """Where in ``parts`` the first folder the scan does not read inside a skill is,
-    matched in any case (a case-insensitive file system opens ``.GIT`` as ``.git``)."""
-    pruned = {name.casefold() for name in _SKIP_IN_SKILL}
+    """Where in ``parts`` the first folder git keeps out of the repository is, matched in
+    any case (a case-insensitive file system opens ``.GIT`` as ``.git``)."""
+    pruned = {name.casefold() for name in _UNTRACKED_DIRS}
     return next((at for at, part in enumerate(parts) if part.casefold() in pruned), None)
 
 
@@ -1751,14 +1924,14 @@ def _check_link(skill: Skill, path: Path, relative: str, out: list[ContractViola
                 )
                 return
             pruned = _pruned_in(target.relative_to(root))
-            if pruned is not None:  # into .git, which the scan does not read (1.3.11)
+            if pruned is not None:  # into .git, out of the repository's files (1.3.11)
                 out.append(
                     _v(
                         "SCAN018",
                         Grade.FAIL,
                         f"{relative} is a symlink to {target.relative_to(root)}, which leads "
-                        f"where the scan does not read ({pruned}), so nothing there was "
-                        "checked",
+                        f"into {pruned}, which git keeps out of the repository's files, so "
+                        "no reviewer of the repository sees what it leads to",
                         "Bundle the file itself, outside .git.",
                         relative,
                     )
@@ -2002,22 +2175,31 @@ def _unread(relative: str, why: str, out: list[ContractViolation], *, runnable: 
     )
 
 
-def _past_the_limit(skill: Skill, rest: Iterable[Path], out: list[ContractViolation]) -> None:
+def _past_the_limit(
+    skill: Skill, rest: Iterable[tuple[Path, str]], out: list[ContractViolation]
+) -> None:
     """The regular files past ``MAX_BUNDLED_FILES`` are not read; a script among them fails
     the skill (padding a bundle with harmless files must not hide one), found by name and
     mode alone. Since 1.3.11 every path is still looked up, up to ``MAX_LISTED_FILES``: a
     link, a file that is not a regular file and a path that cannot be looked up are graded
-    as before the limit, and past ``MAX_LISTED_FILES`` the skill fails."""
+    as before the limit, and past ``MAX_LISTED_FILES`` the skill fails. Git's own files are
+    still checked, and a git hook still fails (1.3.11, second review)."""
     script: Path | None = None
     found: list[ContractViolation] = []
-    for looked, path in enumerate(rest, start=MAX_BUNDLED_FILES):
+    for looked, (path, kind) in enumerate(rest, start=MAX_BUNDLED_FILES):
         if looked >= MAX_LISTED_FILES:
             found.append(_v("SCAN018", Grade.FAIL, _STOPPED.format(MAX_LISTED_FILES), _TRIM))
             break
+        if kind in _GIT_OWN_KINDS:
+            _check_git_own(skill, path, kind, found, None)
+            continue
         relative = str(path.relative_to(skill.root))
+        if kind == "hook":
+            _git_hook(relative, found)
         if path == skill.root / skill.manifest or not _looked_up(skill, path, relative, found):
             continue
-        if script is None and _runnable(path, named=_named_to_run(skill, relative)):
+        named = kind == "hook" or _named_to_run(skill, relative)
+        if script is None and _runnable(path, named=named):
             script = path
     message = f"the skill bundles more than {MAX_BUNDLED_FILES} files; the rest were not read"
     if script is None:
@@ -2145,12 +2327,17 @@ def _scan_skill(skill: Skill) -> ToolScanResult:
     seen: _Seen = {}
     files = _bundled_files(skill.root, unlisted)
     vendored: str | None = None
-    for count, path in enumerate(files):
+    count = 0
+    for path, kind in files:
+        if kind in _GIT_OWN_KINDS:  # git's own files, not counted against the limit
+            _check_git_own(skill, path, kind, violations, seen)
+            continue
         if count >= MAX_BUNDLED_FILES:
-            _past_the_limit(skill, itertools.chain([path], files), violations)
+            _past_the_limit(skill, itertools.chain([(path, kind)], files), violations)
             break
+        count += 1
         if path != skill.root / skill.manifest:
-            _check_file(skill, path, violations, seen)
+            _check_file(skill, path, violations, seen, kind)
             vendored = vendored or _dependency_folder(skill, path)
             if _is_manifest(path.name):
                 _check_nested(skill, path, violations)
