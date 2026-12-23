@@ -5,7 +5,9 @@ beside it, and grades each skill (``agent_airlock.scan.skills``). Nothing is exe
 
 Exit codes: 0 every skill passed, 1 warnings only, 2 a skill failed (a script or an
 executable the scan could not read fails it, and so does an error while grading it), the
-path could not be read, it holds more skills than ``--max-skills``, or an error stopped the
+path could not be read, it holds more skills than ``--max-skills`` (a second path to a skill
+counts), the scan read or looked up more than its budget (1.3.11, second review:
+``MAX_SCAN_BYTES``, ``MAX_SCAN_PATHS``), or an error stopped the
 scan (1.3.11: each error's traceback and one line naming what was being read go to stderr;
 until then the traceback exited 1, the warnings code). A character stdout's encoding lacks
 is printed as a backslash escape (1.3.11).
@@ -49,6 +51,11 @@ def _print_text(report: object, skills: list[object]) -> None:
     for skill in skills:
         for warning in getattr(skill, "warnings", []):
             print(f"  note: {getattr(skill, 'name', '?')}: {warning}")
+        for alias in getattr(skill, "aliases", []):  # 1.3.11, second review
+            print(
+                f"  note: {getattr(skill, 'name', '?')}: also at {alias}, the same folder as "
+                f"{getattr(skill, 'root', '?')}, graded once"
+            )
     worst = {0: "PASSED", 1: "WARNINGS", 2: "FAILED"}[report.exit_code]
     print(f"{len(report.results)} skill(s) scanned: {worst}")
 
@@ -69,27 +76,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     from ..scan.sarif import to_sarif
     from ..scan.skills import (
         FolderNotListed,
+        ScanBudgetSpent,
         TooManySkills,
         _graded,
         _report,
+        _scan_budget,
         load_skills,
         skills_report_json,
     )
     from .scan_tools import _quiet_stdout_logging
 
     _quiet_stdout_logging()
-    try:
-        skills = load_skills(args.path, limit=args.max_skills)
-    except (FileNotFoundError, TooManySkills, FolderNotListed) as exc:
-        print(f"airlock scan-skills: {exc}", file=sys.stderr)
-        return 2
-    except Exception as exc:  # any other error exits 2, never 0 or 1
-        return _stopped(f"scan {args.path}", exc)
-    if not skills:
-        print(f"airlock scan-skills: no SKILL.md found under {args.path}", file=sys.stderr)
-        return 2
     errors: list[tuple[Any, Exception]] = []
-    report = _report([_graded(skill, errors) for skill in skills])  # an error fails its skill
+    with _scan_budget():  # one budget for the search and every skill
+        try:
+            skills = load_skills(args.path, limit=args.max_skills)
+            if not skills:
+                print(f"airlock scan-skills: no SKILL.md found under {args.path}", file=sys.stderr)
+                return 2
+            report = _report([_graded(skill, errors) for skill in skills])  # an error fails it
+        except (FileNotFoundError, TooManySkills, FolderNotListed, ScanBudgetSpent) as exc:
+            print(f"airlock scan-skills: {exc}", file=sys.stderr)
+            return 2
+        except Exception as exc:  # any other error exits 2, never 0 or 1
+            return _stopped(f"scan {args.path}", exc)
     for skill, error in errors:
         _stopped(f"scan skill {skill.name!r} at {skill.root}", error)
     restore = _escape_unencodable(sys.stdout)

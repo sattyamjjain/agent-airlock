@@ -281,11 +281,14 @@ class TestTheTreeSearch:
         os.symlink("..", tree / "b" / "up")
         assert _roots(tree) == [str(Path("b", "x"))]
 
-    def test_two_links_to_one_skill_are_both_graded(self, tmp_path: Path) -> None:
+    def test_two_paths_to_one_skill_grade_it_once(self, tmp_path: Path) -> None:
+        """Graded twice until the second review, which found a tree of links to one large
+        skill read it once per link; the second path is an alias now."""
         tree = tmp_path / "tree"
         real = _skill(tree, "real")
         os.symlink(real, tree / "alias")
-        assert _roots(tree) == ["alias", "real"]
+        [skill] = load_skills(tree)
+        assert (skill.root, skill.aliases) == (tree / "real", [tree / "alias"])
 
     def test_the_order_is_unchanged(self, tmp_path: Path) -> None:
         for parts in (("b",), ("a", "y"), ("a-b",), ("a", "x"), ("c", "d", "e")):
