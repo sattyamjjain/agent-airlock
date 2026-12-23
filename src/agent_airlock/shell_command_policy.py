@@ -18597,6 +18597,13 @@ class _InterpreterPlace(NamedTuple):
 #: few interpreters needs; a value per depth of a nested module chain is quadratic.
 _MODULE_WORK = 4
 _MODULE_WORK_FLOOR = 1024
+#: (1.3.11) The characters of commands the runners on a line may start, summed over every
+#: reading the walk follows, per character of the line, and at least: past them the line is
+#: refused (:meth:`_Walk._spend_started`). A starter's option it does not know is read two
+#: ways and the command each reading starts may hold another starter, so nested starters'
+#: readings grow as a power of the line; :data:`_MAX_STARTS` bounds one command's only.
+_START_WORK = 8
+_START_WORK_FLOOR = 4096
 
 
 def _drop_last(items: list[Any], item: Any) -> None:
@@ -18767,6 +18774,8 @@ class _Walk:
     _values_with: _ValuesWith | None = field(default=None, repr=False)  # (1.3.10)
     _operand_seen: set[tuple[str, ...]] = field(default_factory=set, repr=False)
     _operand_work: int | None = field(default=None, repr=False)
+    #: (1.3.11) the characters of started commands still to walk (:data:`_START_WORK`)
+    _start_work: int | None = field(default=None, repr=False)
     #: (1.3.3) the interpreters' commands with a ``$`` word, read again once the line is
     #: walked (:meth:`_interpreter_values_again`)
     #: each interpreter command with a ``$`` word: its reader, words, place, whether it is
@@ -19375,6 +19384,15 @@ class _Walk:
         if changed:
             self._may_set = self._values_with = None
 
+    def _spend_started(self, launched: list[Inner]) -> None:
+        """(1.3.11) Spend the commands a runner starts from the line's budget for them
+        (:data:`_START_WORK`), before they are walked; past it the line is refused."""
+        if self._start_work is None:
+            self._start_work = _START_WORK * self._line_length + _START_WORK_FLOOR
+        self._start_work -= sum(_length(item) + 1 for item in launched)
+        if self._start_work < 0:
+            raise _Unanalyzable("it starts more commands than the check follows")
+
     def _add_operand_forms(self, argv: list[str], forms: list[list[str]], cut: bool) -> None:
         """(1.3.10) Keep each form of ``argv`` with its ``$`` words' values put in
         (:func:`_operand_values`) for the deny and ask rules, once, its characters spent from
@@ -19917,6 +19935,8 @@ class _Walk:
             # so a glob after `sort --compress-program` is still read as the files it names
             # (1.3.3) a runner's command is walked beside it, and runs on the line's stdin
             runner = _tool_name(argv[0]) in _RUNNER_PROGRAMS
+            if runner and found.launched:
+                self._spend_started(found.launched)  # (1.3.11)
             walked_beside = (
                 program in _WALKED_BESIDE
                 or other_shell
