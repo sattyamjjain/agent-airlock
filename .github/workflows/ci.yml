@@ -17,7 +17,9 @@ jobs:
     # slowest), and `test (3.12)` was cancelled at the old 20-minute limit on 2026-12-20.
     # Without a limit a test that hangs holds the job for GitHub's 6-hour limit, as
     # `test (3.13)` did on 2026-11-11 and 2026-11-21.
-    timeout-minutes: 30
+    # The suite runs one test at a time here (main runs it on every core since #775); with
+    # 1.3.11's tests 3.11 and 3.12 need more than 30 minutes under coverage.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
