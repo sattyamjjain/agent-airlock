@@ -164,6 +164,13 @@ class Window:
         names under ``.git`` are read in and the patterns are not."""
         return all(mode == "kept" for mode, _join in self.keys)
 
+    @property
+    def as_before(self) -> bool:
+        """Whether this window is of the reading as before 1.3.11, backslash-newlines joined
+        or not: a match here is not one only a reading with control bytes as spaces or
+        dropped found."""
+        return any(mode == "before" for mode, _join in self.keys)
+
     def first(self, pattern: re.Pattern[str]) -> str | None:
         """The first match of ``pattern`` that counts in the window, as text, or None; a
         search of the places that can hold one (:mod:`._pattern_words`)."""

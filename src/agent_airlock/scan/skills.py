@@ -43,7 +43,8 @@ path and grades it with the same report ``scan-tools`` uses:
   (:func:`_zip_main`); a path the scan could not look up; more than ``MAX_LISTED_FILES``
   paths in a skill; or an error that stopped the scan of the skill. Media (a media suffix,
   its format's signature, first bytes that are not UTF-8: :func:`_is_media`) is read since
-  1.3.11, each invalid byte replaced; any other file that is not UTF-8 is read so too, and
+  1.3.11, each invalid byte replaced, and a SCAN017 pattern only a reading with its control
+  bytes as spaces or dropped matched there warns; any other file that is not UTF-8 is read so too, and
   every check runs over it, while it keeps its unread grade (:func:`_not_utf_8`). A bundled
   file is read in parts (``scan/_reading.py``) in several readings; one over
   ``MAX_CHECKED_BYTES``, or whose readings pass ``MAX_WORK`` characters, fails, and one over
@@ -1500,7 +1501,7 @@ def _check_open(
     if read is not None:
         _packed(read).report(relative, suffix, out)
     prose = suffix in (".md", ".markdown", ".txt") and not runnable
-    _report_findings(findings, relative, Grade.WARN if prose else Grade.FAIL, out)
+    _report_findings(findings, relative, Grade.WARN if prose else Grade.FAIL, out, media=media)
     _git_named(
         root, (root, path.parent), _GitNames.merged(f.names for f in findings), relative, out
     )
@@ -1575,10 +1576,13 @@ def _found(read: _reading.Read) -> list[_Findings]:
 
 class _Findings:
     """What the checks found in one reading of a bundled file (1.3.11): the first match of
-    each script pattern, and the names under ``.git`` the text gives."""
+    each script pattern, which of them a window of the reading as before 1.3.11 held, and
+    the names under ``.git`` the text gives. A reading keeps the matches of the readings it
+    parted from, found while it was one of them."""
 
     def __init__(self) -> None:
         self.patterns: dict[str, str] = {}
+        self.as_before: set[str] = set()
         self.names = _GitNames()
 
     def __call__(self, window: _reading.Window) -> None:
@@ -1588,27 +1592,40 @@ class _Findings:
                     found = window.first(pattern)
                     if found is not None:
                         self.patterns[label] = found
+                        if window.as_before:
+                            self.as_before.add(label)
         self.names(window)
 
 
+#: What a match only the readings with control bytes as spaces or dropped found in media
+#: adds to its finding (1.3.11, third review).
+_SPACED_OR_DROPPED_ONLY = ", found only in a reading with control bytes read as spaces or dropped"
+
+
 def _report_findings(
-    findings: list[_Findings], relative: str, severe: Grade, out: list[ContractViolation]
+    findings: list[_Findings],
+    relative: str,
+    severe: Grade,
+    out: list[ContractViolation],
+    *,
+    media: bool = False,
 ) -> None:
     """SCAN017 for each script pattern any reading matched, quoting the first reading's
-    match (the reading as before 1.3.11 comes first)."""
+    match (the reading as before 1.3.11 comes first). In ``media`` a pattern no reading as
+    before matched warns, and says so (1.3.11, third review): a real font and a real PDF
+    matched only where their control bytes were read as spaces or dropped."""
     for grade, rules in ((severe, _SCRIPT_FAIL), (Grade.WARN, _SCRIPT_WARN)):
         for label, _pattern in rules:
             found = next((f.patterns[label] for f in findings if label in f.patterns), None)
-            if found is not None:
-                out.append(
-                    _v(
-                        "SCAN017",
-                        grade,
-                        f"{relative} {label}: {found.strip()[:80]!r}",
-                        "Remove it, or review the skill before any agent loads it.",
-                        relative,
-                    )
-                )
+            if found is None:
+                continue
+            given, message = grade, f"{relative} {label}: {found.strip()[:80]!r}"
+            hint = "Remove it, or review the skill before any agent loads it."
+            if media and not any(label in f.as_before for f in findings):
+                given = Grade.WARN
+                message += _SPACED_OR_DROPPED_ONLY
+                hint = "Check that the file is the format its name says, or remove it."
+            out.append(_v("SCAN017", given, message, hint, relative))
 
 
 def _too_much_work(relative: str, out: list[ContractViolation]) -> None:
