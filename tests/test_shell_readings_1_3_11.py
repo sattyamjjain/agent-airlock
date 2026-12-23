@@ -906,7 +906,8 @@ def _nested_starters(levels: int, tail: str = "echo hi") -> str:
 class TestNestedStarterCost:
     """Each reading of a starter's options starts a command that may hold another starter,
     so the readings of nested starters grow as a power of the line. What the runners on a
-    line start is spent from one budget per reading, and past it the line is refused."""
+    line start is spent from one budget per decision, over every reading and every text a
+    reader walks on its own, and past it the line is refused."""
 
     @staticmethod
     def _best_of(command: str) -> float:
@@ -942,6 +943,66 @@ class TestNestedStarterCost:
         line = f"nice -n 5 flock -x l uv run --frozen npx --yes tsc {words}"
         assert NO_TOUCH.decide(line).verdict == "allow"
         _denied(NO_TOUCH, f"nice -n 5 flock -x l uv run --frozen sh -c 'touch m {words}'", "touch")
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            # the line, bash's text with its pair joined and both with the body blanked
+            pytest.param(
+                f"cat <<E\nx\nE\n{_nested_starters(3).replace('npx sh', f'npx s{NL}h')}",
+                id="each-text",
+            ),
+            # the filter's text, walked on its own by split and by the stdin-tool check
+            pytest.param(f"split --filter='{_nested_starters(3)}' a", id="a-reader's-text"),
+            pytest.param(
+                "; ".join([f"sort --compress-program='{_nested_starters(3)}' a"] * 2),
+                id="two-commands",
+            ),
+            pytest.param("; ".join([f"PAGER='{_nested_starters(3)}' git log"] * 2), id="pagers"),
+        ],
+    )
+    def test_every_reading_of_one_decision_spends_one_budget(self, command: str) -> None:
+        _denied(NO_TOUCH, command, "unanalyzable")
+
+    @pytest.mark.parametrize(
+        "holder",
+        [
+            pytest.param("PAGER='{}' git log", id="pager"),
+            pytest.param("sort --compress-program='{}' a", id="sort"),
+            pytest.param("split --filter='{}' a", id="split"),
+        ],
+    )
+    def test_texts_walked_on_their_own_spend_the_lines_budget_once(
+        self, holder: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # each reader's text had a budget of its own, 4,096 characters at least, so 40 of
+        # them on a 4,000-character line walked about 40 times what the line's budget allows
+        line = "; ".join([holder.format(_nested_starters(3))] * 40)
+        spent: list[int] = []
+        spend = scp._Walk._spend_started
+
+        def counting(walk: scp._Walk, launched: list[scp.Inner]) -> None:
+            spend(walk, launched)  # what it refuses is not walked
+            spent.append(sum(scp._length(item) + 1 for item in launched))
+
+        monkeypatch.setattr(scp._Walk, "_spend_started", counting)
+        _denied(NO_TOUCH, line, "unanalyzable")
+        budget = scp._START_WORK * len(line) + scp._START_WORK_FLOOR
+        assert sum(spent) <= budget, (sum(spent), budget)
+
+    def test_a_decision_made_with_the_budget_spent_is_refused(self) -> None:
+        # a reader that walks a text on its own and goes on past a refusal there leaves the
+        # budget spent; the decision that holds it refuses (one made inside another decision
+        # spends the outer one's)
+        token = scp._STARTS_LEFT.set([-1])
+        try:
+            _denied(NO_TOUCH, "echo hi", "unanalyzable")
+            with pytest.raises(scp._Unanalyzable):
+                _innermost_argvs("echo hi", strict=True)
+            assert [leaf for leaf, _ in _innermost_argvs("echo hi")] == [["echo", "hi"]]
+        finally:
+            scp._STARTS_LEFT.reset(token)
+        assert NO_TOUCH.decide("echo hi").verdict == "allow"
 
 
 # --------------------------------------------------------------------------- heredoc bodies

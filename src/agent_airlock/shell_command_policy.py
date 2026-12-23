@@ -135,6 +135,7 @@ from __future__ import annotations
 
 import bisect
 import contextlib
+import contextvars
 import fnmatch
 import functools
 import ipaddress
@@ -17406,7 +17407,19 @@ class ShellCommandPolicy:
         refusals. It keys on the word as written, so a plain ``$rm`` on a line that also
         holds ``$"rm"`` reads as ``rm`` there too, which the first reading never does.
         """
-        return self._decide(command, argument, 0, _budget(command))
+        with _start_budget(command) as left:
+            decision = self._decide(command, argument, 0, _budget(command))
+        if left[0] < 0 and decision.verdict != "deny":
+            # (1.3.11) spent past the budget where a reader walking a text on its own went
+            # on without that text's commands (:func:`_refuse_stdin_tool`)
+            return ShellCommandDecision(
+                "deny",
+                argument,
+                "",
+                "unanalyzable",
+                f"the command cannot be checked: {_TOO_MANY_STARTS}",
+            )
+        return decision
 
     def _decide(
         self, command: Any, argument: str, depth: int, budget: list[int], fed: bool = False
@@ -18647,12 +18660,36 @@ class _InterpreterPlace(NamedTuple):
 _MODULE_WORK = 4
 _MODULE_WORK_FLOOR = 1024
 #: (1.3.11) The characters of commands the runners on a line may start, summed over every
-#: reading the walk follows, per character of the line, and at least: past them the line is
-#: refused (:meth:`_Walk._spend_started`). A starter's option it does not know is read two
-#: ways and the command each reading starts may hold another starter, so nested starters'
-#: readings grow as a power of the line; :data:`_MAX_STARTS` bounds one command's only.
+#: reading one decision follows (each text of the line, its further readings, the commands
+#: judged on their own and every text a reader walks on its own), per character of the line,
+#: and at least: past them the line is refused (:meth:`_Walk._spend_started`). A starter's
+#: option it does not know is read two ways and the command each reading starts may hold
+#: another starter, so nested starters' readings grow as a power of the line;
+#: :data:`_MAX_STARTS` bounds one command's only.
 _START_WORK = 8
 _START_WORK_FLOOR = 4096
+_TOO_MANY_STARTS = "it starts more commands than the check follows"
+#: (1.3.11) What is left of the budget above for the decision in progress (one cell), or
+#: None outside one: a walk then keeps its own (:meth:`_Walk._spend_started`)
+_STARTS_LEFT: contextvars.ContextVar[list[int] | None] = contextvars.ContextVar(
+    "_STARTS_LEFT", default=None
+)
+
+
+@contextlib.contextmanager
+def _start_budget(command: Any) -> Iterator[list[int]]:
+    """(1.3.11) The cell of :data:`_STARTS_LEFT` for one decision on ``command``, set while
+    it runs; a decision made inside another spends the outer one's."""
+    left = _STARTS_LEFT.get()
+    if left is not None:
+        yield left
+        return
+    left = [_START_WORK * _length(command) + _START_WORK_FLOOR]
+    token = _STARTS_LEFT.set(left)
+    try:
+        yield left
+    finally:
+        _STARTS_LEFT.reset(token)
 
 
 def _drop_last(items: list[Any], item: Any) -> None:
@@ -18823,8 +18860,9 @@ class _Walk:
     _values_with: _ValuesWith | None = field(default=None, repr=False)  # (1.3.10)
     _operand_seen: set[tuple[str, ...]] = field(default_factory=set, repr=False)
     _operand_work: int | None = field(default=None, repr=False)
-    #: (1.3.11) the characters of started commands still to walk (:data:`_START_WORK`)
-    _start_work: int | None = field(default=None, repr=False)
+    #: (1.3.11) the characters of started commands still to walk (:data:`_START_WORK`),
+    #: for a walk made outside a decision (:data:`_STARTS_LEFT`)
+    _start_work: list[int] | None = field(default=None, repr=False)
     #: (1.3.3) the interpreters' commands with a ``$`` word, read again once the line is
     #: walked (:meth:`_interpreter_values_again`)
     #: each interpreter command with a ``$`` word: its reader, words, place, whether it is
@@ -19434,13 +19472,17 @@ class _Walk:
             self._may_set = self._values_with = None
 
     def _spend_started(self, launched: list[Inner]) -> None:
-        """(1.3.11) Spend the commands a runner starts from the line's budget for them
-        (:data:`_START_WORK`), before they are walked; past it the line is refused."""
-        if self._start_work is None:
-            self._start_work = _START_WORK * self._line_length + _START_WORK_FLOOR
-        self._start_work -= sum(_length(item) + 1 for item in launched)
-        if self._start_work < 0:
-            raise _Unanalyzable("it starts more commands than the check follows")
+        """(1.3.11) Spend the commands a runner starts from the decision's budget for them
+        (:data:`_STARTS_LEFT`), or outside a decision this walk's own (:data:`_START_WORK`),
+        before they are walked; past it the line is refused."""
+        left = _STARTS_LEFT.get()
+        if left is None:
+            if self._start_work is None:
+                self._start_work = [_START_WORK * self._line_length + _START_WORK_FLOOR]
+            left = self._start_work
+        left[0] -= sum(_length(item) + 1 for item in launched)
+        if left[0] < 0:
+            raise _Unanalyzable(_TOO_MANY_STARTS)
 
     def _add_operand_forms(self, argv: list[str], forms: list[list[str]], cut: bool) -> None:
         """(1.3.10) Keep each form of ``argv`` with its ``$`` words' values put in
@@ -20705,6 +20747,17 @@ def _innermost_argvs(
             ``strict`` (1.2.1) a further reading that fails or runs past the budget, as in
             ``decide``.
     """
+    with _start_budget(command) as left:
+        leaves = _all_leaves(command, strict=strict, lenient_vars=lenient_vars)
+    if strict and left[0] < 0:  # (1.3.11) as `decide` refuses it
+        raise _Unanalyzable(_TOO_MANY_STARTS)
+    return leaves
+
+
+def _all_leaves(
+    command: str | list[str], *, strict: bool, lenient_vars: bool
+) -> list[tuple[list[str], bool]]:
+    """:func:`_innermost_argvs`, within one budget for the commands runners start."""
     walk = _Walk.of(command, lenient_vars=lenient_vars)
     if strict and walk.input_program:
         raise _Unanalyzable("it runs a program its input names")
