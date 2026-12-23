@@ -222,8 +222,9 @@ class TestTheLimits:
         [
             ("Run `sh .git/refs/tags/*`.\n", {f".git/refs/tags/v{i}": "x\n" for i in range(40)}),
             ("Run `sh .git/" + "d/" * 24 + "x`.\n", {".git/" + "d/" * 24 + "x": "x\n"}),
+            ("Run scripts/run.sh.\n", {"scripts/run.sh": "sh " + "d/" * 16 + ".git/x\n"}),
         ],
-        ids=["a-glob", "literal-parts"],
+        ids=["a-glob", "literal-parts", "prefix-tails"],
     )
     def test_past_the_lookups_by_any_count_a_name_fails(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, files: dict[str, str]
