@@ -20,7 +20,7 @@ from agent_airlock import SecurityPolicy
 from agent_airlock.doors.engine import DecisionEngine
 from agent_airlock.run_guard import RunGuard
 
-from .test_door_refusals_halt_the_run import _litellm, _through_litellm
+from .test_door_refusals_halt_the_run import _caller, _key_tenant, _litellm, _through_litellm
 
 READ = {"type": "object", "properties": {"x": {"type": "string"}}, "required": ["x"]}
 KEY = "9f2c" + "0" * 36
@@ -84,13 +84,13 @@ class TestAKeylessCall:
         assert _through_litellm(guardrail, "read", READ, {"x": "v"}, NO_KEY, one) == "allow"
         assert len(engine._runs) == 0
 
-    def test_names_no_session(self) -> None:
+    def test_names_no_session(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from agent_airlock.integrations.litellm_guardrail import _key_session
 
+        _litellm(_engine(tmp_path, SecurityPolicy(allowed_tools=["*"])), monkeypatch)
         headers = {"mcp-session-id": "mcp", "x-litellm-session-id": "own"}
         assert _key_session({"metadata": {"headers": headers}}) == (None, None)
-        keyless = {"user_api_key_hash": "", "metadata": {"headers": headers}}
-        assert _key_session(keyless) == (None, None)
+        assert _key_session({"metadata": {"headers": headers}}, _caller(NO_KEY)) == (None, None)
 
 
 class TestAKeyedCallIsUnchanged:
@@ -111,7 +111,7 @@ class TestAKeyedCallIsUnchanged:
         assert "halted" in _through_litellm(guardrail, "read", READ, {"x": "v"}, KEY, one)
         # a keyless call naming the same session is not in that key's run
         assert _through_litellm(guardrail, "read", READ, {"x": "v"}, NO_KEY, one) == "allow"
-        assert engine._runs.run(f"litellm-key:{KEY[:32]}", "conv-1").halted
+        assert engine._runs.run(_key_tenant(KEY), "conv-1").halted
 
     def test_its_calls_count_toward_its_sessions_loop(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -125,12 +125,15 @@ class TestAKeyedCallIsUnchanged:
         polls = [_through_litellm(guardrail, "read", READ, {"x": "v"}, KEY, same) for _ in range(3)]
         assert "AIRLOCK_BLOCK" in polls[-1]
 
-    def test_it_reads_its_session_header(self) -> None:
+    def test_it_reads_its_session_header(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from agent_airlock.integrations.litellm_guardrail import _key_session
 
+        _litellm(_engine(tmp_path, SecurityPolicy(allowed_tools=["*"])), monkeypatch)
         headers = {"mcp-session-id": "mcp", "x-litellm-session-id": "own"}
-        data = {"user_api_key_hash": KEY, "metadata": {"headers": headers}}
-        assert _key_session(data) == (f"litellm-key:{KEY[:32]}", "own")
+        data = {"metadata": {"headers": headers}}
+        assert _key_session(data, _caller(KEY)) == (_key_tenant(KEY), "own")
 
 
 class _Recorder:
@@ -147,15 +150,8 @@ class _Recorder:
         return log
 
 
-class _Auth:
-    """What LiteLLM hands the hook as ``user_api_key_dict``: here only its key."""
-
-    def __init__(self, api_key: str | None) -> None:
-        self.api_key = api_key
-
-
-def _hooked(guardrail: object, tool: str, auth: _Auth | None, session: str) -> str:
-    """One call as LiteLLM's MCP ``tools/call`` path hands it over (1.114.2): the key on
+def _hooked(guardrail: object, tool: str, auth: object, session: str) -> str:
+    """One call as LiteLLM's MCP ``tools/call`` path hands it over (1.114.2): the caller on
     ``user_api_key_dict``, ``user_api_key_hash`` empty in the data."""
     import asyncio
 
@@ -178,25 +174,33 @@ HASHED = "43b53901e1469bd75268ffbc35c6d9927badb376e0b829975797d34235dbc4a7"
 
 class TestTheKeyOnTheHook:
     """1.3.11: LiteLLM's MCP ``tools/call`` path leaves ``user_api_key_hash`` empty and
-    passes the key on the hook's ``user_api_key_dict``; the call is kept under that key."""
+    passes the caller on the hook's ``user_api_key_dict``; a userless call made with a key
+    LiteLLM issued is kept under that key."""
 
-    def test_the_key_names_the_tenant(self) -> None:
+    def test_the_key_names_the_tenant(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         import hashlib
 
         from agent_airlock.integrations.litellm_guardrail import _tenant
 
+        _litellm(_engine(tmp_path, SecurityPolicy(allowed_tools=["*"])), monkeypatch)
         # a tagged digest of the key whatever its shape (test_litellm_caller_identity_1_3_11)
         tag = b"agent-airlock/litellm-key\0"
         for key in (HASHED, "hashed-jwt-" + HASHED, "litellm-internal-service-key"):
-            digest = hashlib.sha256(tag + key.encode()).hexdigest()[:32]
-            assert _tenant({}, _Auth(key)) == f"litellm-key:{digest}"
+            caller = _caller(key)
+            digest = hashlib.sha256(tag + caller.api_key.encode()).hexdigest()[:32]
+            assert _tenant(caller) == f"litellm-key:{digest}"
 
-    def test_the_datas_hash_comes_first(self) -> None:
-        from agent_airlock.integrations.litellm_guardrail import _tenant
+    def test_the_datas_hash_names_no_tenant(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock.integrations.litellm_guardrail import _key_session
 
-        assert _tenant({"user_api_key_hash": KEY}, _Auth(HASHED)) == f"litellm-key:{KEY[:32]}"
-        assert _tenant({"user_api_key_hash": None}, _Auth(None)) is None
-        assert _tenant({}, None) is None
+        _litellm(_engine(tmp_path, SecurityPolicy(allowed_tools=["*"])), monkeypatch)
+        assert _key_session({"user_api_key_hash": KEY}, _caller(HASHED))[0] == _key_tenant(HASHED)
+        assert _key_session({"user_api_key_hash": KEY}, _caller(NO_KEY)) == (None, None)
+        assert _key_session({"user_api_key_hash": KEY}) == (None, None)
 
     def test_a_refusal_halts_the_keys_session(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -207,7 +211,7 @@ class TestTheKeyOnTheHook:
             run_guard=RunGuard(irreversible_tools=["delete_repo"]),
         )
         guardrail = _litellm(_engine(tmp_path, policy), monkeypatch)
-        a, b = _Auth(HASHED), _Auth("f" * 64)
+        a, b = _caller(HASHED), _caller("f" * 64)
         assert "AIRLOCK_BLOCK" in _hooked(guardrail, "delete_repo", a, "conv-1")
         assert "halted" in _hooked(guardrail, "read", a, "conv-1")
         # another key naming the same session is in a run of its own
@@ -220,7 +224,7 @@ class TestTheKeyOnTheHook:
             allowed_tools=["*"], run_guard=RunGuard(loop_repeats=3, max_loop_period=1)
         )
         guardrail = _litellm(_engine(tmp_path, policy), monkeypatch)
-        polls = [_hooked(guardrail, "read", _Auth(HASHED), "s") for _ in range(3)]
+        polls = [_hooked(guardrail, "read", _caller(HASHED), "s") for _ in range(3)]
         assert polls[:2] == ["allow", "allow"] and "AIRLOCK_BLOCK" in polls[2]
 
     def test_no_key_is_written_as_sent(
@@ -235,8 +239,8 @@ class TestTheKeyOnTheHook:
             run_guard=RunGuard(irreversible_tools=["delete_repo"]),
         )
         guardrail = _litellm(_engine(tmp_path, policy), monkeypatch)
-        _hooked(guardrail, "delete_repo", _Auth(raw), "conv-1")
-        assert "halted" in _hooked(guardrail, "read", _Auth(raw), "conv-1")
+        _hooked(guardrail, "delete_repo", _caller(raw), "conv-1")
+        assert "halted" in _hooked(guardrail, "read", _caller(raw), "conv-1")
         written = "".join(p.read_text() for p in tmp_path.rglob("*") if p.is_file())
         assert raw not in written
 

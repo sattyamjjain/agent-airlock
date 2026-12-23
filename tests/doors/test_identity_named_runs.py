@@ -24,7 +24,7 @@ from agent_airlock.doors.engine import DecisionEngine
 from agent_airlock.doors.runs import RunStore
 from agent_airlock.run_guard import RunGuard
 
-from .test_door_refusals_halt_the_run import _litellm, _through_litellm
+from .test_door_refusals_halt_the_run import _caller, _key_tenant, _litellm, _through_litellm
 
 READ = {"type": "object", "properties": {"x": {"type": "string"}}, "required": ["x"]}
 GUARDED = SecurityPolicy(
@@ -195,8 +195,8 @@ class TestLiteLLMsSession:
         victims = {"mcp-session-id": "v-1"}
         assert _through_litellm(guardrail, "read", READ, {"x": "v"}, victim, victims) == "allow"
         assert {key[0] for key in engine._runs._order} == {
-            f"litellm-key:{attacker[:32]}",
-            f"litellm-key:{victim[:32]}",
+            _key_tenant(attacker),
+            _key_tenant(victim),
         }
 
     def test_one_keys_session_state_never_reaches_another_keys_session(
@@ -219,7 +219,8 @@ class TestLiteLLMsSession:
         assert "AIRLOCK_BLOCK" in polls[-1]  # key a's loop
         assert _through_litellm(guardrail, "read", READ, {"x": "v"}, "b" * 40, same) == "allow"
         for key in ("a" * 40, "b" * 40):
-            tenant = f"litellm-key:{key[:32]}"
+            tenant = _key_tenant(key)
+            assert (tenant, "s") in engine._runs._order
             assert engine._runs.run(tenant, "s")._door_session_key == guard_key(tenant, "s")
 
     def test_each_keys_effect_records_are_its_own(self, tmp_path: Path) -> None:
@@ -251,24 +252,37 @@ class TestLiteLLMsSession:
         records = [r for r in iter_audit_records(audit) if r.get("tool_name") == "send"]
         assert records and {r["agent_id"] for r in records} == {"litellm"}  # the identity
 
-    def test_litellms_own_session_header_comes_first(self) -> None:
+    def test_litellms_own_session_header_comes_first(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from agent_airlock.integrations.litellm_guardrail import _key_session
 
+        _litellm(
+            DecisionEngine(SecurityPolicy(allowed_tools=["*"]), state_dir=tmp_path), monkeypatch
+        )
+        caller, tenant = _caller(KEY), _key_tenant(KEY)
         headers = {"mcp-session-id": "mcp", "x-litellm-session-id": "own"}
-        data = {"user_api_key_hash": KEY, "metadata": {"headers": headers}}
-        assert _key_session(data) == (f"litellm-key:{KEY[:32]}", "own")
-        assert _key_session({"user_api_key_hash": KEY}) == (f"litellm-key:{KEY[:32]}", None)
-        # (1.3.11) a call with no key names no session: it is decided in a run of its own
-        assert _key_session({"metadata": {"headers": headers}}) == (None, None)
-        blank = {"user_api_key_hash": KEY, "metadata": {"headers": {"mcp-session-id": " "}}}
-        assert _key_session(blank) == (f"litellm-key:{KEY[:32]}", None)
+        data = {"metadata": {"headers": headers}}
+        assert _key_session(data, caller) == (tenant, "own")
+        assert _key_session({}, caller) == (tenant, None)
+        # (1.3.11) a call with no caller names no session: it is decided in a run of its own
+        assert _key_session(data) == (None, None)
+        blank = {"metadata": {"headers": {"mcp-session-id": " "}}}
+        assert _key_session(blank, caller) == (tenant, None)
 
-    def test_a_long_session_is_named_by_its_digest(self) -> None:
+    def test_a_long_session_is_named_by_its_digest(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from agent_airlock.integrations.litellm_guardrail import _key_session
+
+        _litellm(
+            DecisionEngine(SecurityPolicy(allowed_tools=["*"]), state_dir=tmp_path), monkeypatch
+        )
+        caller = _caller(KEY)
 
         def named(value: str) -> str | None:
-            data = {"user_api_key_hash": KEY, "metadata": {"headers": {"mcp-session-id": value}}}
-            return _key_session(data)[1]
+            data = {"metadata": {"headers": {"mcp-session-id": value}}}
+            return _key_session(data, caller)[1]
 
         long_one, long_two = "a" * 300, "a" * 299 + "b"
         assert named(long_one) != named(long_two)
