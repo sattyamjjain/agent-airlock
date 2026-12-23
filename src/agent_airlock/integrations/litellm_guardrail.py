@@ -236,10 +236,14 @@ def _bearer_verified(caller: Any) -> bool:
 
 def _unsigned(caller: Any) -> bool:
     """Whether the caller is LiteLLM's ``MCPUnsignedCaller``, an MCP request admitted
-    without a LiteLLM sign-in (LiteLLM 1.114.2; an older LiteLLM has no such class)."""
-    module = sys.modules.get(type(caller).__module__)
-    unsigned = getattr(module, "MCPUnsignedCaller", None)
-    return isinstance(unsigned, type) and isinstance(caller, unsigned)
+    without a LiteLLM sign-in (LiteLLM 1.114.2; an older LiteLLM has no such class), or a
+    subclass of it: the class is looked up beside each class the caller's type derives from,
+    ``UserAPIKeyAuth`` among them, so a subclass defined elsewhere is read too."""
+    for cls in type(caller).__mro__:
+        unsigned = getattr(sys.modules.get(cls.__module__), "MCPUnsignedCaller", None)
+        if isinstance(unsigned, type) and isinstance(caller, unsigned):
+            return True
+    return False
 
 
 def _tenant(caller: Any) -> str | None:
