@@ -109,9 +109,7 @@ class TestAHardLinkedFile:
         assert _graded(directory) == []
         assert len(calls) == 2  # SKILL.md, and the six names of a.txt
 
-    def test_two_skills_each_read_it(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_two_skills_each_read_it(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         first = _skill(tmp_path / "a")
         second = _skill(tmp_path / "b")
         (first / "run.sh").write_bytes(PAYLOAD)

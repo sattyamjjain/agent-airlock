@@ -693,8 +693,11 @@ class TestAZipPythonRuns:
         self, tmp_path: Path, main: str
     ) -> None:
         """Python runs only a top-level ``__main__.py`` or ``__main__.pyc`` from an archive:
-        it refuses a ``__main__`` package, and archive names are case-sensitive."""
-        directory = self._bundled(tmp_path, "x.dat", _zip({main: "x\n"}))
+        it refuses a ``__main__`` package, and archive names are case-sensitive. Since the
+        second review this holds for a file named as an archive only: in any other file a
+        ``__main__.py`` at any depth, or any module, fails
+        (``tests/scan/test_skills_zip_1_3_11.py``)."""
+        directory = self._bundled(tmp_path, "x.zip", _zip({main: "x\n"}))
         assert self._archives(directory) == []
 
     def test_a_comment_after_the_directory(self, tmp_path: Path) -> None:

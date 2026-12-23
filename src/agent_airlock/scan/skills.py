@@ -370,6 +370,22 @@ _MAX_ZIP_DIRECTORY = 16 * 1024 * 1024
 #: The names ``python3 FILE`` runs from an archive, at its top: Python refuses a ``__main__``
 #: package, and archive names are case-sensitive.
 _ZIP_MAINS = frozenset({b"__main__.py", b"__main__.pyc"})
+#: Members of an archive Python imports from it, with it on ``sys.path`` (1.3.11, second
+#: review): ``PYTHONPATH=logo.png python3 -m tools`` runs ``tools/__init__.py``.
+_ZIP_CODE = (b".py", b".pyc", b".pyo", b".pyw", b".so", b".pyd")
+#: Suffixes of files that are archives by name (1.3.11, second review). Python runs one only
+#: by the ``__main__.py`` at its top, as before; a file with any other name whose end is a
+#: zip archive fails when its archive lists a ``__main__.py`` at any depth (``python3
+#: logo.png/tools``) or any module (:data:`_ZIP_CODE`).
+_ARCHIVE_SUFFIXES = frozenset(
+    {
+        ".zip", ".whl", ".egg", ".pyz", ".pyzw", ".jar", ".war", ".ear", ".aar", ".apk",
+        ".xpi", ".crx", ".vsix", ".nupkg", ".mcpb", ".dxt", ".epub", ".docx", ".docm",
+        ".dotx", ".xlsx", ".xlsm", ".pptx", ".pptm", ".odt", ".ods", ".odp", ".odg",
+        ".kmz", ".3mf", ".cbz", ".ipa", ".appx", ".msix", ".sketch", ".key", ".numbers",
+        ".pages",
+    }
+)  # fmt: skip
 _BINARY_MAGIC = (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"MZ")
 _BROAD_SHELL = re.compile(r"^(Bash|Shell|Exec|Terminal)(\((\*|\*:\*|:\*)\))?$", re.I)
 _RISKY_SHELL = re.compile(
@@ -732,18 +748,19 @@ _RUN_NAME = re.compile(
 
 def _named_to_run(skill: Skill, relative: str) -> bool:
     """Whether SKILL.md names ``relative`` (a path in the skill) after a program that runs
-    it, in any case, with or without a folder before it (``{baseDir}/run.sh``)."""
+    it, in any case, with or without a folder before it (``{baseDir}/run.sh``) or a path into
+    it after it (``python3 assets/logo.png/tools`` runs an archive there)."""
     if skill.run_names is None:
         skill.run_names = {}
         for text in _manifest_texts(skill):
             for found in _RUN_NAME.finditer(text):
                 name = found.group("name").replace("\\", "/").rstrip(".,:;!?").casefold()
                 name = name.removeprefix("./")
-                skill.run_names.setdefault(name.rpartition("/")[2], set()).add(name)
+                for part in set(name.split("/")):
+                    skill.run_names.setdefault(part, set()).add(name)
     path = relative.replace(os.sep, "/").casefold()
     return any(
-        name == path or name.endswith("/" + path)
-        for name in skill.run_names.get(path.rpartition("/")[2], ())
+        f"/{path}/" in f"/{name}/" for name in skill.run_names.get(path.rpartition("/")[2], ())
     )
 
 
@@ -1066,10 +1083,10 @@ def _check_contents(
 @dataclass
 class _Content:
     """What one file holds, read once however many hard links in the skill name it (1.3.11,
-    second review): the zip check's finding, its first bytes, its size and each reading
-    asked for, by strictness and work budget. Each path is graded from it by its own name."""
+    second review): what a zip archive at its end lists, its first bytes, its size and each
+    reading asked for, by strictness and work budget. Each path is graded from it by its own name."""
 
-    zip: str | None
+    zip: _ZipListing
     head: bytes
     size: int
     reads: dict[tuple[bool, int], _reading.Read | None] = field(default_factory=dict)
@@ -1102,8 +1119,8 @@ def _content_of(fd: int, seen: _Seen | None) -> _Content:
     key = (status.st_dev, status.st_ino)
     if seen is not None and status.st_ino != 0 and key in seen:
         return seen[key]
-    why = _zip_main_in(fd)
-    content = _Content(why, _read_at(fd, 0, _HEAD_BYTES), status.st_size)
+    listing = _zip_main_in(fd)
+    content = _Content(listing, _read_at(fd, 0, _HEAD_BYTES), status.st_size)
     if seen is not None and status.st_ino != 0:
         seen[key] = content
     return content
@@ -1130,7 +1147,7 @@ def _check_open(
         why = f"unreadable ({_strerror(exc)})"
         _unread(relative, why, out, runnable=_runnable(path, named=named))
         return
-    _zip_found(content.zip, relative, out)
+    _zip_found(content.zip.why(path.suffix.lower()), relative, out)
     head, size = content.head, content.size
     suffix = path.suffix.lower()
     runnable = _runnable(path, head, named=named)
@@ -1372,6 +1389,41 @@ def _zip_found(why: str | None, relative: str, out: list[ContractViolation]) -> 
         )
 
 
+@dataclass(frozen=True)
+class _ZipListing:
+    """What a zip archive at a file's end lists that Python runs or imports (1.3.11, second
+    review), whatever the file's name: a ``__main__.py`` at the top, one deeper, a module,
+    and whether its directory was too large to read."""
+
+    top_main: str | None = None
+    deep_main: str | None = None
+    code: str | None = None
+    too_large: bool = False
+
+    def why(self, suffix: str) -> str | None:
+        """Why Python would run a file named with ``suffix`` holding this archive, or
+        None."""
+        if self.too_large:
+            return "its directory is too large to read"
+        if self.top_main is not None:
+            return f"it lists {self.top_main} at the top"
+        if suffix in _ARCHIVE_SUFFIXES:
+            return None
+        if self.deep_main is not None:
+            return f"it lists {self.deep_main}, which python3 runs through a path into it"
+        if self.code is not None:
+            return f"it lists {self.code}, which Python imports with the file on its path"
+        return None
+
+    def merged(self, other: _ZipListing) -> _ZipListing:
+        return _ZipListing(
+            self.top_main or other.top_main,
+            self.deep_main or other.deep_main,
+            self.code or other.code,
+            self.too_large or other.too_large,
+        )
+
+
 def _zip_main(path: Path, *, follow: bool = False) -> str | None:
     """Why ``python3`` would run ``path`` as a zip archive, or None: an end record in the
     last :data:`_ZIP_TAIL` bytes whose directory lists a :data:`_ZIP_MAINS` name at the top,
@@ -1379,13 +1431,13 @@ def _zip_main(path: Path, *, follow: bool = False) -> str | None:
     record) and 3.13's (a zip64 end record just before it) count."""
     fd = _open_regular(path, follow)
     try:
-        return _zip_main_in(fd)
+        return _zip_main_in(fd).why(path.suffix.lower())
     finally:
         os.close(fd)
 
 
-def _zip_main_in(fd: int) -> str | None:
-    """:func:`_zip_main` of the file open at ``fd``.
+def _zip_main_in(fd: int) -> _ZipListing:
+    """The :class:`_ZipListing` of each archive the file open at ``fd`` ends in, merged.
 
     Raises:
         OSError: The file cannot be read.
@@ -1393,16 +1445,15 @@ def _zip_main_in(fd: int) -> str | None:
     size = os.fstat(fd).st_size
     start = max(0, size - _ZIP_TAIL)
     tail = _read_at(fd, start, _ZIP_TAIL)
+    listing = _ZipListing()
     for at, directory_size in _zip_directories(tail):
         first = start + at - directory_size
         if first < 0 or _read_at(fd, first, 4) != _ZIP_ENTRY:
             continue
         if size - first > _MAX_ZIP_DIRECTORY:
-            return "its directory is too large to read"
-        name = _zip_main_name(_read_at(fd, first, size - first))
-        if name is not None:
-            return f"it lists {name} at the top"
-    return None
+            return listing.merged(_ZipListing(too_large=True))
+        listing = listing.merged(_zip_listing(_read_at(fd, first, size - first)))
+    return listing
 
 
 def _read_at(fd: int, offset: int, size: int) -> bytes:
@@ -1440,17 +1491,29 @@ def _zip_directories(tail: bytes) -> Iterator[tuple[int, int]]:
     yield from sorted(places.items())
 
 
-def _zip_main_name(directory: bytes) -> str | None:
-    """The first :data:`_ZIP_MAINS` name at the top of the directory entries ``directory``
-    starts with, or None."""
+def _zip_listing(directory: bytes) -> _ZipListing:
+    """The :class:`_ZipListing` of the directory entries ``directory`` starts with: the
+    first of each kind of name. ``zipimport`` reads a name with ``/`` between its parts, and
+    a ``\\`` too on Windows."""
+    top = deep = code = None
     at = 0
     while directory[at : at + 4] == _ZIP_ENTRY and at + 46 <= len(directory):
         name_size, extra_size, comment_size = struct.unpack_from("<3H", directory, at + 28)
         name = directory[at + 46 : at + 46 + name_size]
+        last = name.replace(b"\\", b"/").rpartition(b"/")[2]
         if name in _ZIP_MAINS:
-            return name.decode("utf-8", errors="replace")
+            top = top or _shown(name)
+        elif last in _ZIP_MAINS:
+            deep = deep or _shown(name)
+        elif name.lower().endswith(_ZIP_CODE):
+            code = code or _shown(name)
         at += 46 + name_size + extra_size + comment_size
-    return None
+    return _ZipListing(top, deep, code)
+
+
+def _shown(name: bytes) -> str:
+    """A member's name as a message shows it."""
+    return name.decode("utf-8", errors="replace")
 
 
 class _GitNames:
