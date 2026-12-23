@@ -236,9 +236,10 @@ class AmplificationGuard:
             session_key: Run identity. ``None`` falls back to a shared anonymous ledger.
             tool_name: Name of the tool being called, for logging.
             input_tokens: Caller-supplied token count for this call, when known.
-            keep: False (1.3.11) for a call a door keeps in no run (a LiteLLM call with no
-                key): it is judged on a ledger of its own, never stored, so it counts
-                toward no other call's run and evicts no run's ledger.
+            keep: False (1.3.11) for a call a door keeps in no run (one that names no
+                caller): it is judged as a new run's first call, on a ledger of its own,
+                never stored, so it counts toward no other call's run and evicts no run's
+                ledger.
 
         Returns:
             An :class:`AmplificationDecision`. The caller decides whether to act on it

@@ -301,10 +301,12 @@ class SequenceGuard:
             args: Positional arguments — used only for the shape hash.
                 Values are never read.
             kwargs: Keyword arguments — same shape-only treatment.
-            keep: False (1.3.11) for a call a door keeps in no run (a LiteLLM call with no
-                key): it is judged as the first call of a trace of its own, never stored,
-                and in ``"baseline"`` mode neither reads nor records the baseline, so no
-                other call's history refuses it and it evicts no session's trace.
+            keep: False (1.3.11) for a call a door keeps in no run (a LiteLLM call that
+                names no caller, a ContextForge call that names no user): it is judged as
+                the first call of a new trace, which is never stored, so no other call's
+                history refuses it and it evicts no session's trace; in ``"baseline"`` mode
+                the stored baseline under ``session_key`` judges it as a first call and is
+                not written.
 
         Returns:
             The violation when ``action="warn"`` flagged the transition (0.13.0, so
@@ -321,7 +323,9 @@ class SequenceGuard:
                     return self._check_declared(
                         session_key=session_key, previous=None, tool_name=tool_name
                     )
-                return None  # an empty baseline: the cold start, which flags nothing
+                return self._check_baseline(
+                    session_key=session_key, previous=None, tool_name=tool_name, record=False
+                )
             trace = self._trace_for(session_key)
             previous = trace.last_tool
             trace.history.append((tool_name, shape))
@@ -426,20 +430,24 @@ class SequenceGuard:
         return None
 
     def _check_baseline(
-        self, *, session_key: str, previous: str | None, tool_name: str
+        self, *, session_key: str, previous: str | None, tool_name: str, record: bool = True
     ) -> SequenceViolation | None:
+        """Judge ``previous -> tool_name`` against the baseline under ``session_key``, and
+        (unless ``record`` is False, 1.3.11) record it there first."""
         baseline = self._load_baseline()
-        per_key = baseline.setdefault(session_key, {})
-
         prev_key = previous if previous is not None else PREV_NONE_SENTINEL
-        outbound = per_key.setdefault(prev_key, {})
+        if record:
+            outbound = baseline.setdefault(session_key, {}).setdefault(prev_key, {})
+        else:
+            outbound = baseline.get(session_key, {}).get(prev_key, {})
         total_before = sum(outbound.values())
         count_curr_before = outbound.get(tool_name, 0)
 
-        # Record the transition BEFORE evaluating — so a re-run with the
-        # same ``baseline_path`` continues from a consistent state.
-        outbound[tool_name] = count_curr_before + 1
-        self._persist_baseline(baseline)
+        if record:
+            # Record the transition BEFORE evaluating — so a re-run with the
+            # same ``baseline_path`` continues from a consistent state.
+            outbound[tool_name] = count_curr_before + 1
+            self._persist_baseline(baseline)
 
         if total_before < self.min_baseline_samples:
             # Cold-start: do not flag until enough outbound samples exist.

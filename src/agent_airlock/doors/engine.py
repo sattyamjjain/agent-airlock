@@ -1131,14 +1131,14 @@ class DecisionEngine:
                 set (``airlock check``, ``airlock run``, the in-process adapters) a relative
                 path is read from this process's working directory, as ``@Airlock`` reads
                 it.
-            keep_run: False (1.3.11) for a call that names no credential to keep a run
-                under (a LiteLLM call with no virtual key, a ContextForge call with no
-                user), with
-                ``session_names_identity``: besides its run of its own, its session-scoped
-                guards (amplification, sequence, contradiction) judge it on state of its
-                own that is never stored, so one such caller's calls refuse no other's and
-                evict no kept run's state. Logged once per process when the policy has
-                run-scoped guards.
+            keep_run: False (1.3.11) for a call that names no one to keep a run under
+                (a LiteLLM call naming no key, user or team, a ContextForge call naming no
+                user), with ``session_names_identity``: besides its run of its own, its
+                session-scoped guards (amplification, sequence, contradiction) judge it as
+                the first call of a new run, on state of its own that is never stored, so
+                one such caller's calls refuse no other's and evict no kept run's state; a
+                sequence baseline stored under the door's key is read, never written.
+                Logged once per process when the policy has run-scoped guards.
 
         Raises:
             pydantic.ValidationError: ``request`` is not an ``airlock.check/v1`` request.
