@@ -700,7 +700,26 @@ _FOLLOWED_ENV_VARS = frozenset(
     | {"SYSTEMD_PAGER", "SYSTEMD_EDITOR", "PSQL_PAGER", "PSQL_EDITOR"}
     # BSD install runs it on each file `install -s` installs (1.3.2)
     | {"STRIPBIN"}
+    # (1.3.11) each tool's own pager, editor or browser, over PAGER, EDITOR and BROWSER: gh
+    # (`gh help environment`), glab, the AWS CLI (`aws help config-vars`), bat, delta,
+    # kubectl edit, Subversion, Mercurial (and its merge tool), CVS (cvs(1), `-e`), tig,
+    # jj, sudoedit and brew (`man brew`)
+    | {"GH_PAGER", "GH_EDITOR", "GH_BROWSER", "GLAB_PAGER", "GLAB_EDITOR", "GLAB_BROWSER"}
+    | {"AWS_PAGER", "BAT_PAGER", "DELTA_PAGER", "KUBE_EDITOR", "SVN_EDITOR", "HGEDITOR"}
+    | {"HGMERGE", "CVSEDITOR", "TIG_EDITOR", "JJ_EDITOR", "SUDO_EDITOR"}
+    | {"HOMEBREW_EDITOR", "HOMEBREW_BROWSER"}
+    # (1.3.11) the ssh command Subversion and Borg connect through, the helper sudo -A asks
+    # for a password, the command restic, rclone and Borg run for one, and the git and curl
+    # brew runs
+    | {"SVN_SSH", "BORG_RSH", "SUDO_ASKPASS", "BORG_PASSCOMMAND"}
+    | {"RESTIC_PASSWORD_COMMAND", "RCLONE_PASSWORD_COMMAND"}
+    | {"HOMEBREW_GIT_PATH", "HOMEBREW_CURL_PATH"}
 )
+#: (1.3.11) Followed variables whose value the tool splits into words and runs without a
+#: shell: Borg's ``BORG_PASSCOMMAND`` "is executed without a shell", split by
+#: ``shlex.split``. Judged as that argv, the program it names, and as a line too, since
+#: reading more only adds refusals; a value shlex cannot split is refused.
+_FOLLOWED_PROGRAM_VARS = frozenset({"BORG_PASSCOMMAND"})
 #: Prompt strings bash and zsh expand each time they print them: ``PS0`` before a command
 #: runs, ``PS4`` before each command ``set -x`` traces, the rest at each prompt (1.3.1).
 #: One that holds a command substitution runs it then (Bashkit's CVE-2026-154171 lists
@@ -1891,7 +1910,7 @@ def _command_words(
         if _dangerous_assignment(segment[index]) and not lenient:
             raise _SetsVariable(f"it sets {name}")
         if name in _FOLLOWED_ENV_VARS and value and followed is not None:
-            followed.append(value)
+            followed += _followed_value(name, value)
         index += 1
     words = segment[index:]
     if not lenient:
@@ -1916,8 +1935,20 @@ def _command_words(
         for word in _declared(words):
             name, eq, value = word.partition("=")
             if eq and value and name.removesuffix("+") in _FOLLOWED_ENV_VARS:
-                followed.append(value)
+                followed += _followed_value(name.removesuffix("+"), value)
     return words
+
+
+def _followed_value(name: str, value: str) -> list[Inner]:
+    """What a :data:`_FOLLOWED_ENV_VARS` value runs: a line, or for a
+    :data:`_FOLLOWED_PROGRAM_VARS` one the argv the tool splits it into as well (1.3.11)."""
+    if name not in _FOLLOWED_PROGRAM_VARS:
+        return [value]
+    try:
+        argv = shlex.split(value)
+    except ValueError:
+        raise _Unanalyzable(f"{name} names a program the check cannot read") from None
+    return [argv, value] if argv else [value]
 
 
 #: Tools that run commands from a startup file under ``$HOME`` or ``$XDG_CONFIG_HOME``
@@ -1927,8 +1958,10 @@ _RC_FILE_TOOLS = frozenset(
     | {"rpmspec", "rpmbuild", "rpmkeys", "rpmsign", "dpkg", "apt-get", "apt", "aptitude"}
 )
 _HOME_VARIABLES = frozenset({"HOME", "XDG_CONFIG_HOME"})
-#: Programs that run a command in ``$SHELL`` (1.3.1): split's ``--filter``, gdb's ``run``.
-_SHELL_PREFIX_PROGRAMS = frozenset({"split", "gsplit", "gdb", "gdb-multiarch"})
+#: Programs that run a command in ``$SHELL`` (1.3.1): split's ``--filter``, gdb's ``run``;
+#: (1.3.11) kubectl edit's editor (``kubectl edit --help``, 1.36: "it will first attempt to
+#: use the shell that has been defined in the 'SHELL' environment variable").
+_SHELL_PREFIX_PROGRAMS = frozenset({"split", "gsplit", "gdb", "gdb-multiarch", "kubectl"})
 
 
 def _make_value_runs(value: str) -> bool:
