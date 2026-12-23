@@ -45,7 +45,9 @@ path and grades it with the same report ``scan-tools`` uses:
   every check runs over it, while it keeps its unread grade (:func:`_not_utf_8`). A bundled
   file is read in parts (``scan/_reading.py``) in several readings; one over
   ``MAX_CHECKED_BYTES``, or whose readings pass ``MAX_WORK`` characters, fails, and one over
-  ``MAX_FILE_BYTES`` that is not media keeps the grade it had unread.
+  ``MAX_FILE_BYTES`` that is not media keeps the grade it had unread. Of media only the
+  reading as before counts against ``MAX_WORK``, and the readings with control bytes as
+  spaces or dropped run over its first ``MAX_MEDIA_EXTRA_BYTES`` only.
 
 A ``SKILL.md`` a skill bundles, in any case, meets the ``SKILL.md`` checks too (1.3.11),
 reported under the skill with its path.
@@ -101,8 +103,13 @@ __all__ = [
 MAX_FILE_BYTES = 1_000_000
 #: Bytes of a bundled file read, in parts (1.3.11); a larger one is not read and fails.
 MAX_CHECKED_BYTES = _reading.MAX_CHECKED_BYTES
-#: Characters of one bundled file's readings the scan checks (1.3.11): more fails.
+#: Characters of one bundled file's readings the scan checks (1.3.11): more fails. Of media
+#: only the reading as before is counted.
 MAX_WORK = _reading.MAX_WORK
+#: Bytes of media the readings with control bytes as spaces or dropped run over (1.3.11,
+#: third review): a match only they find in media warns, so past these bytes media is read
+#: as before only, and only that reading counts against ``MAX_WORK``.
+MAX_MEDIA_EXTRA_BYTES = 32 * 1024 * 1024
 #: Distinct names under ``.git`` one file's text is looked up for (1.3.11); past them the
 #: file fails, the rest not looked up.
 MAX_GIT_NAMES = 2_000
@@ -1302,22 +1309,25 @@ def _check_contents(
 class _Content:
     """What one file holds, read once however many hard links in the skill name it (1.3.11,
     second review): what a zip archive at its end lists, its first bytes, its size and each
-    reading asked for, by strictness and work budget. Each path is graded from it by its own name."""
+    reading asked for, by strictness, work budget and whether it is read as media. Each path
+    is graded from it by its own name."""
 
     zip: _ZipListing
     head: bytes
     size: int
-    reads: dict[tuple[bool, int], _reading.Read | None] = field(default_factory=dict)
+    reads: dict[tuple[bool, int, bool], _reading.Read | None] = field(default_factory=dict)
 
-    def read(self, fd: int, *, strict: bool, work: int | None = None) -> _reading.Read | None:
+    def read(
+        self, fd: int, *, strict: bool, work: int | None = None, media: bool = False
+    ) -> _reading.Read | None:
         """:func:`_read_findings` of the file, read on first use.
 
         Raises:
             OSError: The file cannot be read.
         """
-        key = (strict, MAX_WORK if work is None else work)
+        key = (strict, MAX_WORK if work is None else work, media)
         if key not in self.reads:
-            self.reads[key] = _read_findings(fd, strict=strict, work=key[1])
+            self.reads[key] = _read_findings(fd, strict=strict, work=key[1], media=media)
         return self.reads[key]
 
 
@@ -1392,7 +1402,7 @@ def _check_open(
     media = _is_media(suffix, head)
     try:
         work = MAX_NATIVE_WORK if native else MAX_WORK
-        read = content.read(fd, strict=not (media or native), work=work)
+        read = content.read(fd, strict=not (media or native), work=work, media=media and not native)
         if read is None:
             read = content.read(fd, strict=False)
             _not_utf_8(relative, out, runnable=runnable)
@@ -1458,10 +1468,14 @@ def _native_runnable(relative: str, out: list[ContractViolation], *, whole: bool
     )
 
 
-def _read_findings(fd: int, *, strict: bool, work: int | None = None) -> _reading.Read | None:
+def _read_findings(
+    fd: int, *, strict: bool, work: int | None = None, media: bool = False
+) -> _reading.Read | None:
     """Each reading of the file open at ``fd``, read from its start with a :class:`_Findings`
     check, until its readings come to ``work`` characters (default ``MAX_WORK``); None when
-    ``strict`` and it is not UTF-8.
+    ``strict`` and it is not UTF-8. Of ``media`` the readings with control bytes as spaces
+    or dropped run over its first ``MAX_MEDIA_EXTRA_BYTES`` only, and only the reading as
+    before counts against ``work`` (1.3.11, third review).
 
     Raises:
         OSError: The file cannot be read.
@@ -1474,6 +1488,7 @@ def _read_findings(fd: int, *, strict: bool, work: int | None = None) -> _readin
             strict=strict,
             limit=MAX_CHECKED_BYTES,
             work=MAX_WORK if work is None else work,
+            extra_bytes=MAX_MEDIA_EXTRA_BYTES if media else None,
         )
     except _reading.NotUtf8:
         _spend(read=os.lseek(fd, 0, os.SEEK_CUR))

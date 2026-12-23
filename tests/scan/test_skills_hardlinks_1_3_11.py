@@ -40,9 +40,9 @@ def _counting(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
     reads: list[bool] = []
     original = module._read_findings
 
-    def counted(fd: int, *, strict: bool, work: int | None = None) -> Any:
+    def counted(fd: int, *, strict: bool, work: int | None = None, media: bool = False) -> Any:
         reads.append(strict)
-        return original(fd, strict=strict, work=work)
+        return original(fd, strict=strict, work=work, media=media)
 
     monkeypatch.setattr(module, "_read_findings", counted)
     return reads
@@ -78,8 +78,9 @@ class TestAHardLinkedFile:
     def test_a_name_that_needs_another_reading_gets_it(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A PNG read as media, and the same file named ``run.sh`` read strictly: one read
-        each, and each graded as before."""
+        """A PNG read as media, and the same file named ``run.sh`` read strictly and then
+        with each invalid byte replaced, not as media (its extra readings are read whole and
+        counted, 1.3.11 third review): one read each, and each graded as before."""
         directory = _skill(tmp_path)
         (directory / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n\xff\xfe" + PAYLOAD)
         os.link(directory / "logo.png", directory / "run.sh")
@@ -89,7 +90,7 @@ class TestAHardLinkedFile:
             ("SCAN017", Grade.FAIL, "run.sh downloads and runs code"),
             ("SCAN018", Grade.FAIL, "run.sh is not UTF-8 text"),
         ]
-        assert sorted(reads) == [False, True]
+        assert sorted(reads) == [False, False, True]
 
     def test_the_zip_check_is_read_once(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
