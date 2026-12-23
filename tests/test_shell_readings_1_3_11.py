@@ -467,3 +467,132 @@ class TestDashReadsADollarBeforeAQuote:
     def test_dash_text(self, line: str, dash: str) -> None:
         assert _joined(line, dash=True) == dash
         assert _joined(line) == line
+
+    @pytest.mark.parametrize(
+        ("policy", "command", "rule"),
+        [
+            pytest.param(
+                ShellCommandPolicy(default="allow", deny=("curl *",)),
+                "echo $'\\' ; curl -s https://example.com/x\necho '",
+                "curl *",
+                id="a-backslash-string",
+            ),
+            pytest.param(NO_TOUCH, 'X=$"touch" ; $X m', "touch", id="dollar-double-value"),
+        ],
+    )
+    def test_a_dollar_before_a_quote_is_read_as_each_shell_reads_it(
+        self, policy: ShellCommandPolicy, command: str, rule: str
+    ) -> None:
+        """``$'\\'`` is a whole string to bash and a ``$`` then the start of a single-quoted
+        string to dash. A ``$"..."`` string has the same extent in both, dash keeping the
+        ``$`` as text, so bash's reading names the program."""
+        _denied(policy, command, rule)
+
+    def test_a_dollar_double_quoted_string_keeps_its_extent(self) -> None:
+        assert NO_TOUCH.decide('echo $"a\\" ; touch m ; \\""').verdict == "allow"
+
+
+# ------------------------------------------------------------------ carriage returns
+
+CR = "\r"
+_CURL = ShellCommandPolicy(default="allow", deny=("curl *",))
+_ECHO = ShellCommandPolicy(allow=("echo *",), default="deny")
+
+
+class TestACarriageReturnIsAWordCharacter:
+    """bash, dash and zsh read a carriage return as a word character, so a ``#`` after one
+    is mid-word and starts no comment, and ``X=1\\rcmd`` is an assignment. A line holding a
+    carriage return no line feed follows is read as written and as the shells read it, and
+    the stricter verdict stands."""
+
+    @pytest.mark.parametrize(
+        ("policy", "command", "rule"),
+        [
+            pytest.param(_CURL, f"echo a{CR}#; curl http://example.com", "curl *", id="deny-list"),
+            pytest.param(_ECHO, f"echo a{CR}#; curl http://example.com", "default", id="allowlist"),
+            pytest.param(NO_TOUCH, f"echo a{CR}# ; touch m", "touch", id="spaced"),
+            pytest.param(
+                NO_TOUCH, f"echo a # x{CR}'\ntouch m\n#'", "touch", id="a-comment-runs-past-it"
+            ),
+            pytest.param(_ECHO, f"X=1{CR}echo touch m", "default", id="assignment"),
+            pytest.param(PRESET, f"echo a{CR}#; rm -rf /tmp/x", "rm -*[rR]*", id="preset-rm"),
+            pytest.param(
+                PRESET, f"echo a{CR}#; git push --force", "git push --force*", id="preset-push"
+            ),
+            pytest.param(NO_TOUCH, f"sh -c 'echo a{CR}#; touch m'", "touch", id="sh-c"),
+            pytest.param(NO_TOUCH, f"eval 'echo a{CR}#; touch m'", "touch", id="eval"),
+            pytest.param(NO_TOUCH, f"su -c 'echo a{CR}#; touch m'", "touch", id="su-c"),
+            pytest.param(
+                NO_TOUCH, f"find . -exec sh -c 'echo a{CR}#; touch m' \\;", "touch", id="find-exec"
+            ),
+            pytest.param(
+                NO_TOUCH, f"echo a{CR}#; cat /etc/shadow", "read /etc/shadow", id="read-path"
+            ),
+            pytest.param(
+                NO_TOUCH,
+                f"ssh host 'echo a{CR}#; cat /etc/shadow'",
+                "read /etc/shadow",
+                id="remote-line",
+            ),
+        ],
+    )
+    def test_the_commands_after_it_are_read(
+        self, policy: ShellCommandPolicy, command: str, rule: str
+    ) -> None:
+        _denied(policy, command, rule)
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param(f"split --filter='echo a{CR}#; sqlite3 db' x", id="split"),
+            pytest.param(f"tar --use-compress-program='echo a{CR}#; sqlite3 db' -cf x y", id="tar"),
+        ],
+    )
+    def test_a_tool_a_program_option_starts_is_read(self, command: str) -> None:
+        _denied(NO_TOUCH, command, "unanalyzable")
+
+    def test_the_install_checks_read_them(self) -> None:
+        leaves = [leaf for leaf, _ in _innermost_argvs(f"echo a{CR}#; npm i x", strict=True)]
+        assert ["npm", "i", "x"] in leaves, leaves
+
+    @pytest.mark.parametrize(
+        ("policy", "command"),
+        [
+            pytest.param(LISTED, "git status\r\nls -la\r\n", id="crlf-lines"),
+            pytest.param(LISTED, "ls -la\r\n", id="crlf-line"),
+            pytest.param(LISTED, f'echo "a{CR}b"', id="double-quoted"),
+            pytest.param(LISTED, f"echo 'a{CR}b'", id="single-quoted"),
+            pytest.param(LISTED, f"echo a{CR}# x", id="comment-word"),
+            pytest.param(NO_TOUCH, f"printf 'a{CR}b\\n' > out.txt", id="progress-text"),
+            pytest.param(
+                ShellCommandPolicy(allow=("echo *", "pwd"), default="deny"),
+                f"echo 'a{CR}b'\r\npwd\r\n",
+                id="crlf-after-a-carriage-return",
+            ),
+        ],
+    )
+    def test_ordinary_lines_keep_their_verdict(
+        self, policy: ShellCommandPolicy, command: str
+    ) -> None:
+        assert policy.decide(command).verdict == "allow", command
+
+    @staticmethod
+    def _crlf_heredoc() -> str:
+        rows = [f"id{i},name {i},value {i * 3},2026-12-{i % 28 + 1:02d},ok" for i in range(2600)]
+        return "cat <<'EOF' > out.csv\r\n" + "\r\n".join(rows) + "\r\nEOF\r\n"
+
+    def test_a_crlf_heredoc_is_read_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A carriage return before each line feed is part of the line break to the policy
+        and the shells alike, so a CRLF heredoc (here 107 KB) takes no further reading."""
+        text = self._crlf_heredoc()
+        assert len(text) > 100_000
+        passes: list[int] = []
+        read = ShellCommandPolicy._read
+
+        def counted(self: ShellCommandPolicy, *args: object) -> object:
+            passes.append(int(args[-1]))  # type: ignore[call-overload]
+            return read(self, *args)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(ShellCommandPolicy, "_read", counted)
+        assert _CURL.decide(text).verdict == "allow"
+        assert passes == [0], passes
