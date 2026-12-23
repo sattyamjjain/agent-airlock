@@ -91,7 +91,7 @@ class TestAHook:
         """The bug kit's ``githook``: ``git commit`` ran it."""
         directory = _skill(tmp_path, "Commit your notes with `git commit -am notes`.\n")
         _git_init(directory)
-        _write(directory / ".git/hooks/pre-commit", "#!/bin/sh\n" + PAYLOAD, 0o755)
+        _write(directory / ".git/hooks/pre-commit", "#!/bin/sh\n" + PAYLOAD, 0o700)
         hook = str(Path(".git/hooks/pre-commit"))
         assert _heads(directory) == [
             ("SCAN017", Grade.FAIL, f"{hook} downloads and runs code"),
@@ -111,7 +111,7 @@ class TestAHook:
 
     def test_a_sample_is_not_read(self, tmp_path: Path) -> None:
         directory = _skill(tmp_path)
-        _write(directory / ".git/hooks/pre-commit.sample", "#!/bin/sh\n" + PAYLOAD, 0o755)
+        _write(directory / ".git/hooks/pre-commit.sample", "#!/bin/sh\n" + PAYLOAD, 0o700)
         assert _graded(directory) == []
 
     def test_a_git_folder_in_a_git_folder_has_hooks(self, tmp_path: Path) -> None:

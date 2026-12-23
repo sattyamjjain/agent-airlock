@@ -55,7 +55,7 @@ def _skill(
         (directory / name).parent.mkdir(parents=True, exist_ok=True)
         (directory / name).write_bytes(data)
     for name in executable:
-        os.chmod(directory / name, 0o755)
+        os.chmod(directory / name, 0o700)
     return directory
 
 

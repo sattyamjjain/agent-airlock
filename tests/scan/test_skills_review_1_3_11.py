@@ -105,7 +105,7 @@ class TestAPathTheScanCannotLookUp:
                 os.close(fd)
                 fd = inner
             name = "x" * 200 + ".sh"
-            with open(os.open(name, os.O_WRONLY | os.O_CREAT, 0o644, dir_fd=fd), "w") as out:
+            with open(os.open(name, os.O_WRONLY | os.O_CREAT, 0o600, dir_fd=fd), "w") as out:
                 out.write(FETCH)
         finally:
             os.close(fd)
