@@ -134,6 +134,7 @@ the check cannot follow (``python -c ...``) included: only enforcing mode stops 
 from __future__ import annotations
 
 import bisect
+import contextlib
 import fnmatch
 import functools
 import ipaddress
@@ -296,6 +297,17 @@ class _Unanalyzable(Exception):
     #: (1.3.10) the line's walk, when the refusal came once its segments were walked
     #: (:meth:`_Walk._read_interpreters`): its hosts are still read for the reason
     walk: _Walk | None = None
+
+
+class _EmptyLine(_Unanalyzable):
+    """A line that runs no command (1.3.11, told apart for dash's text of a line, which is
+    empty when dash cannot parse the first command it would run)."""
+
+
+class _DashRunsNothing(Exception):
+    """(1.3.11) dash's text of a line runs no command: dash cannot parse the first command
+    it would run. Raised only for that text's own walk, never for a further reading of it,
+    so the reading adds nothing rather than a refusal."""
 
 
 class _SetsVariable(_Unanalyzable):
@@ -1217,6 +1229,9 @@ _JOIN_DOUBLE = re.compile(r'[\\"$}]')
 _DELIMITER_END = frozenset(" \t\n;&|<>()")
 #: After these a ``#`` starts a comment.
 _COMMENT_AFTER = frozenset(" \t\n;&|()<>")
+#: A ``$'...'`` string, as bash ends it, past an escaped single quote: dash, which reads
+#: ``$'`` as a ``$`` before a single-quoted string, ends that string at the quote.
+_QUOTE_IN_ANSI_C = re.compile(r"\$(?:\\\n)*'[^']*\\'")
 
 
 def _continues(text: str) -> bool:
@@ -1246,20 +1261,25 @@ def _joined(line: str, *, dash: bool = False) -> str:
     that is the delimiter as written (:meth:`_Joiner._body_line`); with ``dash`` the
     heredocs are read as dash reads them and a ``$'`` is a ``$`` before a single-quoted
     string."""
-    if "\\\n" not in line:
+    ansi_c = dash and "$" in line and _QUOTE_IN_ANSI_C.search(line) is not None
+    if "\\\n" not in line and not ansi_c:
         return line
-    return _Joiner(line, dash).text()
+    return _Joiner(line, dash, ansi_c).text()
 
 
 class _Joiner:
     """One pass of :func:`_joined` over a line (1.3.11)."""
 
-    def __init__(self, line: str, dash: bool) -> None:
-        self.line, self.dash, self.at = line, dash, 0
+    def __init__(self, line: str, dash: bool, ansi_c: bool = False) -> None:
+        self.line, self.dash, self.ansi_c, self.at = line, dash, ansi_c, 0
         self.out: list[str] = []
+        self.size = 0  # the length of the text emitted
         #: the contexts open, innermost last: ``"`` double quotes, ``{`` a ``${...}`` in
-        #: command text, ``}`` one inside double quotes
+        #: command text, ``}`` one inside double quotes; and where each opened in the text
         self.open: list[str] = []
+        self.opened: list[int] = []
+        #: where a single-quoted string that never ends opened in the text
+        self.dangling: int | None = None
         #: the heredocs whose bodies follow the next line break: delimiter, whether it is
         #: quoted, whether leading tabs are stripped (``<<-``)
         self.pending: list[tuple[str, bool, bool]] = []
@@ -1271,11 +1291,26 @@ class _Joiner:
                 self._double()
             else:
                 self._command()
-        return "".join(self.out)
+        text = "".join(self.out)
+        starts = [*self.opened, *([] if self.dangling is None else [self.dangling])]
+        if self.dash and starts:
+            # dash runs nothing of a command it cannot parse: the text stops at the line
+            # where the quote or `${` that never closes starts
+            return text[: text.rfind("\n", 0, min(starts)) + 1]
+        return text
 
     def _emit(self, text: str, upto: int) -> None:
         self.out.append(text)
+        self.size += len(text)
         self.at = upto
+
+    def _push(self, context: str) -> None:
+        self.open.append(context)
+        self.opened.append(self.size)
+
+    def _pop(self) -> None:
+        self.open.pop()
+        self.opened.pop()
 
     def _past_joins(self, index: int) -> int:
         while self.line.startswith("\\\n", index):
@@ -1322,15 +1357,17 @@ class _Joiner:
             self._dollar()
         else:
             if char == '"':
-                self.open.append('"')
+                self._push('"')
             elif char == "}" and param:
-                self.open.pop()
+                self._pop()
             self._emit(char, end + 1)
         self.boundary = char in _COMMENT_AFTER
 
     def _single(self) -> None:
         stop = self.line.find("'", self.at + 1)
         upto = len(self.line) if stop == -1 else stop + 1
+        if stop == -1 and self.dangling is None:
+            self.dangling = self.size
         self._emit(self.line[self.at : upto], upto)
 
     def _ansi_c_end(self, quote: int) -> int:
@@ -1348,8 +1385,10 @@ class _Joiner:
         if line.startswith("'", after) and not quoted and not self.dash:
             upto = self._ansi_c_end(after)
             self._emit("$" + line[after:upto], upto)
+        elif line.startswith("'", after) and not quoted and self.ansi_c:
+            self._emit("\\$", self.at + 1)  # dash: a `$`, then a single-quoted string
         elif line.startswith("{", after):
-            self.open.append("}" if quoted else "{")
+            self._push("}" if quoted else "{")
             self._emit("${", after + 1)
         else:
             self._emit("$", self.at + 1)
@@ -1370,11 +1409,11 @@ class _Joiner:
             self._dollar()
         else:
             if char == '"' and self.open[-1] == '"':
-                self.open.pop()
+                self._pop()
             elif char == '"':
-                self.open.append('"')  # `"${X:-"a"}"`
+                self._push('"')  # `"${X:-"a"}"`
             elif self.open[-1] == "}":
-                self.open.pop()
+                self._pop()
             self._emit(char, end + 1)
 
     def _redirection(self) -> None:
@@ -1762,14 +1801,8 @@ def _segments(
     ``within`` places a line ``eval`` runs at ``eval``'s own place, and whether that is
     plain, and the scope its values reach; any other line is numbered on ``walk``."""
     mode = walk.decode if walk is not None else 0
-    if walk is not None and "\\\n" in line:
-        # (1.3.11) the line again once the shell deletes its backslash-newlines
-        walk.continued = True
-        if walk.joined == _JOINED_BASH:
-            written, line = line, _joined(line)
-            walk.dash_differs = walk.dash_differs or _joined(written, dash=True) != line
-        elif walk.joined == _JOINED_DASH:
-            line = _joined(line, dash=True)
+    if walk is not None and ("\\\n" in line or "$'" in line):
+        line = _shell_text(line, walk)  # (1.3.11)
     scanned = _Line.scan(line, {_ALIAS_READING: 1, _ALIAS_ZSH: 2}.get(mode, mode))
     if within is not None:
         base, outer_plain, scope = within
@@ -6942,11 +6975,13 @@ def _commands_of(line: Inner) -> list[list[str]]:
     Raises:
         _Unanalyzable: What :meth:`_Walk.of` raises on either text.
     """
-    found = _Walk.of(line).everything
-    if isinstance(line, str) and _continues(line):
-        for joined in (_JOINED_BASH, _JOINED_DASH):
-            found = [*found, *_Walk.of(line, joined=joined).everything]
-    return found
+    readings = [_Walk.of(line)]
+    if readings[0].continued:
+        readings.append(_Walk.of(line, joined=_JOINED_BASH))
+    if _dash_differs(readings):
+        with contextlib.suppress(_EmptyLine):  # dash's text running nothing adds nothing
+            readings.append(_Walk.of(line, joined=_JOINED_DASH))
+    return [argv for reading in readings for argv in reading.everything]
 
 
 def _split(argv: list[str]) -> list[Inner]:
@@ -16682,16 +16717,18 @@ class ShellCommandPolicy:
                 raise _Unanalyzable("it holds a NUL character")
             decision, readings = self._read(command, argument, depth, budget, fed, 0)
             # (1.3.11) a line holding a backslash-newline is judged again as bash and zsh
-            # read it once they delete each pair, and as dash reads it where that differs;
-            # the stricter verdict stands, so each only adds refusals
-            if any(reading.continued for reading in readings):
-                for joined in (_JOINED_BASH, _JOINED_DASH):
-                    if decision.verdict == "deny":
-                        break
-                    if joined == _JOINED_DASH and not _dash_differs(readings):
-                        continue
-                    found, readings = self._read(command, argument, depth, budget, fed, joined)
+            # read it once they delete each pair, and as dash reads it where that differs
+            # (dash also reads `$'` as a `$` before a single-quoted string); the stricter
+            # verdict stands, so each only adds refusals
+            if decision.verdict != "deny" and any(reading.continued for reading in readings):
+                found, joined = self._read(command, argument, depth, budget, fed, _JOINED_BASH)
+                decision, readings = _worse(decision, found), [*readings, *joined]
+            if decision.verdict != "deny" and _dash_differs(readings):
+                try:
+                    found, _ = self._read(command, argument, depth, budget, fed, _JOINED_DASH)
                     decision = _worse(decision, found)
+                except _DashRunsNothing:
+                    pass
             return decision
         except _Unanalyzable as why:
             unread = self._walked_unreadable_url(why, argument)
@@ -16716,7 +16753,12 @@ class ShellCommandPolicy:
         """The verdict on one text of ``command`` (``joined``, :attr:`_Walk.joined`): the
         line as that text reads, its further readings, what its ``$`` programs surely run
         and the commands su and runuser run, each judged; with the readings walked."""
-        walk = _Walk.of(command, stdin_fed=fed, joined=joined)
+        try:
+            walk = _Walk.of(command, stdin_fed=fed, joined=joined)
+        except _EmptyLine as empty:
+            if joined == _JOINED_DASH:
+                raise _DashRunsNothing from empty
+            raise
         decision = self._judge(walk, argument)
         readings = [walk]
         modes = _further_readings(walk)
@@ -18368,7 +18410,7 @@ class _Walk:
         else:
             raise _Unanalyzable(f"it is a {type(command).__name__}, not text or an argv list")
         if not any(_command_words(segment) for segment in segments):
-            raise _Unanalyzable("it is empty")
+            raise _EmptyLine("it is empty")
         first: _Unanalyzable | None = None
         for segment in segments:
             # (1.3.10) a segment refused leaves the rest walked, for the hosts they name: a
@@ -19802,6 +19844,19 @@ def _known_text(word: str, walk: _Walk) -> str:
     return texts[0]
 
 
+def _shell_text(line: str, walk: _Walk) -> str:
+    """(1.3.11) The text of ``line`` that ``walk`` scans (:attr:`_Walk.joined`): as written,
+    or as bash or dash reads it (:func:`_joined`). It notes on ``walk`` whether the line
+    holds a backslash-newline (a value it gives may hold one that ``eval`` deletes), and
+    whether dash's text differs from bash's."""
+    if walk.joined == _JOINED_DASH:
+        return _joined(line, dash=True)
+    bash = _joined(line)
+    walk.continued = walk.continued or "\\\n" in line
+    walk.dash_differs = walk.dash_differs or _joined(line, dash=True) != bash
+    return bash if walk.joined == _JOINED_BASH else line
+
+
 def _dash_differs(readings: list[_Walk]) -> bool:
     """(1.3.11) Whether dash's text of a line the readings scanned differs from bash's."""
     return any(reading.dash_differs for reading in readings)
@@ -19936,15 +19991,16 @@ def _further_leaves(
             fed=inner_fed,
             lenient_vars=lenient_vars,
         )
-    if not walk.joined and any(reading.continued for reading in readings):
+    if not walk.joined and any(r.continued or r.dash_differs for r in readings):
         found += _joined_leaves(
-            command, depth, budget, strict=strict, fed=fed, lenient_vars=lenient_vars
+            command, readings, depth, budget, strict=strict, fed=fed, lenient_vars=lenient_vars
         )
     return found
 
 
 def _joined_leaves(
     command: Any,
+    readings: list[_Walk],
     depth: int,
     budget: list[int],
     *,
@@ -19952,24 +20008,26 @@ def _joined_leaves(
     fed: bool,
     lenient_vars: bool,
 ) -> list[tuple[list[str], bool]]:
-    """(1.3.11) The leaves of the texts :meth:`ShellCommandPolicy.decide` adds for a line
-    holding a backslash-newline, bash's and dash's (:attr:`_Walk.joined`), with their own
-    further readings: the line as the shell reads it once it deletes each pair. With
-    ``strict`` a text that fails raises, as the first does."""
+    """(1.3.11) The leaves of the texts :meth:`ShellCommandPolicy.decide` adds when
+    ``readings`` note them (:func:`_shell_text`), bash's and dash's, with their own further
+    readings. With ``strict`` a text that fails raises, as the first does; dash's text
+    running no command adds none."""
     found: list[tuple[list[str], bool]] = []
-    dash = True
+    readings = list(readings)
     for joined in (_JOINED_BASH, _JOINED_DASH):
-        if not dash:
-            break
+        if joined == _JOINED_BASH and not any(reading.continued for reading in readings):
+            continue
+        if joined == _JOINED_DASH and not _dash_differs(readings):
+            continue
         try:
             walk = _Walk.of(command, stdin_fed=fed, lenient_vars=lenient_vars, joined=joined)
             if strict and walk.input_program:
                 raise _Unanalyzable("it runs a program its input names")
-        except _Unanalyzable:
-            if strict:
-                raise
+        except _Unanalyzable as why:
+            if strict and not (isinstance(why, _EmptyLine) and joined == _JOINED_DASH):
+                raise  # dash's text running no command adds none
             continue
-        dash = walk.dash_differs
+        readings.append(walk)
         found += zip(walk.leaves, walk.fed, strict=True)
         found += _further_leaves(
             command, walk, depth, budget, strict=strict, fed=fed, lenient_vars=lenient_vars

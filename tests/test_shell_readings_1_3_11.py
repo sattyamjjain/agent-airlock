@@ -13,6 +13,7 @@ import time
 
 import pytest
 
+from agent_airlock import shell_command_policy as scp
 from agent_airlock.policy_presets import shell_command_defaults
 from agent_airlock.shell_command_policy import ShellCommandPolicy, _innermost_argvs, _joined
 from tests._coverage_state import coverage_active
@@ -181,6 +182,14 @@ class TestTheJoinedText:
                 f"cat <<EOF\nEOF\necho 'a{NL}b'\n",
                 f"cat <<EOF\nEOF\necho 'a{NL}b'\n",
                 id="delimiter-after-a-pair",
+            ),
+            pytest.param(
+                # bash's string runs past its escaped quote; dash's ends there and leaves a
+                # quote open, so dash runs nothing of the line
+                f"echo $'a\\'b{NL}c'",
+                None,
+                "",
+                id="ansi-c-escaped-quote",
             ),
             pytest.param(
                 f"echo ${{X:- #{NL}a}}", "echo ${X:- #a}", "echo ${X:- #a}", id="parameter-hash"
@@ -354,3 +363,107 @@ class TestAProgramAToolRunsWithoutAShell:
         # lxc exec runs its command directly with exec: one quoted word is one program name
         assert NO_TOUCH.decide("lxc exec c -- 'touch m'").verdict == "allow"
         _denied(NO_TOUCH, "lxc exec c -- touch m", "touch")
+
+
+# ----------------------------------------------------------------------- dash's $'...' reading
+
+_DASH_SPLIT = "echo $'x\\' ; {} ; '  \\'"
+
+
+class TestDashReadsADollarBeforeAQuote:
+    """dash reads ``$'`` as a ``$`` before a single-quoted string, which ends at the first
+    quote: where bash's ``$'...'`` string holds an escaped quote, the commands bash quotes
+    run in dash. Such a line is read as dash reads it too."""
+
+    @pytest.mark.parametrize(
+        ("policy", "command", "rule"),
+        [
+            pytest.param(NO_TOUCH, _DASH_SPLIT.format("touch m"), "touch", id="deny-list"),
+            pytest.param(PRESET, _DASH_SPLIT.format("rm -rf /tmp/x"), "rm -*[rR]*", id="preset"),
+            pytest.param(
+                PRESET,
+                _DASH_SPLIT.format("git push --force"),
+                "git push --force*",
+                id="preset-push",
+            ),
+            pytest.param(
+                NO_TOUCH,
+                "sh -c \"echo \\$'x\\\\' ; touch m ; '  \\\\'\"",
+                "touch",
+                id="sh-c",
+            ),
+        ],
+    )
+    def test_the_commands_dash_runs_are_read(
+        self, policy: ShellCommandPolicy, command: str, rule: str
+    ) -> None:
+        _denied(policy, command, rule)
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param(f"split --filter={_DASH_SPLIT.format('sqlite3 db')!r} x", id="split"),
+            pytest.param(
+                f"tar --use-compress-program={_DASH_SPLIT.format('sqlite3 db')!r} -cf x y",
+                id="tar",
+            ),
+        ],
+    )
+    def test_a_tool_a_program_option_starts_in_dash_is_read(self, command: str) -> None:
+        """split and tar run their option's text with a shell: a tool there that reads its
+        commands from stdin is refused in dash's reading of that text too."""
+        _denied(NO_TOUCH, command, "unanalyzable")
+
+    def test_only_dash_running_none_of_the_line_drops_its_reading(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A further reading of dash's text that cannot be read refuses the line, as it
+        does for the other texts: only dash's own text running nothing adds nothing."""
+        line = "echo $'x\\' ; echo y ; '  \\'"
+        assert NO_TOUCH.decide(line).verdict == "allow"
+        of = scp._Walk.of.__func__  # type: ignore[attr-defined]
+
+        def unreadable_decoded(cls: type, command: object, **kwargs: object) -> object:
+            if kwargs.get("decode") == 1 and kwargs.get("joined") == scp._JOINED_DASH:
+                raise scp._EmptyLine("it is empty")
+            return of(cls, command, **kwargs)
+
+        monkeypatch.setattr(scp._Walk, "of", classmethod(unreadable_decoded))
+        monkeypatch.setattr(scp, "_further_readings", lambda walk: [1] if walk.joined else [])
+        decision = NO_TOUCH.decide(line)
+        assert (decision.verdict, decision.rule) == ("deny", "unanalyzable"), decision
+
+    def test_the_install_checks_read_them(self) -> None:
+        leaves = [leaf for leaf, _ in _innermost_argvs(_DASH_SPLIT.format("npm i x"), strict=True)]
+        assert ["npm", "i", "x"] in leaves, leaves
+
+    def test_the_install_checks_read_a_line_dash_runs_none_of(self) -> None:
+        leaves = [leaf for leaf, _ in _innermost_argvs("npm i x; echo $'it\\'s'", strict=True)]
+        assert ["npm", "i", "x"] in leaves, leaves
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "git commit -m $'don\\'t stop'",
+            "true\necho $'it\\'s'",
+            "echo $'a\\tb'",
+            "echo \"$'x\\'\"",
+        ],
+    )
+    def test_a_line_dash_reads_no_worse_keeps_its_verdict(self, command: str) -> None:
+        assert NO_TOUCH.decide(command).verdict == "allow", command
+
+    @pytest.mark.parametrize(
+        ("line", "dash"),
+        [
+            pytest.param(
+                _DASH_SPLIT.format("touch m"), "echo \\$'x\\' ; touch m ; '  \\'", id="split"
+            ),
+            pytest.param("touch m\necho $'it\\'s'", "touch m\n", id="stops-at-the-line"),
+            pytest.param("touch m; echo $'it\\'s'", "", id="runs-none"),
+            pytest.param("printf $'a\\tb'", "printf $'a\\tb'", id="no-escaped-quote"),
+        ],
+    )
+    def test_dash_text(self, line: str, dash: str) -> None:
+        assert _joined(line, dash=True) == dash
+        assert _joined(line) == line
