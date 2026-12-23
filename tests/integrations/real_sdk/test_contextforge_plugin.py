@@ -42,9 +42,21 @@ class _Tool(BaseModel):
 
 @pytest.fixture
 async def manager(tmp_path: Path) -> Any:
+    async for built in _manager(tmp_path, ""):
+        yield built
+
+
+@pytest.fixture
+async def budgeted(tmp_path: Path) -> Any:
+    """The plugin under a policy that admits two calls per run."""
+    async for built in _manager(tmp_path, "[amplification_budget]\nmax_calls_per_run = 2\n"):
+        yield built
+
+
+async def _manager(tmp_path: Path, extra: str) -> Any:
     policy = tmp_path / "policy.toml"
     policy.write_text(
-        'schema_version = 1\nallowed_tools = ["weather-lookup"]\ndefault_deny = true\n'
+        'schema_version = 1\nallowed_tools = ["weather-lookup"]\ndefault_deny = true\n' + extra
     )
     os.chmod(policy, 0o600)
     cmd = [
@@ -72,14 +84,20 @@ async def manager(tmp_path: Path) -> Any:
         "plugin_dirs: []\n"
     )
     policies = {"tool_pre_invoke": HookPayloadPolicy(writable_fields=frozenset({"name", "args"}))}
+    # cpex's PluginManager shares its state across instances: start from none, so this
+    # test's configuration is the one loaded
+    PluginManager.reset()
     built = PluginManager(str(config), timeout=30, hook_policies=policies)
     await built.initialize()
     yield built
     await built.shutdown()
+    PluginManager.reset()
 
 
-async def _invoke(manager: Any, name: str, args: dict[str, Any]) -> Any:
-    context = GlobalContext(request_id="req-1", server_id="srv-1", user="alice@example.com")
+async def _invoke(
+    manager: Any, name: str, args: dict[str, Any], user: str | None = "alice@example.com"
+) -> Any:
+    context = GlobalContext(request_id="req-1", server_id="srv-1", user=user)
     context.metadata["tool"] = _Tool(name=name, original_name="lookup", input_schema=SCHEMA)
     payload = ToolPreInvokePayload(name=name, args=args)
     result, _ = await manager.invoke_hook(
@@ -107,3 +125,19 @@ class TestContextForgePlugin:
     async def test_a_wrong_type_is_a_violation(self, manager: Any) -> None:
         with pytest.raises(PluginViolationError, match="validation_error"):
             await _invoke(manager, "weather-lookup", {"city": 5})
+
+
+class TestAUserlessCall:
+    """1.3.11: a call ContextForge hands over with no user keeps no budget another
+    userless call counts against; a user's calls still count in that user's run."""
+
+    async def test_counts_against_no_other_userless_call(self, budgeted: Any) -> None:
+        for _ in range(4):
+            result = await _invoke(budgeted, "weather-lookup", {"city": "Pune"}, user=None)
+            assert result.continue_processing is True
+
+    async def test_a_users_calls_still_count(self, budgeted: Any) -> None:
+        for _ in range(2):
+            await _invoke(budgeted, "weather-lookup", {"city": "Pune"})
+        with pytest.raises(PluginViolationError, match="AIRLOCK_BLOCK"):
+            await _invoke(budgeted, "weather-lookup", {"city": "Pune"})

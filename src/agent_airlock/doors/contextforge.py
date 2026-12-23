@@ -33,7 +33,10 @@ Airlock cannot read or check. The identity is ``--agent-id`` (default ``contextf
 ContextForge's authenticated user goes into the call's metadata and names the session, so
 per-run limits count per user. The external plugin's context carries no session or
 conversation id of the client's, and a user is shared by every run made as that user: each
-call is decided in a run of its own, and a refusal is recorded and halts nothing.
+call is decided in a run of its own, and a refusal is recorded and halts nothing. A call that
+names no user (1.3.11) is judged by the session-scoped guards (amplification, sequence,
+contradiction) on state of its own that is never stored, so no such caller's calls count
+against another's (``DecisionEngine.check(keep_run=False)``).
 
 Checked against cpex 0.1.4 (``cpex/framework/external/mcp/client.py``,
 ``framework/models.py``) and ContextForge 1.1.2 at ``1c082902``.
@@ -144,6 +147,8 @@ def _decide(engine: DecisionEngine, payload: Any, context: Any) -> tuple[str, Ve
                 "context": request_context,
             },
             session_names_identity=True,
+            # (1.3.11) with no user, nothing tells one caller from another: state of its own
+            keep_run=user is not None,
         )
     return name, verdict
 
