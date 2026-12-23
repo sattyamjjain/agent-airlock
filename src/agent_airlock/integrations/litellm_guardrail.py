@@ -28,13 +28,17 @@ The identity is ``airlock_agent_id`` (default ``litellm``); the LiteLLM key's us
 ids, which LiteLLM authenticated, go into the call's metadata. Each virtual key is a
 tenant of its own (``check(tenant=)``, ``litellm-key:<hash>``): its runs, their bounds,
 the per-run limits and the effect records are its own, so no key's traffic refuses or
-replays another's, while the policy still sees ``airlock_agent_id``. A call whose request
+replays another's, while the policy still sees ``airlock_agent_id``. Since 1.3.11 the
+tenant is read from the hook's ``UserAPIKeyAuth`` when the call's data names no key hash:
+the key, else the user (a JWT caller, a user LiteLLM's MCP gateway admits), else the team,
+each kept as a tagged digest (``litellm-key:``, ``litellm-user:``, ``litellm-team:``), so
+no part of a key is kept or logged. A call whose request
 names a session (the ``x-litellm-session-id`` header, else MCP's ``mcp-session-id``, read
-from the request's headers LiteLLM passes on) belongs to that session's run under its key:
-the run carries from call to call and a refusal halts it as other doors halt theirs. A call
-naming no session, or made with no key (whatever session its headers name, since 1.3.11), is
-decided in a run of its own, so per-run limits count per key; its refusals are recorded, and
-halt nothing. Without LiteLLM installed the module imports, and the
+from the request's headers LiteLLM passes on) belongs to that session's run under its
+tenant: the run carries from call to call and a refusal halts it as other doors halt theirs.
+A call naming no session, or naming no tenant (whatever session its headers name, since
+1.3.11), is decided in a run of its own, so per-run limits count per tenant; its refusals
+are recorded, and halt nothing. Without LiteLLM installed the module imports, and the
 class refuses to be built (``pip install 'litellm[proxy]'``).
 
 Checked against LiteLLM 1.112.2 (``litellm/proxy/utils.py`` ``_convert_mcp_to_llm_format``,
@@ -45,7 +49,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -126,37 +129,47 @@ def _call_metadata(data: Mapping[str, Any]) -> dict[str, Any]:
     return {name: value for name, value in metadata.items() if value}
 
 
-#: (1.3.11) A key as LiteLLM's ``UserAPIKeyAuth`` keeps it once hashed: the SHA-256 of an
-#: ``sk-`` key, or of a JWT after ``hashed-jwt-``. Any other value may be the key itself.
-_LITELLM_HASH = re.compile(r"(?:hashed-jwt-)?[0-9a-f]{64}")
+#: (1.3.11) What the hook's ``UserAPIKeyAuth`` names a caller by, in the order read, and the
+#: kind of tenant each names: the virtual key (``api_key``, else ``token``, which LiteLLM sets
+#: from it), else the user (a JWT caller, a user the MCP gateway admits), else the team. Only
+#: what LiteLLM authenticated is read: never the call's data, never ``end_user_id``, which
+#: the request body names.
+_HOOK_IDENTITIES = (("api_key", "key"), ("token", "key"), ("user_id", "user"), ("team_id", "team"))
+
+
+def _digest(kind: str, value: str) -> str:
+    """128 bits of the SHA-256 of ``value`` under a tag for its ``kind`` (1.3.11): a tenant
+    holds no text of the key or name it stands for, and one text under two kinds, or a key
+    beside its own hash, names two tenants."""
+    tag = f"agent-airlock/litellm-{kind}\0".encode()
+    return hashlib.sha256(tag + value.encode("utf-8", "surrogatepass")).hexdigest()[:32]
 
 
 def _tenant(data: Mapping[str, Any], user_api_key_dict: Any = None) -> str | None:
-    """The tenant a call is kept under, ``litellm-key:<32 characters>``, or None for a call
-    made with no key: the key's hash LiteLLM put in the call's data (``user_api_key_hash``),
-    else (1.3.11) the key on the hook's ``user_api_key_dict``, which LiteLLM's MCP
-    ``tools/call`` path passes while it leaves ``user_api_key_hash`` empty. That key is
-    kept as LiteLLM hashed it, and hashed with SHA-256 here when it may be the key itself,
-    so no key is kept or logged as sent."""
+    """The tenant a call is kept under, or None for a call that names no one: the key's hash
+    LiteLLM put in the call's data (``user_api_key_hash``), as 1.3.10 read it
+    (``litellm-key:<32 characters>``), else (1.3.11) the first identity the hook's
+    ``user_api_key_dict`` carries (:data:`_HOOK_IDENTITIES`), as
+    ``litellm-<kind>:<digest>`` (:func:`_digest`). LiteLLM's MCP ``tools/call`` path leaves
+    ``user_api_key_hash`` empty and passes the caller on the hook."""
     key_hash = data.get("user_api_key_hash")
     if isinstance(key_hash, str) and key_hash:
         return f"litellm-key:{key_hash[:32]}"
-    api_key = getattr(user_api_key_dict, "api_key", None)
-    if not isinstance(api_key, str) or not api_key:
-        return None
-    if _LITELLM_HASH.fullmatch(api_key) is None:
-        api_key = hashlib.sha256(api_key.encode("utf-8", "surrogatepass")).hexdigest()
-    return f"litellm-key:{api_key[:32]}"
+    for attribute, kind in _HOOK_IDENTITIES:
+        value = getattr(user_api_key_dict, attribute, None)
+        if isinstance(value, str) and value:
+            return f"litellm-{kind}:{_digest(kind, value)}"
+    return None
 
 
 def _key_session(
     data: Mapping[str, Any], user_api_key_dict: Any = None
 ) -> tuple[str | None, str | None]:
     """The tenant a call is kept under (:func:`_tenant`) and the session its request names,
-    either None: each key's runs, bounds, guard keys and effect records are its own, and a
-    call naming no session is decided in a run of its own. A call made with no key names no
-    session whatever its headers say (1.3.11): with no tenant to keep it under, its session
-    would name a run every keyless caller naming it shares."""
+    either None: each tenant's runs, bounds, guard keys and effect records are its own, and a
+    call naming no session is decided in a run of its own. A call that names no tenant names
+    no session whatever its headers say (1.3.11): with no tenant to keep it under, its
+    session would name a run every such caller naming it shares."""
     tenant = _tenant(data, user_api_key_dict)
     if tenant is None:
         return None, None
@@ -314,9 +327,9 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
         )
 
     def _verdict(self, data: Mapping[str, Any], user_api_key_dict: Any = None) -> Any:
-        """The engine's verdict on one ``tools/call``, kept under the key of
-        ``user_api_key_dict`` (the hook's, 1.3.11) when the data names none (:func:`_tenant`).
-        """
+        """The engine's verdict on one ``tools/call``, kept under the caller
+        ``user_api_key_dict`` (the hook's, 1.3.11) names when the data names no key hash
+        (:func:`_tenant`)."""
         name = data.get("mcp_tool_name")
         modified = data.get("modified_arguments")
         arguments = modified if modified else data.get("mcp_arguments")
@@ -344,6 +357,6 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
                 },
                 session_names_identity=session is None,
                 tenant=tenant,
-                # (1.3.11) a call with no key has no credential to keep state under
+                # (1.3.11) a call that names no one has no tenant to keep state under
                 keep_run=tenant is not None,
             )
