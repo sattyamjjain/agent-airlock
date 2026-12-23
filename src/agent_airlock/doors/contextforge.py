@@ -31,7 +31,10 @@ arguments are a ``modified_payload`` (``args`` replaced whole); a refusal is
 ContextForge may prefix); write rules for those names. An escalation is refused (no person can be asked), and so is anything
 Airlock cannot read or check. The identity is ``--agent-id`` (default ``contextforge``);
 ContextForge's authenticated user goes into the call's metadata and names the session, so
-per-run limits count per user. The external plugin's context carries no session or
+per-run limits count per user. The user is read as cpex reads it (1.3.11): a string
+``user``, else a ``user`` dict's ``email``, ``user_id``, ``username`` or ``sub``, else
+``user_context``'s ``email`` or ``user_id``; a user or user context that is there and names
+no user Airlock can read is refused. The external plugin's context carries no session or
 conversation id of the client's, and a user is shared by every run made as that user: each
 call is decided in a run of its own, and a refusal is recorded and halts nothing. A call that
 names no user (1.3.11) is judged by the session-scoped guards (amplification, sequence,
@@ -39,7 +42,8 @@ contradiction) on state of its own that is never stored, so no such caller's cal
 against another's (``DecisionEngine.check(keep_run=False)``).
 
 Checked against cpex 0.1.4 (``cpex/framework/external/mcp/client.py``,
-``framework/models.py``) and ContextForge 1.1.2 at ``1c082902``.
+``framework/models.py``) and ContextForge 1.1.2 at ``1c082902``; the user's reading against
+cpex 0.1.5 (``framework/utils.py`` ``_resolve_user_identifier``).
 """
 
 from __future__ import annotations
@@ -100,10 +104,47 @@ def _tool_record(context: Any) -> Mapping[str, Any]:
     return tool if isinstance(tool, Mapping) else {}
 
 
+#: (1.3.11) The keys a ``user`` dict names its user by, in the order cpex reads them
+#: (``cpex.framework.utils._resolve_user_identifier``), then ``user_context``'s.
+_USER_KEYS = ("email", "user_id", "username", "sub")
+_USER_CONTEXT_KEYS = ("email", "user_id")
+
+
+class _UnreadableUser(Exception):
+    """The context names a user Airlock cannot read (1.3.11): refused, never read as no
+    user, so the caller's calls are never decided as a userless caller's."""
+
+
 def _user(context: Any) -> str | None:
+    """The user the call is made as, read as cpex reads it (1.3.11): ``global_context.user``
+    when it is a string; else a ``user`` dict's ``email``, ``user_id``, ``username`` or
+    ``sub``; else ``user_context``'s ``email`` or ``user_id``, the first non-empty string.
+    None when the context names no user at all.
+
+    Raises:
+        _UnreadableUser: A ``user`` or ``user_context`` is there and names no user Airlock
+            can read (another type, or no non-empty string under any of those keys).
+    """
     global_context = context.get("global_context") if isinstance(context, Mapping) else None
-    user = global_context.get("user") if isinstance(global_context, Mapping) else None
-    return user if isinstance(user, str) and user else None
+    if not isinstance(global_context, Mapping):
+        return None
+    user = global_context.get("user")
+    user_context = global_context.get("user_context")
+    candidates: list[Any] = []
+    if isinstance(user, str):
+        candidates.append(user)
+    elif isinstance(user, Mapping):
+        candidates.extend(user.get(key) for key in _USER_KEYS)
+    elif user is not None:
+        raise _UnreadableUser("the call's user is neither a name nor an object")
+    if isinstance(user_context, Mapping):
+        candidates.extend(user_context.get(key) for key in _USER_CONTEXT_KEYS)
+    elif user_context is not None:
+        raise _UnreadableUser("the call's user_context is not an object")
+    named = next((value for value in candidates if isinstance(value, str) and value), None)
+    if named is None and (isinstance(user, Mapping) or user_context is not None):
+        raise _UnreadableUser("the call names a user by no field Airlock reads")
+    return named
 
 
 def _decide(engine: DecisionEngine, payload: Any, context: Any) -> tuple[str, Verdict | str]:
@@ -130,7 +171,10 @@ def _decide(engine: DecisionEngine, payload: Any, context: Any) -> tuple[str, Ve
             return name, f"'{name}' was called with arguments its pinned shape does not cover"
     if not isinstance(schema, Mapping):
         return name, "the tool's input_schema is not an object"
-    user = _user(context)
+    try:
+        user = _user(context)
+    except _UnreadableUser as exc:
+        return name, str(exc)
     metadata = {"contextforge_user": user, "original_name": record.get("original_name")}
     request_context: dict[str, Any] = {"metadata": {k: v for k, v in metadata.items() if v}}
     if user:

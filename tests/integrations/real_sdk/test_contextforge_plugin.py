@@ -95,9 +95,15 @@ async def _manager(tmp_path: Path, extra: str) -> Any:
 
 
 async def _invoke(
-    manager: Any, name: str, args: dict[str, Any], user: str | None = "alice@example.com"
+    manager: Any,
+    name: str,
+    args: dict[str, Any],
+    user: str | dict[str, Any] | None = "alice@example.com",
+    user_context: Any = None,
 ) -> Any:
-    context = GlobalContext(request_id="req-1", server_id="srv-1", user=user)
+    context = GlobalContext(
+        request_id="req-1", server_id="srv-1", user=user, user_context=user_context
+    )
     context.metadata["tool"] = _Tool(name=name, original_name="lookup", input_schema=SCHEMA)
     payload = ToolPreInvokePayload(name=name, args=args)
     result, _ = await manager.invoke_hook(
@@ -141,3 +147,45 @@ class TestAUserlessCall:
             await _invoke(budgeted, "weather-lookup", {"city": "Pune"})
         with pytest.raises(PluginViolationError, match="AIRLOCK_BLOCK"):
             await _invoke(budgeted, "weather-lookup", {"city": "Pune"})
+
+
+class TestTheUserAsCpexReadsIt:
+    """1.3.11: cpex types the user as a string or a dict and carries ``user_context``
+    beside it; each names the run the user's calls count in, as a string user does."""
+
+    @pytest.mark.parametrize(
+        "named",
+        [
+            {"user": {"email": "alice@example.com"}},
+            {"user": {"sub": "alice"}},
+            {"user": None, "user_context": "context"},
+        ],
+        ids=["dict_email", "dict_sub", "user_context"],
+    )
+    async def test_the_users_calls_count(self, budgeted: Any, named: dict[str, Any]) -> None:
+        from cpex.framework.models import UserContext
+
+        if named.get("user_context") == "context":
+            named = {**named, "user_context": UserContext(user_id="alice@example.com")}
+        for _ in range(2):
+            result = await _invoke(budgeted, "weather-lookup", {"city": "Pune"}, **named)
+            assert result.continue_processing is True
+        with pytest.raises(PluginViolationError, match="AIRLOCK_BLOCK"):
+            await _invoke(budgeted, "weather-lookup", {"city": "Pune"}, **named)
+        other = await _invoke(budgeted, "weather-lookup", {"city": "Pune"}, user={"sub": "bob"})
+        assert other.continue_processing is True
+
+    @pytest.mark.parametrize(
+        "named",
+        [{"user": {"name": "alice"}}, {"user": None, "user_context": "empty"}],
+        ids=["dict_without_a_name", "empty_user_context"],
+    )
+    async def test_a_user_it_cannot_read_is_refused(
+        self, manager: Any, named: dict[str, Any]
+    ) -> None:
+        from cpex.framework.models import UserContext
+
+        if named.get("user_context") == "empty":
+            named = {**named, "user_context": UserContext(user_id="")}
+        with pytest.raises(PluginViolationError, match="AIRLOCK_BLOCK.*user"):
+            await _invoke(manager, "weather-lookup", {"city": "Pune"}, **named)
