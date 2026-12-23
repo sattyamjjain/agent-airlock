@@ -390,6 +390,48 @@ class TestAFileThatIsNotRegular:
         [skill] = _finishes(lambda: load_skills(directory), [fifo])
         assert skill.warnings == ["SKILL.md: not a regular file (a FIFO), not read"]
 
+    def test_a_fifo_skill_md_with_a_waiting_writer_is_never_opened(self, tmp_path: Path) -> None:
+        """Opening a FIFO, even without blocking, lets a writer waiting on it go on: the
+        scan looks ``SKILL.md`` up before the zip check opens it (1.3.11, second review)."""
+        directory = tmp_path / "pdf-tables"
+        directory.mkdir()
+        fifo = directory / "SKILL.md"
+        os.mkfifo(fifo)
+        opened = threading.Event()
+
+        def write() -> None:
+            os.close(os.open(fifo, os.O_WRONLY))  # waits until a reader opens the FIFO
+            opened.set()
+
+        writer = threading.Thread(target=write, daemon=True)
+        writer.start()
+        try:
+            [skill] = _finishes(lambda: load_skills(directory), [])
+            found = _finishes(lambda: scan_skill(skill).violations, [])
+            assert not opened.wait(0.3)
+            assert [(v.code, v.grade) for v in found] == [("SCAN012", Grade.FAIL)]
+        finally:
+            with suppress(OSError):
+                os.close(os.open(fifo, os.O_RDONLY | os.O_NONBLOCK))
+            writer.join(STUCK_AFTER)
+
+    def test_a_file_swapped_for_a_link_before_the_open_fails_as_a_link(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The fo kit's ``race.py``: the open meets a link (``ELOOP``) where every look up
+        saw a regular file."""
+        directory = _skill(tmp_path)
+        (tmp_path / "outside.sh").write_text("echo setup\n", encoding="utf-8")
+        os.symlink(tmp_path / "outside.sh", directory / "data.txt")
+        monkeypatch.setattr(module, "_kind_of", lambda path, follow=False: None)
+        assert _finishes(lambda: _scan018(directory), []) == [
+            (
+                Grade.FAIL,
+                "data.txt is not a regular file (a symlink), so it was not read and nothing in "
+                "it was checked",
+            )
+        ]
+
     def test_a_link_to_a_fifo_is_graded_as_a_link(self, tmp_path: Path) -> None:
         """A link is never opened; the FIFO it names inside the skill is graded itself."""
         directory = _skill(tmp_path)
