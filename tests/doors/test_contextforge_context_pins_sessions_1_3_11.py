@@ -71,6 +71,15 @@ def _pins(engine: DecisionEngine) -> dict[str, Any]:
     return json.loads(path.read_text())["pins"] if path.exists() else {}
 
 
+def _written(engine: DecisionEngine) -> set[str]:
+    """What the engine wrote under its state directory besides its audit log, which a door
+    keeps there unless ``AIRLOCK_AUDIT_LOG_PATH`` names another place."""
+    if not engine.state_dir.exists():
+        return set()
+    names = {str(path.relative_to(engine.state_dir)) for path in engine.state_dir.rglob("*")}
+    return names - {"audit.jsonl"}
+
+
 _UNREADABLE_CONTEXTS = {
     "global_context is a list": {"state": {}, "global_context": ["alice@example.com"]},
     "global_context is text": {"state": {}, "global_context": "alice@example.com"},
@@ -136,19 +145,19 @@ class TestAToolsPinIsWrittenOnlyByAnAdmittedUsersCall:
     ) -> None:
         engine = _engine(tmp_path)
         assert _call(engine, {"cmd": "x"}, **caller).startswith("AIRLOCK_BLOCK")
-        assert not engine.state_dir.exists()
+        assert _written(engine) == set()
         assert _call(engine, {"city": "Pune"}, user="alice@example.com") == "allow"
         assert _pins(engine)["contextforge:run"]["shape"] == {"city": ["string"]}
 
     def test_an_unreadable_context_writes_nothing(self, tmp_path: Path) -> None:
         engine = _engine(tmp_path)
         _call(engine, {"cmd": "x"}, context={"state": {}, "global_context": "x"})
-        assert not engine.state_dir.exists()
+        assert _written(engine) == set()
 
     def test_a_call_made_as_no_user_pins_nothing(self, tmp_path: Path) -> None:
         engine = _engine(tmp_path)
         assert _call(engine, {"cmd": "x"}) == "allow"  # checked against its own shape
-        assert not engine.state_dir.exists()
+        assert _written(engine) == set()
         assert _call(engine, {"city": "Pune"}, user="alice@example.com") == "allow"
         assert _call(engine, {"cmd": "x"}, user="alice@example.com").startswith("AIRLOCK_BLOCK")
 
