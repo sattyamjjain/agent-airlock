@@ -9108,12 +9108,13 @@ def _shell_tokens(word: str) -> list[str]:
         return [word]
     tokens = [word]
     for cr_word in (False, True) if _LONE_CR.search(word) else (False,):
+        before = set(tokens)  # the words split so far: a list's membership test was quadratic
         try:
             scanned = _Line.scan(word, cr_word=cr_word)
         except _Unanalyzable:
-            tokens += [text for text in word.split() if text not in tokens]
+            tokens += [text for text in word.split() if text not in before]
             continue
-        tokens += [t for t, operator in scanned.tokens if not operator and t not in tokens]
+        tokens += [t for t, operator in scanned.tokens if not operator and t not in before]
     return tokens
 
 
