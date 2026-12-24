@@ -63,6 +63,7 @@ EXTRA_BACKED_FILES = (
     "tests/test_attested_admission.py",
     "tests/test_result_masking_0_10_29.py",
     "tests/test_mcp_tool_pins_0_10_29.py",
+    "tests/test_mcp_pin_versions_1_3_12.py",
     "tests/test_permission_prompt_0_10_29.py",
     "tests/test_fixes_0_10_33.py",
     "tests/test_guard_shapes_fail_closed_0_10_28.py",
