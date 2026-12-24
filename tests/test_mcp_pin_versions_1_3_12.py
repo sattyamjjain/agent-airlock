@@ -24,13 +24,13 @@ import pytest
 
 pytest.importorskip("fastmcp")
 
-import fastmcp.server.server as fastmcp_server  # noqa: E402
-from fastmcp import Client, FastMCP  # noqa: E402
-from fastmcp.exceptions import ToolError  # noqa: E402
+import fastmcp.server.server as fastmcp_server  # noqa: E402 - after the importorskip
+from fastmcp import Client, FastMCP  # noqa: E402 - after the importorskip
+from fastmcp.exceptions import ToolError  # noqa: E402 - after the importorskip
 
-import agent_airlock.mcp as airlock_mcp  # noqa: E402
-from agent_airlock.mcp import create_secure_mcp_server, tool_definitions  # noqa: E402
-from agent_airlock.mcp_spec.tool_definition_pin_guard import ToolDefinitionPinGuard  # noqa: E402
+import agent_airlock.mcp as airlock_mcp  # noqa: E402 - after the importorskip
+from agent_airlock.mcp import create_secure_mcp_server, tool_definitions  # noqa: E402 - after the importorskip
+from agent_airlock.mcp_spec.tool_definition_pin_guard import ToolDefinitionPinGuard  # noqa: E402 - after the importorskip
 
 _HAS_VERSIONS = "version" in inspect.signature(FastMCP.tool).parameters
 _MESSAGE_SHOWS_VERSION = hasattr(fastmcp_server, "_version_request_meta")
@@ -63,7 +63,7 @@ def _auth_pins_listed_version() -> bool:
 def _hashed_lookup_takes_version() -> bool:
     """FastMCP 4.2 runs the version a call by an app tool's hashed address names."""
     try:
-        from fastmcp.server.providers.addressing import TOOL_HASH_META_KEY  # noqa: F401
+        from fastmcp.server.providers.addressing import TOOL_HASH_META_KEY  # noqa: F401 - imported to see that it exists
     except ImportError:
         return False
     by_hash = getattr(FastMCP, "get_tool_by_hash", None)
