@@ -7723,7 +7723,9 @@ message between the two.</p>
 <p>Every line is parsed strictly before it is passed on: not UTF-8, not JSON, a repeated key,
 <code>NaN</code>, a batch (MCP took batching out in 2025-06-18), nesting past 64 levels or a line over
 32 MiB is refused with a JSON-RPC parse error and never forwarded; a server line that does
-not parse is dropped. What is forwarded is re-serialised from what was checked.
+not parse is dropped. Since 1.3.12 a message that spells a member MCP defines in another
+case, such as <code>Name</code> for <code>name</code>, does not parse. Some servers read both as one. What is
+forwarded is re-serialised from what was checked.
 Numbers are read as the <a href="../decision-api/#numbers">decision API</a> reads them: a number past a
 double's range or an integer longer than 4,300 digits does not parse, a client's number
 from 2^53 on whose re-serialised spelling is not its double's exact value is refused, and

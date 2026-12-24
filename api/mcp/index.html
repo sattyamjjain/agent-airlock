@@ -8700,7 +8700,12 @@ def run_script(code: str) -&gt; str:
 (:class:<code>~agent_airlock.mcp_spec.tool_definition_pin_guard.ToolDefinitionPinGuard</code>).
 The server refuses to start while one of its tools is unpinned or drifted, and
 afterwards lists only the tools the pins admit and refuses a call of any other.
-With the guard's <code>enforce</code> off it only logs. Since 0.12.0 each call's audit
+A call is checked at the tool version it names, read as FastMCP reads it, and
+an app tool's hashed address is checked like its name; a name or version that
+resolves to no tool is refused. Where FastMCP does not show a middleware the
+version (before 3.4.3), every version of the name must be admitted. With the
+guard's <code>enforce</code> off, startup logs what it would refuse, and listings and
+calls pass unchanged. Since 0.12.0 each call's audit
 and decision records carry the definition its tool is pinned at, as
 <code>tool_definition_digest</code> (<code>"v&lt;pin version&gt;:&lt;digest&gt;"</code>), looked up when the
 call is recorded; a tool with no pin has none.</p>

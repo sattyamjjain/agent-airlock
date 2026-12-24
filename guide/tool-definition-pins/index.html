@@ -7891,7 +7891,9 @@ Version 2's page call takes no cursor either, so on a server that pages it raise
   result, so a hidden tool cannot be called by name.</li>
 </ul>
 <p><code>tool_definitions(server)</code> gives one definition per tool name: the version a call of that
-name resolves to. <code>check_server_tools(server, guard)</code> runs the startup check on its own.
+name resolves to. A pin covers one definition per tool name. If your server keeps an older
+version of a tool with another description or schema, a call that names the older version
+is refused. <code>check_server_tools(server, guard)</code> runs the startup check on its own.
 With the guard's <code>enforce</code> off, the server only logs what it would refuse.</p>
 
 
