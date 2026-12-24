@@ -19,11 +19,12 @@ from __future__ import annotations
 import contextlib
 import functools
 import inspect
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
 
 from .._log import structlog
 from ..config import DEFAULT_CONFIG, AirlockConfig
+from ..exceptions import AirlockError
 from ..mcp_spec.tool_definition_pin_guard import ToolListingDriftError
 from ..policy import SecurityPolicy
 
@@ -425,22 +426,104 @@ async def _server_tools(server: Any) -> list[Any]:
     )
 
 
-async def _server_tool(server: Any, tool_name: str) -> Any:
-    """The tool a call of ``tool_name`` resolves to, or None when there is none.
-
-    FastMCP 3 and later return None for an unknown name; FastMCP 2 raises ``NotFoundError``.
-    """
-    not_found: tuple[type[BaseException], ...] = ()
+def _not_found() -> tuple[type[BaseException], ...]:
+    """FastMCP's ``NotFoundError``, which FastMCP 2 raises for an unknown name."""
     try:
         from fastmcp.exceptions import NotFoundError
-
-        not_found = (NotFoundError,)
     except ImportError:  # pragma: no cover - every FastMCP the pin allows defines it
-        pass
+        return ()
+    return (NotFoundError,)
+
+
+async def _server_tool(server: Any, tool_name: str, version: Any = None) -> Any:
+    """The tool a call of ``tool_name`` resolves to, or None when there is none.
+
+    ``version`` is the FastMCP ``VersionSpec`` the call names, None for none (FastMCP 3 and
+    later then pick the newest version the caller may use). FastMCP 3 and later return None
+    for an unknown name; FastMCP 2 raises ``NotFoundError``.
+    """
     try:
-        return await server.get_tool(tool_name)
-    except not_found:
+        if version is None:
+            return await server.get_tool(tool_name)
+        return await server.get_tool(tool_name, version)
+    except _not_found():
         return None
+
+
+async def _app_tool(server: Any, tool_name: str, version: Any) -> Any:
+    """The app tool a hashed address reaches, or None.
+
+    The address is ``<hash>_<name>``, ``__<hash>_<name>`` since FastMCP 4.2, read with
+    FastMCP's own ``parse_hashed_backend_name``. Looked up as FastMCP's core looks it up
+    when no tool has that name: ``get_tool_by_hash``
+    with the call's version where it takes one (FastMCP 4.2), without it where it does not
+    (3.4 to 4.1, whose core passes none). FastMCP before 3.4 has no such address.
+    """
+    by_hash = getattr(server, "get_tool_by_hash", None)
+    if by_hash is None:
+        return None
+    try:
+        from fastmcp.server.providers.addressing import parse_hashed_backend_name
+    except ImportError:
+        return None
+    parsed = parse_hashed_backend_name(tool_name)
+    if parsed is None:
+        return None
+    digest, local_name = parsed
+    try:
+        if "version" in inspect.signature(by_hash).parameters:
+            return await by_hash(digest, local_name, version=version)
+        return await by_hash(digest, local_name)
+    except _not_found():
+        return None
+
+
+async def _resolve(server: Any, tool_name: str, version: Any) -> Any:
+    """The tool a call of ``tool_name`` at ``version`` runs: by name, then by address."""
+    tool = await _server_tool(server, tool_name, version)
+    if tool is None:
+        tool = await _app_tool(server, tool_name, version)
+    return tool
+
+
+def _injected_tool(server: Any, tool_name: str) -> Any:
+    """The tool a ``ToolInjectionMiddleware`` answers a call of ``tool_name`` with, or None.
+
+    Where that middleware answers a call itself (FastMCP 2, FastMCP 3 before 3.4.17 and 4.0,
+    which define ``on_call_tool`` on it), the tool it holds runs whatever version the call
+    names and whatever the server's own tool of that name is, and ``get_tool`` does not know
+    it. Later releases serve injected tools through ``get_tool``. One placed before Airlock's
+    middleware answers before Airlock sees the call, so the first in the chain that holds the
+    name is the one that runs.
+    """
+    try:
+        from fastmcp.server.middleware.tool_injection import ToolInjectionMiddleware
+    except ImportError:
+        return None
+    if "on_call_tool" not in vars(ToolInjectionMiddleware):
+        return None
+    for each in getattr(server, "middleware", ()):
+        if isinstance(each, ToolInjectionMiddleware):
+            held = getattr(each, "_tools_to_inject_by_name", None)
+            if isinstance(held, Mapping) and tool_name in held:
+                return held[tool_name]
+    return None
+
+
+def _keeps_versions(server: Any) -> bool:
+    """Whether this FastMCP may hold several versions of one tool name (3.0 and later).
+
+    FastMCP 2 has none: its ``get_tool`` takes no version and returns the tool a call runs.
+    A tool it mounts under a prefix keeps its own ``name``, so counting tools by ``name``
+    there checked a tool no call of that name reaches.
+    """
+    get_tool = getattr(server, "get_tool", None)
+    if get_tool is None:
+        return True
+    try:
+        return "version" in inspect.signature(get_tool).parameters
+    except (TypeError, ValueError):  # a signature that cannot be read takes the stricter path
+        return True
 
 
 async def check_server_tools(server: Any, guard: ToolDefinitionPinGuard) -> ToolListingDecision:
@@ -457,15 +540,273 @@ async def check_server_tools(server: Any, guard: ToolDefinitionPinGuard) -> Tool
     return decision
 
 
+async def _warn_on_versions_not_admitted(server: Any, guard: ToolDefinitionPinGuard) -> None:
+    """Log one warning naming each tool that has a version the pins do not admit.
+
+    ``tools/list`` shows one version per name, the one ``tool_definitions`` pins, but a call
+    may name another (FastMCP 3 and later); such a call is refused, and this says so early.
+    """
+    if not _keeps_versions(server):
+        return
+    versions: dict[str, list[Any]] = {}
+    for tool in await _server_tools(server):
+        versions.setdefault(tool.name, []).append(tool)
+    names = sorted(
+        name
+        for name, tools in versions.items()
+        if len(tools) > 1 and any(not guard.check(_wire_definition(t)).allowed for t in tools)
+    )
+    if names:
+        logger.warning(
+            "mcp_tool_versions_not_admitted",
+            tools=names,
+            detail="a call naming a version the pins do not admit is refused",
+        )
+
+
 def _tool_pin_lifespan(guard: ToolDefinitionPinGuard) -> Callable[[Any], Any]:
     """A FastMCP lifespan that refuses to start serving while a tool is not admitted."""
 
     @contextlib.asynccontextmanager
     async def lifespan(server: Any) -> Any:
         await check_server_tools(server, guard)
+        await _warn_on_versions_not_admitted(server, guard)
         yield {}
 
     return lifespan
+
+
+def _version_reader() -> Callable[[Any], Any] | None:
+    """FastMCP's own reader of the version a ``tools/call`` message names, or None.
+
+    ``fastmcp.server.middleware.authorization._requested_version`` takes the message's
+    ``_meta`` (a model on MCP SDK 1, a dict on SDK 2) and returns a ``VersionSpec``, or None
+    for none or for one it cannot read. FastMCP 4.2's core reads the message back with it
+    after the middleware ran (``_message_version``); FastMCP before 3.4.3 has none.
+    """
+    try:
+        from fastmcp.server.middleware.authorization import _requested_version
+    except ImportError:
+        return None
+    reader: Callable[[Any], Any] = _requested_version
+    return reader
+
+
+def _shows_version() -> bool:
+    """Whether this FastMCP names a call's version in the message a middleware reads.
+
+    fastmcp-slim 3.4.3 added ``_version_request_meta`` for it. Before that, and on FastMCP 2,
+    the version a call runs never reaches a middleware. A FastMCP without the name takes the
+    stricter path: every version of the name must meet the pin.
+    """
+    try:
+        import fastmcp.server.server as server_module
+    except ImportError:
+        return False
+    return hasattr(server_module, "_version_request_meta")
+
+
+def _plain_meta() -> bool:
+    """Whether a request's ``_meta`` is a plain dict (MCP SDK 2) rather than a model (SDK 1)."""
+    try:
+        from mcp.types import RequestParams
+    except ImportError:
+        return True
+    return not hasattr(RequestParams, "Meta")
+
+
+def _names_a_version(meta: Any) -> bool:
+    """Whether a message's ``_meta`` holds anything in the place FastMCP reads a version from.
+
+    A ``fastmcp`` entry that is not a mapping counts: what it means cannot be read.
+    """
+    if meta is None:
+        return False
+    if hasattr(meta, "model_dump"):
+        meta = meta.model_dump(exclude_none=True)
+    if not isinstance(meta, Mapping):
+        return True
+    fastmcp_meta = meta.get("fastmcp")
+    if fastmcp_meta is None:
+        return False
+    return not isinstance(fastmcp_meta, Mapping) or fastmcp_meta.get("version") is not None
+
+
+def _at_version(context: Any, version: str) -> Any:
+    """``context`` with its message naming ``version`` alone, in the shape FastMCP writes.
+
+    Any other key FastMCP put beside it (``auth_pinned``, which lets a later
+    ``AuthMiddleware`` lower the version) is dropped, so a later middleware, FastMCP's core
+    and a task extension all read the version that was checked as the one the caller named.
+    """
+    meta = dict(context.message.meta or {})
+    meta["fastmcp"] = {"version": version}
+    return context.copy(message=context.message.model_copy(update={"meta": meta}))
+
+
+class _CallRefused(AirlockError):
+    """A ``tools/call`` the pins do not admit; ``detail`` is the text the client receives."""
+
+    def __init__(self, detail: str, audit_event: dict[str, Any] | None = None) -> None:
+        super().__init__(detail)
+        self.detail = detail
+        self.audit_event = audit_event
+
+
+def _request_version_unread(context: Any) -> bool:
+    """Whether the request's own ``_meta`` names a version FastMCP's wire reader drops.
+
+    FastMCP reads ``_meta.fastmcp.version`` from the wire only as a non-empty string and
+    drops anything else before a middleware sees the message, but a proxied tool forwards
+    the request's own ``_meta`` to its backend, which then runs a version of its choosing.
+    Such a value is refused like one FastMCP cannot read in the message. A call with no
+    request (in-process) has none.
+    """
+    request = getattr(getattr(context, "fastmcp_context", None), "request_context", None)
+    meta = getattr(request, "meta", None)
+    if meta is None:
+        return False
+    if hasattr(meta, "model_dump"):
+        meta = meta.model_dump()
+    if not isinstance(meta, Mapping):
+        return True
+    fastmcp_meta = meta.get("fastmcp")
+    if not isinstance(fastmcp_meta, Mapping) or "version" not in fastmcp_meta:
+        return False
+    value = fastmcp_meta["version"]
+    return not (isinstance(value, str) and value)
+
+
+def _call_version(message: Any, reader: Callable[[Any], Any]) -> Any:
+    """The ``VersionSpec`` a ``tools/call`` message names, read with FastMCP's reader.
+
+    Returns None when the message names none.
+
+    Raises:
+        _CallRefused: The message holds a version that reader cannot read: it is never
+            taken for "no version".
+    """
+    if not _names_a_version(message.meta):
+        return None
+    version = reader(message.meta)
+    if version is None:
+        raise _CallRefused(
+            f"the version the call to '{message.name}' names cannot be read as FastMCP "
+            "reads it, so it cannot be checked against its pin"
+        )
+    return version
+
+
+def _has_auth_middleware(server: Any) -> bool:
+    """Whether an ``AuthMiddleware`` may pick the version a call that names none runs."""
+    try:
+        from fastmcp.server.middleware.authorization import AuthMiddleware
+    except ImportError:
+        return False
+    return any(isinstance(each, AuthMiddleware) for each in getattr(server, "middleware", ()))
+
+
+async def _versions_named(
+    context: Any,
+    server: Any,
+    tool: Any,
+    version: Any,
+    guard: ToolDefinitionPinGuard,
+    reader: Callable[[Any], Any],
+) -> tuple[Any, list[Any]]:
+    """On MCP SDK 2: ``context`` with the checked tool's version named in its message, and
+    the further tools to check (FastMCP 4.2 runs the version the message names).
+
+    A call is left as it came when an ``AuthMiddleware`` may pick or lower the version it
+    runs (one before Airlock's marks its choice so that a later one may lower it) and every
+    version of the name is admitted: whichever version then runs meets its pin.
+
+    Raises:
+        _CallRefused: The named version resolves to no tool.
+    """
+    tool_name = context.message.name
+    if _has_auth_middleware(server):
+        names = {tool_name, tool.name}
+        versions = [t for t in await _server_tools(server) if t.name in names]
+        if all(guard.check(_wire_definition(each)).allowed for each in versions):
+            return context, versions
+    context = _at_version(context, tool.version)
+    pinned = reader(context.message.meta)
+    if pinned is not None and pinned == version:
+        return context, []
+    # A backstop: FastMCP's own providers resolve the written version to the same tool.
+    again = await _resolve(server, tool_name, pinned) if pinned is not None else None
+    if again is None:
+        raise _CallRefused(f"the definition of '{tool_name}' at '{tool.version}' could not be read")
+    return context, [again]
+
+
+async def _tools_run(
+    context: Any, server: Any, guard: ToolDefinitionPinGuard
+) -> tuple[Any, list[Any]]:
+    """``context`` (on MCP SDK 2 with the checked version written in) and every server tool
+    the call may run: the one it resolves to, and where the message does not show the version
+    (FastMCP 3 before 3.4.3) every tool of that name.
+
+    Raises:
+        _CallRefused: The call's version cannot be read, or it resolves to no tool.
+    """
+    tool_name = context.message.name
+    reader = _version_reader() if _shows_version() else None
+    version = _call_version(context.message, reader) if reader is not None else None
+    tool = await _resolve(server, tool_name, version)
+    if tool is None:
+        raise _CallRefused(
+            f"the definition of '{tool_name}' could not be read at the version the call names"
+        )
+    checked = [tool]
+    if reader is None:
+        if _keeps_versions(server):
+            names = {tool_name, tool.name}
+            checked.extend(t for t in await _server_tools(server) if t.name in names)
+    elif _plain_meta() and isinstance(getattr(tool, "version", None), str) and tool.version:
+        context, further = await _versions_named(context, server, tool, version, guard, reader)
+        checked.extend(further)
+    return context, checked
+
+
+async def _admitted_call(context: Any, guard: ToolDefinitionPinGuard) -> Any:
+    """``context`` once every tool definition the call may run meets its pin.
+
+    The call's version is read as FastMCP reads it and looked up as FastMCP's core looks it
+    up, by name and then by app tool address. Where the message does not show the version
+    (FastMCP before 3.4.3), it is not read: every version of the name is checked instead.
+    A middleware placed before Airlock that rewrites the version in ``_meta`` is outside this
+    check, since FastMCP 3.4.3 to 4.1 run the version the request named, not the message's;
+    a client cannot make that rewrite.
+
+    A tool a ``ToolInjectionMiddleware`` answers with is checked as the tool that runs.
+
+    Raises:
+        _CallRefused: A definition does not meet its pin, or what runs cannot be read.
+    """
+    tool_name = context.message.name
+    server = getattr(context.fastmcp_context, "fastmcp", None)
+    if server is None:
+        raise _CallRefused(
+            f"the definition of '{tool_name}' could not be read, so it cannot be checked "
+            "against its pin"
+        )
+    if _request_version_unread(context):
+        raise _CallRefused(
+            f"the version the call to '{tool_name}' names cannot be read as FastMCP reads it, "
+            "so it cannot be checked against its pin"
+        )
+    injected = _injected_tool(server, tool_name)
+    if injected is not None:
+        checked = [injected]
+    else:
+        context, checked = await _tools_run(context, server, guard)
+    for each in checked:
+        decision = guard.check(_wire_definition(each))
+        if not decision.allowed:
+            raise _CallRefused(decision.detail, decision.audit_event)
+    return context
 
 
 def _tool_pin_middleware(guard: ToolDefinitionPinGuard) -> Any:
@@ -473,6 +814,9 @@ def _tool_pin_middleware(guard: ToolDefinitionPinGuard) -> Any:
 
     Every ``tools/list`` is checked, so a tool added or changed after startup is caught
     the next time a client lists, after the ``list_changed`` notification FastMCP sends.
+    A call is checked at the version it names and by an app tool's hashed address too
+    (:func:`_admitted_call`). With ``guard.enforce`` off a call is passed on
+    as it came.
     """
     from fastmcp.exceptions import ToolError
     from fastmcp.server.middleware import Middleware
@@ -490,19 +834,24 @@ def _tool_pin_middleware(guard: ToolDefinitionPinGuard) -> Any:
             return kept
 
         async def on_call_tool(self, context: Any, call_next: Any) -> Any:
-            tool_name = context.message.name
-            server = getattr(context.fastmcp_context, "fastmcp", None)
-            tool = await _server_tool(server, tool_name) if server is not None else None
-            if tool is not None:
-                decision = guard.check(_wire_definition(tool))
-                if not decision.allowed and guard.enforce:
-                    logger.warning("mcp_tool_call_refused", **_fields(decision.audit_event))
-                    raise ToolError(f"AIRLOCK_BLOCK: {decision.detail}")
-            elif server is None and guard.enforce:
-                raise ToolError(
-                    f"AIRLOCK_BLOCK: the definition of '{tool_name}' could not be read, "
-                    "so it cannot be checked against its pin"
+            if not guard.enforce:
+                return await call_next(context)
+            try:
+                context = await _admitted_call(context, guard)
+            except _CallRefused as refused:
+                fields = refused.audit_event or {"tool": context.message.name}
+                logger.warning("mcp_tool_call_refused", **_fields(fields))
+                raise ToolError(f"AIRLOCK_BLOCK: {refused.detail}") from None
+            except ToolError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - a lookup that fails shows nothing to check
+                logger.warning(
+                    "mcp_tool_call_refused", tool=context.message.name, error=type(exc).__name__
                 )
+                raise ToolError(
+                    f"AIRLOCK_BLOCK: the definition of '{context.message.name}' could not be "
+                    "read, so it cannot be checked against its pin"
+                ) from exc
             return await call_next(context)
 
     return ToolPinMiddleware()
@@ -545,7 +894,12 @@ def create_secure_mcp_server(
             (:class:`~agent_airlock.mcp_spec.tool_definition_pin_guard.ToolDefinitionPinGuard`).
             The server refuses to start while one of its tools is unpinned or drifted, and
             afterwards lists only the tools the pins admit and refuses a call of any other.
-            With the guard's ``enforce`` off it only logs. Since 0.12.0 each call's audit
+            A call is checked at the tool version it names, read as FastMCP reads it, and
+            an app tool's hashed address is checked like its name; a name or version that
+            resolves to no tool is refused. Where FastMCP does not show a middleware the
+            version (before 3.4.3), every version of the name must be admitted. With the
+            guard's ``enforce`` off, startup logs what it would refuse, and listings and
+            calls pass unchanged. Since 0.12.0 each call's audit
             and decision records carry the definition its tool is pinned at, as
             ``tool_definition_digest`` (``"v<pin version>:<digest>"``), looked up when the
             call is recorded; a tool with no pin has none.

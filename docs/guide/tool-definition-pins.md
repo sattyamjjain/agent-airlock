@@ -171,5 +171,7 @@ With `pin_guard` set, the server:
   result, so a hidden tool cannot be called by name.
 
 `tool_definitions(server)` gives one definition per tool name: the version a call of that
-name resolves to. `check_server_tools(server, guard)` runs the startup check on its own.
+name resolves to. A pin covers one definition per tool name. If your server keeps an older
+version of a tool with another description or schema, a call that names the older version
+is refused. `check_server_tools(server, guard)` runs the startup check on its own.
 With the guard's `enforce` off, the server only logs what it would refuse.

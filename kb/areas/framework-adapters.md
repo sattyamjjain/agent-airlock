@@ -212,7 +212,12 @@ frameworks" line is gated by `_ADAPTER_SHIPPED_MODULES` in
   result whatever the tool's return type.
 - `create_secure_mcp_server(pin_guard=)` checks the server's own tools at startup and on
   every `tools/list` and `tools/call`. On FastMCP 2.x it reads tools through `get_tools`;
-  until 0.10.33 it raised `AttributeError` there.
+  until 0.10.33 it raised `AttributeError` there. A call is checked against the definition
+  FastMCP will run: the version named in `_meta.fastmcp.version` (read as FastMCP reads it,
+  a non-empty string; any other value there is refused, since a proxied tool forwards it
+  raw), an app tool by its hashed name, a tool `ToolInjectionMiddleware` answers with. A
+  name it cannot look up is refused. FastMCP 3 before `fastmcp-slim` 3.4.3 shows middleware
+  no version, so there every version of a name has to match the pin.
 - `MCPAirlock(tool_origin=)` and `secure_tool` set the audit record's tool origin
   (`mcp:<server name>`); see the [output and audit page](output-audit-telemetry.md).
 - mcp 2.x has `next_cursor` and no `nextCursor`; FastMCP 4 adds a warning shim for the old

@@ -1,0 +1,28 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://raw.githubusercontent.com/sattyamjjain/agent-airlock/main/vex/GHSA-88v3-pv59-4hg6.openvex.json",
+  "author": "agent-airlock maintainers (https://github.com/sattyamjjain/agent-airlock/blob/main/MAINTAINERS.md)",
+  "role": "Project maintainer",
+  "timestamp": "2026-12-24T17:49:03Z",
+  "version": 1,
+  "tooling": "scripts/gen_vex.py, from the fixed-advisory table in SECURITY.md",
+  "statements": [
+    {
+      "vulnerability": {
+        "@id": "https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-88v3-pv59-4hg6",
+        "name": "GHSA-88v3-pv59-4hg6",
+        "description": "create_secure_mcp_server(pin_guard=...) (v0.10.29 to v1.3.11) checked the newest definition of a FastMCP tool name while FastMCP ran the version the call named in _meta.fastmcp.version, so an older version with another description or schema ran under the newest one's pin; an app tool called by its hashed name went unchecked, a proxied tool passed a version FastMCP drops (empty, null, not a string) to its backend, and a tool ToolInjectionMiddleware injects under a pinned name ran in its place."
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/agent-airlock@1.3.12",
+          "identifiers": {
+            "purl": "pkg:pypi/agent-airlock@1.3.12"
+          }
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "SECURITY.md lists GHSA-88v3-pv59-4hg6 (severity medium) as fixed in v1.3.12. Upgrade to the newest release on a supported minor line (SECURITY.md, Supported Versions)."
+    }
+  ]
+}

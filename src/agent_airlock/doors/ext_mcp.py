@@ -23,10 +23,14 @@ no generated code and no protobuf runtime). In agentgateway's config::
   tool holds: a listing that changes it is not adopted, and the tool's calls are refused
   until ``airlock ext-mcp`` restarts. An allow is ``pass``; changed arguments are ``mutated``, the whole ``params``
   replaced; a refusal is ``error`` ``PERMISSION_DENIED`` with the refusal and fix hints as
-  ``reason``, which agentgateway returns to the client as an ``isError`` result. Any other
-  method passes: the processor's ``methods`` choose what it is sent.
-* ``CheckResponse`` for ``tools/list`` records the schemas and passes; any other result
-  passes unchanged.
+  ``reason``, which agentgateway returns to the client as an ``isError`` result. Params
+  holding a member MCP defines spelled in another case (``"Name"`` beside ``"name"``) are
+  refused (:func:`.wire.misspelled_member`). Any other method passes: the processor's
+  ``methods`` choose what it is sent.
+* ``CheckResponse`` for ``tools/list`` records the schemas and passes; a listing whose
+  result or a tool in it holds a member MCP defines spelled in another case (``"Tools"``,
+  a tool's ``"Description"``) is refused instead, as ``error``, and records nothing. Any
+  other result passes unchanged.
 * Anything Airlock cannot read or check is refused (``PERMISSION_DENIED``, so the model
   reads why) and audited. An escalation is refused: no person can be asked.
 
@@ -49,7 +53,14 @@ from .._log import structlog
 from .engine import DecisionEngine
 from .pins import PinStore
 from .schema import Verdict
-from .wire import DoorInputError, read_json
+from .wire import (
+    MCP_PARAMS_MEMBERS,
+    MCP_RESULT_MEMBERS,
+    MCP_TOOL_MEMBERS,
+    DoorInputError,
+    misspelled_member,
+    read_json,
+)
 
 logger = structlog.get_logger("agent-airlock.doors.ext_mcp")
 
@@ -190,6 +201,25 @@ def _canonical(schema: Mapping[str, Any]) -> str:
     return json.dumps(schema, sort_keys=True, separators=(",", ":"), default=str)
 
 
+def _misspelled_listing(result: Any) -> str | None:
+    """Where a ``tools/list`` result, or a tool it lists, holds a member MCP defines spelled
+    in another case (:func:`.wire.misspelled_member`), or None. A tool's ``inputSchema``
+    and ``_meta`` are not read: what they hold is not MCP's to name."""
+    found = misspelled_member(result, MCP_RESULT_MEMBERS)
+    where = "the listing"
+    tools = result.get("tools") if isinstance(result, Mapping) else None
+    if found is None and isinstance(tools, list):
+        where = "a listed tool"
+        for tool in tools:
+            found = misspelled_member(tool, MCP_TOOL_MEMBERS)
+            if found is not None:
+                break
+    if found is None:
+        return None
+    key, member = found
+    return f"{where} holds {key!r}, MCP's {member!r} spelled in another case"
+
+
 def decode_result(data: bytes) -> dict[str, Any]:
     """An ``McpRequestResult`` as a dict (``pass``, ``mutated`` or ``error``), for tests and
     clients.
@@ -262,6 +292,15 @@ class ExtMcpPolicy:
             params = read_json(body or b"")
             if not isinstance(params, dict):
                 raise ProtobufError("the call's params are not an object")
+            misspelled = misspelled_member(params, MCP_PARAMS_MEMBERS)
+            if misspelled is not None:
+                key, member = misspelled
+                named = params.get("name")
+                if isinstance(named, str) and named and len(named) <= _MAX_NAME:
+                    tool = named
+                raise ProtobufError(
+                    f"the call's params hold {key!r}, MCP's {member!r} spelled in another case"
+                )
             tool, outcome = self._decide(services, params)
             if not isinstance(outcome, str):
                 return self._answer(outcome, params)
@@ -338,11 +377,18 @@ class ExtMcpPolicy:
 
     def check_response(self, data: bytes) -> bytes:
         """``CheckResponse``: a ``tools/list`` result's schemas are recorded; every result
-        passes unchanged. Never raises."""
+        passes unchanged except a listing that holds a member MCP defines spelled in another
+        case, which is refused. Never raises."""
         try:
             services, method, body = decode_request(data)
             if method == "tools/list" and body:
-                self._record(services, read_json(body, numbers="as_sent"))
+                result = read_json(body, numbers="as_sent")
+                misspelled = _misspelled_listing(result)
+                if misspelled is not None:
+                    reason = f"AIRLOCK_BLOCK: {misspelled}, so the tools/list result is refused"
+                    self._audit("<tools/list>", reason)
+                    return _encode_error(reason)
+                self._record(services, result)
         except Exception as exc:  # noqa: BLE001 - a listing it cannot read records nothing
             logger.warning("ext_mcp_listing_unread", error_type=type(exc).__name__, error=str(exc))
         return _encode_pass()
