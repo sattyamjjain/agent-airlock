@@ -266,8 +266,14 @@ like every other ([why](../decisions/2026-12-20-logs-created-owner-only.md)).
 
 A line handler between an MCP client and a stdio server it starts, after the stdio
 command guard, with `Popen(shell=False)`. Lines are parsed strictly and re-serialised, so
-the server reads exactly what was checked. Batches are refused. A `tools/call` is decided
-against the `inputSchema` the server listed; a tool no listing showed is refused. Tool
+the server reads exactly what was checked. Batches are refused. A key that spells a member
+the MCP schema defines in another case (`Name` for `name`, compared with `str.casefold()`,
+as Go's `encoding/json` matches keys) is refused in both directions: in the message, its
+`params` and `result`, each listed tool, each resource content and the MCP Apps `_meta.ui`
+and its `csp` ([why `_meta.ui`](../decisions/2026-12-24-meta-ui-members-in-one-spelling.md)).
+The rest of `_meta`, `arguments`, `structuredContent` and JSON Schemas stay open. A
+`tools/call` is decided against the `inputSchema` the server listed; a tool no listing
+showed is refused. Tool
 definitions are pinned on first listing (`--pins tofu`). Every string of a server's
 answers is masked, bar the listed tools, the listing's cursor and the handshake's
 `protocolVersion` and `capabilities`; an answer it cannot read is withheld, and a client
@@ -308,7 +314,7 @@ refused for `/etc/passwd`. It never falls back to unchecked input. The server mo
   by hand ([why](../decisions/2026-12-06-agentgateway-protobuf-by-hand.md)). Loopback or
   Unix socket only. Set `grpc.so_reuseport` to 0, since grpcio turns it on by default.
   agentgateway prefixes merged tool names as `<target>_<tool>`, so schemas are cached
-  under both names.
+  under both names. It refuses a member spelled in another case, as `airlock run` does.
 - **AuthZEN 1.0**: `decision` is true only for an unchanged allow (or a changed one the
   PEP says it applies); "ask" is false; the verdict and changed arguments ride in
   `context.airlock`.

@@ -59,7 +59,9 @@ and the traps.
   ([why](../decisions/2026-12-21-patch-from-a-release-branch.md)). A patch carrying a
   private fix opens no PR: its release commit is pushed to the branch and tagged, and the
   `chore(release)` PR into `main`, the advisories and their docs follow once PyPI serves it
-  ([why](../decisions/2026-12-22-private-patch-on-the-release-branch.md)).
+  ([why](../decisions/2026-12-22-private-patch-on-the-release-branch.md)). Once an advisory
+  is published, the `docs` job's `check_security_advisories.py` fails every PR until
+  `SECURITY.md` lists it, so its row and `vex/` file go in the release PR or one before it.
 - **One PR and one release per completeness phase**; a phase too large to review splits
   into two or three PRs that ship as one release
   ([why](../decisions/2026-12-06-one-pr-one-release-per-phase.md)). Red-team fixes ship as

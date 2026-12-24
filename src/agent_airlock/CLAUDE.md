@@ -248,7 +248,8 @@ src/agent_airlock/
 │                  is created only when read; `warm()` (0.18.1) runs the startup-hook walk now, and
 │                  `airlock serve` calls it before it prints "listening", so no call pays it),
 │                  schema.py (wire models),
-│                  wire.py (strict JSON, log redirection), server.py (airlock serve),
+│                  wire.py (strict JSON, log redirection; 1.3.12: the MCP member lists and
+│                  `misspelled_member`, a member key in another case), server.py (airlock serve),
 │                  standards.py (0.16.0: AuthZEN 1.0 evaluation(s) + metadata and the OWASP
 │                  ACS v0.1.0 guardian at /v1/acs, run by `standards_engine`, the
 │                  `without_deferral()` sibling: an escalation is refused, not ask),
@@ -334,7 +335,7 @@ src/agent_airlock/
 ├── mcp_spec/    per-CVE / per-spec-revision MCP guards — largest subpackage, own CLAUDE.md
 ├── mcp/         FastMCP integration (MCPAirlock, secure_tool, create_secure_mcp_server,
 │                whose `pin_guard` checks the server's own tools at startup and on every
-│                tools/list and tools/call; `MCPAirlock(tool_origin=)` sets the call's
+│                tools/list and tools/call, a call at the version it names (1.3.12); `MCPAirlock(tool_origin=)` sets the call's
 │                attribution origin, 0.12.0) —
 │                a refusal raises FastMCP's ToolError (error result whatever the return
 │                type); plus cimd.py — pinned CIMD trust anchor, denies on drift — and

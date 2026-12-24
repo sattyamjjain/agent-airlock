@@ -11,6 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [1.3.12] - 2026-12-24
+
+A patch release. `airlock run` and `airlock ext-mcp` read the members MCP defines in one
+spelling, and `create_secure_mcp_server(pin_guard=...)` checks the tool definition FastMCP
+will run.
+
+### Fixed
+
+- `airlock run` and `airlock ext-mcp` refuse a message that spells a member MCP defines in another case (`Name` for `name`). `airlock run` holds the server's answers to the same rule, down to the fields of each listed tool.
+- `create_secure_mcp_server(pin_guard=...)` looks a tool up at the version a call names, and an app tool by the hashed name FastMCP gives it, before it checks the pin. A name it cannot look up is refused. FastMCP 3 releases before `fastmcp-slim` 3.4.3 do not show a call's version to middleware, so there each version of the name has to match the pin.
+- `create_secure_mcp_server(pin_guard=...)` refuses a call whose `_meta.fastmcp.version` is empty, null or not a string, which FastMCP itself drops, and checks a tool FastMCP's `ToolInjectionMiddleware` answers with as the tool that runs.
+
 ## [1.3.11] - 2026-12-23
 
 A patch release. The LiteLLM guardrail keeps each MCP call under the caller LiteLLM
