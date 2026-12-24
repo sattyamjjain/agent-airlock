@@ -10,7 +10,9 @@ decided only where every reader reads the same value (:func:`number_problem`): n
 spelled more precisely than its double (``1.0000000000000001``), and past 2^53 a double's
 exact value (``2**60`` and ``1e22``, not ``2**53 + 1`` or ``1e23``). Nor is an object
 whose keys differ only in case (:func:`argument_problem`): a reader that matches keys
-without regard to case (Go's ``encoding/json`` into a struct) reads them as one.
+without regard to case (Go's ``encoding/json`` into a struct) reads them as one. For the
+same reader, a door refuses a key that is a member MCP defines spelled in another case
+(:func:`misspelled_member`, ``"Name"`` for ``"name"``), alone or beside the member.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from collections.abc import Callable, Collection, Mapping
 from decimal import Decimal
 from numbers import Number
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Literal
 
 from pydantic import BaseModel
@@ -38,10 +41,19 @@ from ..policy import SecurityPolicy
 __all__ = [
     "MAX_INPUT_BYTES",
     "MAX_INPUT_DEPTH",
+    "MCP_APPS_CSP_MEMBERS",
+    "MCP_APPS_META_MEMBERS",
+    "MCP_APPS_UI_MEMBERS",
+    "MCP_MESSAGE_MEMBERS",
+    "MCP_PARAMS_MEMBERS",
+    "MCP_RESOURCE_CONTENTS_MEMBERS",
+    "MCP_RESULT_MEMBERS",
+    "MCP_TOOL_MEMBERS",
     "ArgumentProblem",
     "DoorInputError",
     "NumberReading",
     "argument_problem",
+    "misspelled_member",
     "number_problem",
     "logs_to_file",
     "logs_to_stderr",
@@ -308,6 +320,95 @@ def _key_problem(item: Mapping[Any, Any]) -> ArgumentProblem | None:
         if spelled in folded:
             return ("keys", _CASE_VARIANT_KEYS)
         folded.add(spelled)
+    return None
+
+
+def _members(*names: str) -> Mapping[str, str]:
+    """``names`` keyed by their ``str.casefold()`` spelling, for :func:`misspelled_member`."""
+    return MappingProxyType({name.casefold(): name for name in names})
+
+
+# The members MCP defines, by the object that holds them: the union over every revision of
+# the schema and over both directions (client to server and server to client: requests,
+# notifications and results). Read from schema/<revision>/schema.json, checked against
+# schema.ts beside it, for 2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25, 2026-07-28 and
+# the draft, at https://github.com/modelcontextprotocol/specification/tree/main/schema
+# (commit fb2bcf7e, 2026-12-22); e.g. 2025-11-25:
+# https://raw.githubusercontent.com/modelcontextprotocol/specification/main/schema/2025-11-25/schema.ts
+# A door reads every message alike, whatever its method or protocol version, so each list
+# is the union. A new revision's members join the union; none ever leaves it.
+
+#: ``JSONRPCRequest``, ``JSONRPCNotification``, ``JSONRPCResultResponse`` and
+#: ``JSONRPCErrorResponse`` (``JSONRPCResponse`` and ``JSONRPCError`` before 2025-11-25).
+MCP_MESSAGE_MEMBERS = _members("jsonrpc", "id", "method", "params", "result", "error")
+#: Every request's and notification's ``params`` (``*RequestParams``,
+#: ``*NotificationParams``, ``PaginatedRequestParams``, ``TaskAugmentedRequestParams``, and
+#: the inline ``params`` of the revisions before 2025-11-25).
+MCP_PARAMS_MEMBERS = _members(
+    "_meta", "argument", "arguments", "capabilities", "clientInfo", "context", "createdAt",
+    "cursor", "data", "elicitationId", "includeContext", "inputResponses", "lastUpdatedAt",
+    "level", "logger", "maxTokens", "message", "messages", "metadata", "mode",
+    "modelPreferences", "name", "notifications", "pollInterval", "progress", "progressToken",
+    "protocolVersion", "reason", "ref", "requestId", "requestState", "requestedSchema",
+    "status", "statusMessage", "stopSequences", "systemPrompt", "task", "taskId",
+    "temperature", "toolChoice", "tools", "total", "ttl", "uri", "url",
+)  # fmt: skip
+#: Every result (``Result``, ``*Result``, ``ClientResult``, ``ServerResult``; the task
+#: results of 2025-11-25 carry ``Task``'s members).
+MCP_RESULT_MEMBERS = _members(
+    "_meta", "action", "cacheScope", "capabilities", "completion", "content", "contents",
+    "createdAt", "description", "inputRequests", "instructions", "isError", "lastUpdatedAt",
+    "messages", "model", "nextCursor", "pollInterval", "prompts", "protocolVersion",
+    "requestState", "resourceTemplates", "resources", "resultType", "role", "roots",
+    "serverInfo", "status", "statusMessage", "stopReason", "structuredContent",
+    "supportedVersions", "task", "taskId", "tasks", "tools", "ttl", "ttlMs",
+)  # fmt: skip
+#: ``Tool``, as a ``tools/list`` result lists it.
+MCP_TOOL_MEMBERS = _members(
+    "_meta", "annotations", "description", "execution", "icons", "inputSchema", "name",
+    "outputSchema", "title",
+)  # fmt: skip
+#: ``TextResourceContents`` and ``BlobResourceContents``, the items of a
+#: ``resources/read`` result's ``contents``.
+MCP_RESOURCE_CONTENTS_MEMBERS = _members("_meta", "blob", "mimeType", "text", "uri")
+
+# MCP Apps (extension io.modelcontextprotocol/ui, revision 2026-01-26), the members a host
+# decides a UI on: specification/2026-01-26/apps.mdx and src/spec.types.ts at
+# https://github.com/modelcontextprotocol/ext-apps (read 2026-12-24). The rest of ``_meta``
+# stays open, and so does ``permissions``, which a door decides nothing on.
+
+#: The key MCP Apps puts in a tool's or a resource's ``_meta``.
+MCP_APPS_META_MEMBERS = _members("ui")
+#: ``McpUiToolMeta`` and ``McpUiResourceMeta`` (``UIResourceMeta``) together.
+MCP_APPS_UI_MEMBERS = _members(
+    "availableDisplayModes", "csp", "domain", "entrypoints", "permissions",
+    "preferredDisplayMode", "prefersBorder", "resourceUri", "visibility",
+)  # fmt: skip
+#: ``McpUiResourceCsp``.
+MCP_APPS_CSP_MEMBERS = _members(
+    "baseUriDomains", "connectDomains", "frameDomains", "resourceDomains"
+)
+
+
+def misspelled_member(item: Any, members: Mapping[str, str]) -> tuple[str, str] | None:
+    """The first key of ``item`` that is one of ``members`` (a ``MCP_*_MEMBERS`` map) spelled
+    in another case, equal to it under ``str.casefold()`` but not as written, with the
+    member it reads as; None when there is none or ``item`` is not an object.
+
+    Go's ``encoding/json`` reads such a key into the member's struct field (``"Name"`` as
+    ``"name"``, and ``"param\\u017f"`` as ``"params"``: it folds U+017F to ``s`` and U+212A
+    to ``k``), the last one written winning, so a door that read the member by its exact
+    key and a server or client behind it would read different values. A lone such key
+    counts as well as one beside the member: without the member, the door reads nothing
+    where that reader reads the key. Only ``item``'s own keys are read: what a member holds
+    is the caller's to read."""
+    if not isinstance(item, Mapping):
+        return None
+    for key in item:
+        if isinstance(key, str):
+            member = members.get(key.casefold())
+            if member is not None and member != key:
+                return key, member
     return None
 
 

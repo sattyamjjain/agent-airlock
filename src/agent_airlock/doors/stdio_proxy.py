@@ -33,6 +33,11 @@ language: it reads the messages.
   integer, or is still in flight, is refused: a reply could not be matched to it. A
   request without an id is dropped unless its method is a ``notifications/`` one: MCP's
   clients send nothing else without one, and no refusal could be answered to it.
+* **Member names.** A line in either direction that holds a key that is a member MCP
+  defines spelled in another case (``"Method"``, or ``"Name"`` beside ``"name"`` in
+  ``params``) is refused as a line that does not parse: a reader that matches keys
+  without regard to case (Go's ``encoding/json``) would read it as the member the proxy
+  checked under its own spelling, or never saw (:func:`_misspelled` says where it looks).
 * A failure inside the proxy refuses the message it was handling and answers its id; it
   never ends the session.
 
@@ -60,7 +65,19 @@ from .._nesting import nesting_exceeds
 from ..audit import AuditLogger
 from ..self_heal import refusal_text
 from .engine import DecisionEngine
-from .wire import DoorInputError, strict_loads
+from .wire import (
+    MCP_APPS_CSP_MEMBERS,
+    MCP_APPS_META_MEMBERS,
+    MCP_APPS_UI_MEMBERS,
+    MCP_MESSAGE_MEMBERS,
+    MCP_PARAMS_MEMBERS,
+    MCP_RESOURCE_CONTENTS_MEMBERS,
+    MCP_RESULT_MEMBERS,
+    MCP_TOOL_MEMBERS,
+    DoorInputError,
+    misspelled_member,
+    strict_loads,
+)
 
 logger = structlog.get_logger("agent-airlock.doors.stdio_proxy")
 
@@ -85,7 +102,17 @@ MAX_TOOL_NAME = 256
 
 
 class _Unreadable(ValueError):
-    """A line that is not one strictly-parsed JSON-RPC object."""
+    """A line that is not one strictly-parsed JSON-RPC object, or that holds a member MCP
+    defines spelled in another case."""
+
+
+class _Misspelled(_Unreadable):
+    """A line that parsed but holds a member MCP defines spelled in another case:
+    ``message`` is what it parsed to, so the refusal can be audited under its tool."""
+
+    def __init__(self, text: str, message: Mapping[str, Any]) -> None:
+        super().__init__(text)
+        self.message = message
 
 
 def _parse(line: bytes) -> dict[str, Any]:
@@ -108,7 +135,64 @@ def _parse(line: bytes) -> dict[str, Any]:
         raise _Unreadable("not a JSON-RPC object")
     if nesting_exceeds(value, MAX_DEPTH):
         raise _Unreadable(f"nested more than {MAX_DEPTH} levels deep")
+    misspelled = _misspelled(value)
+    if misspelled is not None:
+        raise _Misspelled(f"unreadable: {misspelled}", value)
     return value
+
+
+def _misspelled(message: Mapping[str, Any]) -> str | None:
+    """Where ``message`` holds a member MCP defines spelled in another case
+    (:func:`.wire.misspelled_member`), or None. Read whatever the method and direction: the
+    message, its ``params`` and ``result``, each tool a result lists, and each item of a
+    result's ``contents`` (a ``ui://`` read is decided on its items' ``uri``, ``mimeType``
+    and ``_meta``). Not read: what MCP leaves open (``_meta``'s keys,
+    ``arguments``, ``structuredContent``, a JSON Schema), nor an object the proxy decides
+    nothing on: an error's members (masked whatever their spelling), a tool's
+    ``annotations`` (its pin digests the object whole), ``capabilities``, ``clientInfo``
+    and ``serverInfo`` (passed as sent). In a tool's or a contents item's ``_meta`` only
+    MCP Apps' ``ui`` is read, with its members and its ``csp``'s (a UI is decided on them);
+    the rest of ``_meta``, and ``ui.permissions``, stay open."""
+    result = message.get("result")
+    parts: list[tuple[str, Any, Mapping[str, str]]] = [
+        ("the message", message, MCP_MESSAGE_MEMBERS),
+        ("its params", message.get("params"), MCP_PARAMS_MEMBERS),
+        ("its result", result, MCP_RESULT_MEMBERS),
+    ]
+    if isinstance(result, Mapping):
+        for member, where, owner, members in (
+            ("tools", "a listed tool", "a listed tool's", MCP_TOOL_MEMBERS),
+            (
+                "contents",
+                "a resource's contents",
+                "a contents item's",
+                MCP_RESOURCE_CONTENTS_MEMBERS,
+            ),
+        ):
+            items = result.get(member)
+            if isinstance(items, list):
+                for item in items:
+                    parts.append((where, item, members))
+                    parts.extend(_ui_parts(owner, item))
+    for where, item, members in parts:
+        found = misspelled_member(item, members)
+        if found is not None:
+            key, name = found
+            return f"{key!r} in {where} is MCP's {name!r} spelled in another case"
+    return None
+
+
+def _ui_parts(owner: str, item: Any) -> list[tuple[str, Any, Mapping[str, str]]]:
+    """The MCP Apps objects of a listed tool or a contents item for :func:`_misspelled`:
+    its ``_meta`` (read for ``ui`` alone), ``_meta.ui`` and ``_meta.ui.csp``."""
+    meta = item.get("_meta") if isinstance(item, Mapping) else None
+    ui = meta.get("ui") if isinstance(meta, Mapping) else None
+    csp = ui.get("csp") if isinstance(ui, Mapping) else None
+    return [
+        (f"{owner} _meta", meta, MCP_APPS_META_MEMBERS),
+        (f"{owner} _meta.ui", ui, MCP_APPS_UI_MEMBERS),
+        (f"{owner} _meta.ui.csp", csp, MCP_APPS_CSP_MEMBERS),
+    ]
 
 
 def _line(message: Mapping[str, Any]) -> bytes:
@@ -209,7 +293,9 @@ def _shape(raw: bytes) -> tuple[str, Any]:
     it, else from its first bytes: ``"request"``, ``"notification"``, ``"answer"`` or
     ``"unknown"``, with its id when it has one MCP allows (an unknown line's too). Ids are
     counted separately in each direction, so where a refusal goes depends on which one the
-    line is."""
+    line is. Its members are read under ``str.casefold()``, as a refused line spelling one
+    in another case (``"Method"``) is read by the peer it was meant for; the id only as
+    ``"id"``."""
     try:
         value: Any = json.loads(raw.decode("utf-8", "replace"), parse_int=_lenient_int)
     except (ValueError, RecursionError):
@@ -219,9 +305,10 @@ def _shape(raw: bytes) -> tuple[str, Any]:
             return "unknown", None
         found, keys = value.get("id"), frozenset(value)
     request_id = found if _id_key(found) is not None else None
-    if "method" in keys:
-        return ("request" if "id" in keys else "notification"), request_id
-    if "result" in keys or "error" in keys:
+    folded = {key.casefold() for key in keys if isinstance(key, str)}
+    if "method" in folded:
+        return ("request" if "id" in folded else "notification"), request_id
+    if "result" in folded or "error" in folded:
         return "answer", request_id
     return "unknown", request_id
 
@@ -407,11 +494,29 @@ class StdioProxy:
             message = _parse(raw)
         except _Unreadable as exc:
             logger.warning("mcp_run_client_line_refused", reason=str(exc))
+            if isinstance(exc, _Misspelled):
+                self._refuse_misspelled(exc)
             return _client_refusal(raw, f"airlock: the message is {exc}")
         try:
             return self._from_client(message)
         except Exception as exc:  # noqa: BLE001 - a failure refuses this message, never the session
             return [], self._failed(message, exc, _FROM_CLIENT)
+
+    def _refuse_misspelled(self, exc: _Misspelled) -> None:
+        """Audit a client line refused for a member spelled in another case: a
+        ``tools/call`` (its method read under ``str.casefold()``) as a call the proxy
+        refused, under the tool its ``params`` name, so the run's ``RunGuard`` counts it;
+        any other line under ``<message>``. Never raises."""
+        message = exc.message
+        text = f"AIRLOCK_BLOCK: the message is {exc}, so it was refused"
+        methods = [v for k, v in message.items() if isinstance(k, str) and k.casefold() == "method"]
+        if "tools/call" not in methods:
+            self._audit("<message>", text, "member_spelling")
+            return
+        params = message.get("params")
+        named = params.get("name") if isinstance(params, Mapping) else None
+        tool = named[:MAX_TOOL_NAME] if isinstance(named, str) and named else "<tool>"
+        self._refuse_call(tool, text, "member_spelling")
 
     def _from_client(self, message: dict[str, Any]) -> tuple[list[bytes], list[bytes]]:
         method = message.get("method")
@@ -523,7 +628,7 @@ class StdioProxy:
         try:
             message = _parse(raw)
         except _Unreadable as exc:
-            return self._dropped(_answer_id(raw), str(exc))
+            return self._dropped(_answer_id(raw), str(exc), audit=isinstance(exc, _Misspelled))
         try:
             return self._from_server(message)
         except Exception as exc:  # noqa: BLE001 - a failure withholds this message only
@@ -533,11 +638,29 @@ class StdioProxy:
         """A server line over the size limit was dropped: answer its request if named."""
         return self._dropped(_answer_id(head), f"over {MAX_LINE_BYTES} bytes")
 
-    def _dropped(self, request_id: Any, why: str) -> list[bytes]:
+    def _dropped(self, request_id: Any, why: str, *, audit: bool = False) -> list[bytes]:
+        """A server line the proxy will not pass on: the request it answers, if any, is
+        answered. With ``audit``, one record is written whatever the line was (an answer to
+        a call is audited by :meth:`_answered_for` already)."""
         key = _id_key(request_id)
         with self._lock:
             entry = self._pending.pop(key, None) if key else None
         logger.error("mcp_run_server_line_dropped", reason=why, answered=entry is not None)
+        if audit and (entry is None or entry[0] != _CALL):
+            if entry is None:
+                tool = "<server message>"
+            elif entry[0] == _LIST:
+                tool = "<tools/list>"
+            elif entry[0] == _UI:
+                tool = "<resources/read>"
+            else:
+                tool = f"mcp:{entry[1] or 'answer'}"
+            self._audit(
+                tool,
+                f"AIRLOCK_BLOCK: the server's message was {why}, so it was withheld",
+                "member_spelling",
+                block_reason="output_unreadable",
+            )
         if entry is None:
             return []
         return self._answered_for(entry, why)
