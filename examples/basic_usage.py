@@ -50,11 +50,10 @@ def delete_record(table: str, record_id: int) -> dict:
     return {"deleted": True, "table": table, "id": record_id}
 
 
-# Example 4: Sandbox mode (placeholder - full implementation in Phase 2)
+# Example 4: Sandbox mode
 @Airlock(sandbox=True)
 def run_code(code: str) -> str:
     """Execute code in a sandbox."""
-    # In Phase 2, this will run in E2B MicroVM
     return f"Would execute: {code}"
 
 
@@ -86,11 +85,9 @@ def main() -> None:
 
     # Test 2: Ghost argument stripping
     print("\n2. Ghost argument stripping (force=True is stripped):")
-    result = read_file.__wrapped__(  # Access underlying for demo
-        filename="README.md",
-        encoding="utf-8",
-    )
-    print("   (In real usage, extra 'force=True' would be silently stripped)")
+    result = calculate(x=10, y=5, force=True)  # type: ignore
+    print(f"   Result: {result}")
+    print("   The call still returned, so force was stripped before calculate ran.")
 
     # Test 3: Type validation failure
     print("\n3. Type validation failure (string instead of int):")
