@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agent-airlock"
-version = "1.3.11"
+version = "1.3.12"
 description = "Checks every AI agent tool call before it runs: strict argument validation, policy, and path, URL and shell checks, with a fix hint the model can retry against. In-process for Python tools, and the same decision in front of Claude Code, Codex and other coding agents, MCP servers and gateways. Pydantic-only core."
 readme = "README.md"
 license = "Apache-2.0"

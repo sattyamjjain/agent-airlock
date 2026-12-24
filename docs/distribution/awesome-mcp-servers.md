@@ -17,4 +17,4 @@ The right home in the punkpeye family is
 `## Libraries`: see [`awesome-mcp-devtools.md`](awesome-mcp-devtools.md).
 
 If a test count is ever needed for a list in this family, use the README TEST-BADGE value at
-submission time (v1.3.11 = 31,359).
+submission time (v1.3.12 = 31,452).
