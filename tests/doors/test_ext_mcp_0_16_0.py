@@ -9,6 +9,7 @@ server and client.
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -177,6 +178,7 @@ class TestTheServer:
                 assert "error" in decode_result(check(_call("wipe", {}), timeout=10))
         finally:
             server.stop(0)
+            shutil.rmtree(socket_dir, ignore_errors=True)
 
 
 class TestTheCommand:
@@ -294,6 +296,7 @@ class TestAfterReview:
             assert port == 0 and stat.S_IMODE(os.stat(path).st_mode) == 0o600
         finally:
             server.stop(0)
+            shutil.rmtree(path.parent, ignore_errors=True)
 
     def test_an_address_that_cannot_be_bound_raises(self, tmp_path: Path) -> None:
         pytest.importorskip("grpc")

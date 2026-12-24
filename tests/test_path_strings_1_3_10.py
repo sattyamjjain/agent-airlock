@@ -194,8 +194,11 @@ class TestTheLookup:
                 raise UnicodeEncodeError("utf-8", "x", 0, 1, "surrogates not allowed")
             raise error(path)
 
-        monkeypatch.setattr(os, "lstat", lstat)
-        assert names_a_local_entry("zz://a") is found
+        # Undone in the test: an autouse fixture set monkeypatch up before tmp_path, whose
+        # removal of a passed test's folder calls lstat with dir_fd.
+        with monkeypatch.context() as patched:
+            patched.setattr(os, "lstat", lstat)
+            assert names_a_local_entry("zz://a") is found
 
     def test_a_name_too_long_for_any_file_system(
         self, ws: Path, monkeypatch: pytest.MonkeyPatch
@@ -215,10 +218,11 @@ class TestTheLookup:
                 raise OSError(errno.ENAMETOOLONG, "File name too long", path)
             return real(path)
 
-        monkeypatch.setattr(os, "lstat", lstat)
-        with reading_under(str(ws)):
-            assert names_a_local_entry("zz://a") is True
-            assert names_a_local_entry(sentence + "//x.io/a") is False
+        with monkeypatch.context() as patched:  # undone before tmp_path's removal
+            patched.setattr(os, "lstat", lstat)
+            with reading_under(str(ws)):
+                assert names_a_local_entry("zz://a") is True
+                assert names_a_local_entry(sentence + "//x.io/a") is False
 
     def test_a_directory_or_a_link_only(self, ws: Path) -> None:
         (ws / "ff:").write_text("")

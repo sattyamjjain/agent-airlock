@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import errno
 import os
+import shutil
 import stat
 import sys
 import time
@@ -185,20 +186,25 @@ class TestALinkPastTheLimit:
     (review round 2: a name longer than ``NAME_MAX`` in bytes was kept as text)."""
 
     @pytest.fixture(params=["L" * 60, "\u00e9" * 255], ids=["ascii", "two_byte"])
-    def deep(self, tmp_path: Path, request: pytest.FixtureRequest) -> Path:
+    def deep(self, tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[Path]:
         base = tmp_path.resolve()
         outside = base / "outside" / ".ssh"
         (outside / "sub").mkdir(parents=True)
         (outside / "config").write_text("OUTSIDE_SSH")
         root = base / "root"
         root.mkdir()
-        link = _deep_link(root, outside, request.param)
         try:
-            with open(link) as opened:
-                assert opened.read() == "OUTSIDE_SSH"
-        except OSError as exc:  # pragma: no cover - a kernel that does not follow it
-            pytest.skip(f"the kernel does not open it: {errno.errorcode.get(exc.errno or 0)}")
-        return link
+            link = _deep_link(root, outside, request.param)
+            try:
+                with open(link) as opened:
+                    assert opened.read() == "OUTSIDE_SSH"
+            except OSError as exc:  # pragma: no cover - a kernel that does not follow it
+                pytest.skip(f"the kernel does not open it: {errno.errorcode.get(exc.errno or 0)}")
+            yield link
+        finally:
+            # A failed test keeps its tmp_path; this tree is past the path limit and its
+            # two_byte link is past the Finder's name limit, so it goes either way.
+            shutil.rmtree(root, ignore_errors=True)
 
     def test_validate_path(self, deep: Path) -> None:
         root = deep.parent

@@ -63,6 +63,18 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
   runs an example or script in a subprocess must pass `cwd=tmp_path` (or set
   `AIRLOCK_AUDIT_LOG_PATH` for the child) itself, or the child writes its audit log into the
   checkout. The same variable keeps an ad-hoc snippet's log out of the checkout.
+- **A passed test's `tmp_path` is removed at its teardown** (`tmp_path_retention_policy =
+  "failed"`); a failed test keeps its folder, and `conftest.py`'s `pytest_sessionfinish` runs
+  the base folder through `tests/_leftovers.py` (`tests/test_leftovers.py`), which unlinks
+  FIFOs, sockets and devices, gives locked folders back to their owner, renames a name past
+  the Finder's 255 decomposed units and removes paths near `PATH_MAX`, so a kept folder can
+  go to the Trash. An autouse fixture sets `monkeypatch` up before `tmp_path`, so a patch
+  stays in place while that removal runs: a test that replaces an `os` function the removal
+  calls (`lstat`, `open`, `rmdir`, `unlink`, `scandir`) with a stub that takes no `dir_fd`
+  scopes it with `monkeypatch.context()`, or CI reports a teardown error. A fixture that
+  builds a tree past the limits removes it itself (`TestALinkPastTheLimit.deep`), and a
+  socket folder made outside `tmp_path` (`tempfile.mkdtemp(dir="/tmp")`, for macOS's
+  socket-path cap) is removed in the test's `finally`.
 - **structlog's global config is restored after every test.** The autouse
   `_structlog_config_does_not_leak` fixture in `tests/conftest.py` snapshots
   `structlog.get_config()` and restores it, because the scan-tools, trace, corpus-bench and
