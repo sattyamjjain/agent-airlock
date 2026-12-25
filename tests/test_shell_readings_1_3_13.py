@@ -3050,3 +3050,91 @@ class TestTheThirdReviewsReadings:
     )
     def test_more_arrays_bash_cannot_read_are_refused(self, line: str) -> None:
         _refused(f"nix-shell --command {_bash_quoted(line)}", _BARE)
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "ls | parallel --fast -q echo {}",
+            "ls | parallel --fast -q touch {}",
+            "ls | parallel -j2 --fast -q echo {}",
+            "ls | parallel -q --fast echo {}",
+            "ls | parallel -q -k --fast echo {}",
+            "ls | parallel --FAST -q echo {}",
+            "ls | parallel --fast --quote echo {}",
+            "ls | sem --fast -q echo {}",
+        ],
+    )
+    def test_fast_puts_the_input_in_unquoted_under_quote(self, command: str) -> None:
+        _refused(command, _IN_TEXT)
+
+    @pytest.mark.parametrize(
+        "command", ["ls | parallel --fast echo {}", "ls | parallel -q echo {}"]
+    )
+    def test_fast_or_quote_alone_keeps_its_verdict(self, command: str) -> None:
+        _allowed(command)
+
+    @pytest.mark.parametrize(
+        "template",
+        [
+            'export F={}; exec bash -c "let x=F"',
+            'export F={}; command bash -c "let x=F"',
+            'export F={}; exec -a x bash -c "let x=F"',
+            'export F={}; exec env bash -c "let x=F"',
+            'export F={}; exec sh -c "let x=F"',
+            'export F={}; exec bash -c "(( F ))"',
+            'export F={}; exec bash -c "[[ F -eq 1 ]]"',
+            'export F={}; exec zsh -c "(( F ))"',
+            'export F={}; builtin exec bash -c "let x=F"',
+            'export F={}; command exec bash -c "let x=F"',
+            'export F={}; exec -- bash -c "let x=F"',
+            'F={}; export F; exec bash -c "let x=F"',
+            'F={} exec bash -c "let x=F"',
+        ],
+    )
+    def test_an_exported_value_reaches_the_shell_exec_runs(self, template: str) -> None:
+        _refused(f"ls | parallel '{template}'", _GIVEN_AGAIN)
+
+    @pytest.mark.parametrize(
+        "template",
+        [
+            "command alias export=eval\nexport F={}",
+            "command alias export=eval; export F={}",
+            "builtin alias export=eval; export F={}",
+            "eval 'alias export=eval'; export F={}",
+            "enable -n export; export F={}",
+            "x=alias; $x export=eval\nexport F={}",
+            "$A export=eval\nexport F={}",
+            "x=ali; ${x}as export=eval\nexport F={}",
+            "a\\lias export=eval\nexport F={}",
+            "disable export; export F={}",
+            "shopt -s expand_aliases; export F={}",
+        ],
+    )
+    def test_export_that_may_not_be_the_builtin_is_refused(self, template: str) -> None:
+        quoted = "'" + template.replace("'", "'\\''") + "'"
+        _refused(f"ls | parallel {quoted}", _SETS_NAMED)
+
+    def test_an_alias_table_entry_is_refused(self) -> None:
+        _refused("ls | parallel 'BASH_ALIASES[export]=eval; export F={}'", "BASH_ALIASES")
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "ls | parallel 'export F={}; ./configure --enable-x'",
+            "pipenv run -v pytest -pno:cacheprovider",
+            "pipenv run --verbose python -Wignore::DeprecationWarning x.py",
+            "bundle exec --verbose rspec -rspec_helper",
+            "xcrun -f clang",
+            "xcrun --find clang",
+            "xcrun -f bash -c 'rm /tmp/x'",
+            "xcrun -kf bash -c 'rm /tmp/x'",
+        ],
+    )
+    def test_the_lines_the_review_named_keep_their_verdict(self, command: str) -> None:
+        _allowed(command)
+
+    @pytest.mark.parametrize(
+        "command", ["xcrun -zf bash -c 'rm /tmp/x'", "xcrun --zz -f bash -c 'rm /tmp/x'"]
+    )
+    def test_an_idle_option_in_one_reading_hides_no_program(self, command: str) -> None:
+        assert NO_RM.decide(command).verdict == "deny", command

@@ -11743,19 +11743,20 @@ def _short_step(starter: _Starter, args: list[str], index: int) -> list[_OptionS
             return [*steps, ([*found, (letter, rest)], index + 1)]
         if letter not in known and (letter not in starter.numbers or _has_digit(rest)):
             unknown += 1
-            if unknown > _MAX_UNKNOWN_LETTERS:
-                raise _Unanalyzable("its options hold more letters than the check follows")
             steps.append(([*found, (letter, rest)], index + 1))
             if letter not in starter.numbers:
                 steps.append(([*found, (letter, following)], index + 2))
-            if not rest:
+            if not rest or unknown >= _MAX_UNKNOWN_LETTERS:
                 return steps
         found.append((letter, ""))
     return [*steps, (found, index + 1)]
 
 
-#: (1.3.13) The letters a starter does not know that one option cluster may hold: each is
-#: read three ways, the cluster going on after it (:func:`_short_step`).
+#: (1.3.13) The letters a starter does not know that one option cluster is read past: each
+#: is read three ways, the cluster going on after it (:func:`_short_step`). The last one is
+#: read as 1.3.11 read the first, taking the rest of the word or the next word, and the
+#: cluster ends there: refusing past it refused ``pipenv run -v pytest -pno:cacheprovider``,
+#: where ``-v pytest`` read as an option and its value made pytest's word a cluster.
 _MAX_UNKNOWN_LETTERS = 8
 
 
@@ -11789,32 +11790,45 @@ def _number_step(
 
 
 def _starter_options(
-    starter: _Starter, args: list[str], *, whole: bool = True
+    starter: _Starter,
+    args: list[str],
+    *,
+    whole: bool = True,
+    active: set[int] | None = None,
 ) -> tuple[set[int], list[tuple[str, str]]]:
     """Each place in ``args`` where the program may start, past the options and the
     starter's operands, and every option read before one (1.3.11). An option the starter
     does not know is read both ways (:func:`_starter_step`), so a start may have several
     places; options may follow its operands (lxc's ``exec c --cwd D -- cmd``). A known
     option written last with no value is refused (1.3.13) unless ``args`` are only the
-    words before one place (``whole`` False), where a reading may cut off its value."""
+    words before one place (``whole`` False), where a reading may cut off its value.
+    ``active`` (1.3.13) collects the places some reading reaches with no ``idle`` option
+    before them: in ``xcrun -zf bash -c LINE`` only the reading of ``-z`` as a flag gives
+    ``-f``, and the one where ``-z`` takes ``f`` runs bash."""
     starts: set[int] = set()
     options: list[tuple[str, str]] = []
-    seen: set[tuple[int, int]] = set()
-    todo = [(0, 0)]
+    seen: set[tuple[int, int, bool]] = set()
+    todo = [(0, 0, False)]
+
+    def start(place: int, idle: bool) -> None:
+        starts.add(place)
+        if active is not None and not idle:
+            active.add(place)
+
     while todo:
-        index, operands = todo.pop()
-        if (index, operands) in seen or index > len(args):
+        index, operands, idle = todo.pop()
+        if (index, operands, idle) in seen or index > len(args):
             continue
-        seen.add((index, operands))
+        seen.add((index, operands, idle))
         word = args[index] if index < len(args) else None
         if word == "--":
-            starts.add(index + 1 + max(starter.operands - operands, 0))
+            start(index + 1 + max(starter.operands - operands, 0), idle)
             continue
         if word is None or word == "-" or not word.startswith("-"):
             if word is not None and operands < starter.operands:
-                todo.append((index + 1, operands + 1))
+                todo.append((index + 1, operands + 1, idle))
             else:
-                starts.add(index)
+                start(index, idle)
             continue
         steps = _starter_step(starter, args, index)
         if not steps and whole:
@@ -11823,7 +11837,8 @@ def _starter_options(
             raise _Unanalyzable(f"its {word.partition('=')[0]} has no value")
         for given, after in steps:
             options += given
-            todo.append((after, operands))
+            stops = idle or any(name in starter.idle for name, _ in given)
+            todo.append((after, operands, stops))
     return starts, options
 
 
@@ -12335,18 +12350,20 @@ def _starter_reading(
     names, and each line an option gives, the options ``before`` the subcommand counted
     too. A line run by a ``--script-shell`` the policy does not know as a shell is
     refused."""
-    starts, options = _starter_options(starter, args)
+    active: set[int] = set()
+    starts, options = _starter_options(starter, args, active=active)
     _within_starts(name, len(starts))
-    options += _options_before(starter, before)
+    earlier = _options_before(starter, before)
+    options += earlier
     names = {option for option, _ in options}
     found: list[Inner] = [value for option, value in options if option in starter.lines]
     shells = [value for option, value in options if option == "--script-shell"]
     if found and any(not _is_shell(_program(v)) for v in shells):  # a `$` value: no shell
         raise _Unanalyzable(f"{_label(name)} runs its line with a program it does not know")
-    if names & starter.idle:
+    if {option for option, _ in earlier} & starter.idle:
         return found
     places = [value for option, value in options if option in starter.directory and value]
-    for start in sorted(starts):
+    for start in sorted(active):  # (1.3.13) the places a reading with no idle option reaches
         rest = args[start:]
         if not rest:
             continue
@@ -12958,9 +12975,14 @@ def _parallel_with_input(
     """The lines parallel runs for its command ``words`` (1.3.13): its input put at each
     replacement string as ``put`` (:data:`_PARALLEL_INPUT`), and appended when the line may
     have none; with ``-q`` / ``--quote`` also as the words it quotes one by one. A
-    replacement string inside a quoted word puts the input in shell text there: refused."""
+    replacement string inside a quoted word puts the input in shell text there: refused,
+    and so (1.3.13) is any input ``--fast`` puts in under ``-q``. As parallel 20261122's
+    source reads, its fast path quotes a replacement only when ``-q`` is off
+    (``$quote_replace and not $quoting``) and has no pass that quotes the whole command, so
+    under ``-q`` the input goes into the shell's text as it is."""
     line = " ".join(words)
     quoting = any(_is_parallel_option(n, o) for n, _ in options for o in ("-q", "--quote"))
+    raw = quoting and any(_is_parallel_option(n, "--fast") for n, _ in options)
     readings: list[Inner] = []
     for pattern, value in _parallel_strings(options, reading.sources, reading.plain):
         if not _parallel_value_in(value, words):
@@ -12971,6 +12993,8 @@ def _parallel_with_input(
     if not _has_parallel_string(words, _parallel_renamed(options)):
         readings += [f"{line} {put}"]
         readings += [[*words, put]] if quoting else []
+    if raw and readings:
+        raise _Unanalyzable("the text a shell runs holds the input find or xargs puts in it")
     return readings
 
 
@@ -13073,18 +13097,66 @@ def _refuse_input_evaluated_again(line: Inner) -> None:
             if named != line:  # `let a[{}]++`
                 _refuse_input_evaluated_again(named)
             return  # the walk of the input as `{}` reads the line
-    shadowed = any(_program(segment[0]) == "alias" for segment in segments if segment)
+    shadowed = _may_rename_builtins(segments)
     shadowed = shadowed or bool(isinstance(line, str) and _Line.scan(line).functions)
     for segment in segments:
         assigned = None if shadowed else _declared_as_assigned(segment)
         if assigned is None:
             _evaluated_again(walk.command, segment, 0, False, False, None)
+            stepped = _past_precommands(segment)
+            if stepped != segment:  # (1.3.13) `exec bash -c`, `command sh -c`: what they run
+                _evaluated_again(walk.command, stepped, 0, False, False, None)
             continue
         try:  # (1.3.13) as the assignments alone; any refusal of theirs stands
             walk.command(assigned, 0, False, False, None)
         except _READER_ERRORS:
             raise _Unanalyzable("it sets a variable a `$` value names") from None
     _evaluated_again(walk._refuse_re_evaluated)
+
+
+def _past_precommands(segment: list[str]) -> list[str]:
+    """``segment`` with its leading assignments kept and the builtin prefixes and keywords
+    after them dropped (1.3.13, :func:`_command_word_first`): ``F="$1" exec bash -c
+    'let x=F'`` and ``command sh -c`` run the shell after them, which reads an exported
+    value as ``bash -c`` does."""
+    index = 0
+    while index < len(segment) - 1 and _is_assignment(segment[index]):
+        index += 1
+    return [*segment[:index], *_command_word_first(segment[index:])]
+
+
+#: (1.3.13) Commands that may give a builtin's name another meaning before it runs: a
+#: builtin turned off (bash's ``enable -n``, zsh's ``disable``), or text or a file the line
+#: does not show, which may define an alias or a function.
+_RENAMING_COMMANDS = frozenset(
+    {"enable", "disable", "unfunction", "eval", "source", ".", "trap", "fc", "emulate"}
+)
+#: (1.3.13) Word starts that define a function by assignment: zsh's ``functions[NAME]=``
+#: and ``functions+=``, and bash's ``BASH_FUNC_NAME%%`` environment entries.
+_FUNCTION_WORDS = ("functions", "bash_func_")
+
+
+def _may_rename_builtins(segments: list[list[str]]) -> bool:
+    """Whether a builtin may not be the builtin in a line of ``segments`` (1.3.13):
+    ``alias`` anywhere in a word (``command alias export=eval``, ``eval 'alias ...'``,
+    bash's ``BASH_ALIASES``, ``shopt -s expand_aliases``), a word that defines a function
+    (:data:`_FUNCTION_WORDS`), or a command (past its assignments and builtin prefixes) of
+    :data:`_RENAMING_COMMANDS` or whose word the shell decides (a ``$``, a backtick, a
+    quote, an escape or a glob or brace character). Until then only a plain ``alias``
+    command counted, so ``command alias export=eval`` let ``export F={}`` be read as an
+    assignment."""
+    for segment in segments:
+        folded = [word.casefold() for word in segment]
+        if any("alias" in word or word.startswith(_FUNCTION_WORDS) for word in folded):
+            return True
+        words = _past_precommands(segment)
+        index = 0
+        while index < len(words) - 1 and _is_assignment(words[index]):
+            index += 1
+        program = words[index] if index < len(words) else ""
+        if _program(program) in _RENAMING_COMMANDS or any(c in program for c in "$`'\"\\*?[{"):
+            return True
+    return False
 
 
 #: (1.3.13) The declaring builtins whose ``NAME=VALUE`` words assign as the plain
