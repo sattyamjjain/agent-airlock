@@ -580,6 +580,42 @@ out: they reach internal addresses as routine work.
   (`_start_budget`: 8 characters per character of the line, at least `_START_WORK_FLOOR`),
   shared by every reading and every text a reader walks on its own: a budget per reading
   let nested runners grow the work with the square of the line.
+- Since 1.3.13 the programs that run what a line hands them are read with their own option
+  tables, each from one named source: `at`, `batch` and `crontab` as BSD getopt reads them,
+  the nix-shell family from the Nix 2.35.6 manual and source, GNU `parallel` and `sem` from
+  parallel 20261122. A table is a snapshot: when one of those programs adds an option, the
+  table moves with a test. The input `xargs`, `find`, `parallel` and `sem` hand on is
+  carried by a marker through every wrapper and runner to the program that runs it
+  (`_shell_runs_marked`, `_Walk`), so a wrapper with no command of its own runs the input
+  (`xargs timeout 5`). The tests pin what stays allowed beside each refusal
+  (`ls | xargs echo bash -c`, `xargs -n1 tmux kill-session -t`, `poetry -C shell install`,
+  `parallel python3 {} ::: a.py`): a narrower reading that refuses those is a regression
+  too. bash's spaced `$[ X ]` is joined back into one expansion (`_rejoined`), as a split
+  `${ X }` is.
+- `parallel` and `sem`'s option table comes from parallel 20261122's
+  `options_completion_hash`, every alias included: an option missing from it is read both
+  as a flag and as taking a value, so `--link echo {1}` read `echo` as a value until the
+  flags were listed. `_Strings` searches a renamed string (`-I @@`) through the whole word
+  and the patterns that end in `}` only up to the last `}`, which keeps the search linear:
+  `test_the_search_finds_what_one_pattern_finds` holds it to the single
+  `renamed|defaults` pattern it replaced, so a change to either half keeps that test.
+- `nix-shell --command` reads a word of `_KEEPING_OPEN` (`return`, `alias`, `enable`) only
+  as a command, past builtin prefixes and keywords (`_command_word_first`), and blanks a
+  heredoc's body in the line with the `exit` it appends (`_exit_runs_last`), as bash reads
+  the startup file. `export F={}` and `readonly F={}` put parallel's input in as the
+  assignment `F={}` (`_declared_as_assigned`); `declare`, `typeset` and `local` stay
+  refused, since a compound value into an existing array is evaluated. That reading holds
+  only on a line that cannot make `export` something else (`_may_rename_builtins`: `alias`
+  in any word, a function-defining word, `enable` / `disable` / `eval` / `source` / `trap`
+  as a command, or a command word the shell decides); otherwise the plain refusal stands.
+  Each command is also judged past its builtin prefixes (`_past_precommands`), so a value
+  reaches the shell `exec`, `command` or `builtin` starts.
+- A starter's idle option (`xcrun -f`) hides the program only in the readings that give it:
+  `_starter_options(active=)` collects the starts some reading reaches with no idle option
+  before it. Reading idle across all readings at once dropped `xcrun -zf bash -c LINE`'s
+  verdict. Past `_MAX_UNKNOWN_LETTERS` unknown letters a cluster is read as 1.3.11 read one
+  (the rest or the next word, then it ends), never refused: refusing there refused
+  `pipenv run -v pytest -pno:cacheprovider`.
 - Since 1.3.10 a reading with unset variables empty (`_read_unset`) refuses the line for
   every refusal it meets, as the line written that way is refused. It passes over only a
   stdin program on a line that feeds none and Python's own `-m` naming no module

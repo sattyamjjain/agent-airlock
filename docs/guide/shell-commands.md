@@ -134,6 +134,33 @@ stdin or a file or given options that run code or name an ssh command, and the
 from one budget per decision (8 characters per character of the line, at least 4,096),
 shared by every reading; past it the line is refused as unanalyzable.
 
+Since 1.3.13 those programs' own options are read the way they read them, so an option's
+value cannot hide what they start: `at`, `batch` and `crontab` as BSD getopt reads them
+(`crontab -xload -` installs a crontab from stdin), `nix-shell`, `nix shell` and
+`nix develop` with the option tables of Nix 2.35 (`nix-shell -I --run x` opens a shell that
+reads stdin), `pipenv shell`, `poetry shell` and `lxc shell` as opening a shell that reads
+stdin, and GNU `parallel` and `sem` with their input put into their command line, as
+`xargs -I {}`'s is (`ls | parallel eval {}` is refused). The input `xargs` and `find` hand
+on is followed through wrappers and runners to the program that runs it
+(`xargs env A=1 tmux new -d`, `xargs timeout 5`, `xargs command eval` and
+`xargs bash -c -e` are refused), a value the line gives a `$` word of `eval`, `trap` or
+`alias` is read where that builtin runs it, and bash's `$[ X ]` written with spaces is read
+as one arithmetic expansion.
+
+`parallel` and `sem` read their options from GNU parallel 20261122's own table: a flag takes
+no word (`parallel --link echo ::: a ::: b`), `-l` takes the next word only when it is a
+number, and a word starting with `+` is the long option it spells (`+pipe` is `--pipe`).
+With `--fast` and `-q` together, a line that puts input in is refused: as parallel's source
+reads, its fast path then puts the input into the command without quoting it. Drop one of
+the two.
+Some lines are refused on purpose although they are usually harmless, because the policy
+cannot see what they run: `parallel -j "$N"` (the job count is evaluated), a `--match`
+regexp holding `$`, `ls | parallel ./{}` (the input names the program), `poetry shell`,
+`pipenv shell` and `lxc shell` (each opens a shell that reads stdin), and a
+`nix-shell --command` line that sources a file or defines a function (either can stop the
+`exit` nix-shell adds after it). They are refused as unanalyzable, which an allow rule does
+not override: write the value out (`-j 4`) or run the step another way.
+
 The last five rows are options that name a program (0.10.39). The command itself is still
 judged by its own rules, and what the option runs by its rules too, so
 `rsync -e "ssh -p 2222" a b:c` needs both `rsync` and `ssh` allowed. Until 0.10.39

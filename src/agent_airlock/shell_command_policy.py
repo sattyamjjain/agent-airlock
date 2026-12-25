@@ -289,6 +289,7 @@ _RUNS_ARGUMENTS_AS_SHELL = (
     "tmux",
     "screen",
     "parallel",
+    "sem",  # (1.3.13) parallel --semaphore
 )
 
 
@@ -703,8 +704,9 @@ _LAUNCH_ENV_VARS = frozenset(
     # sets it, when stdin is a terminal: `STTY='; cmd' true` runs cmd
     | {"STTY"}
     # (1.3.11) GNU parallel's options, read before its command line (they can carry --rpl
-    # or --filter, which run code), and the shell it runs its command lines with
-    | {"PARALLEL", "PARALLEL_SHELL"}
+    # or --filter, which run code), and the shell it runs its command lines with;
+    # (1.3.13) PARALLEL_CSH, which parallel 20261122 reads as it reads PARALLEL
+    | {"PARALLEL", "PARALLEL_SHELL", "PARALLEL_CSH"}
 )
 #: (1.3.11) npm settings, read from any variable whose name is ``npm_config_`` and the
 #: setting in any case, that run a line: ``npm_config_call='LINE' npx`` runs LINE as
@@ -881,6 +883,10 @@ def _writes(operator: str, target: str) -> bool:
 _SUBSCRIPT_ASSIGNMENT = re.compile(r"(?:[A-Za-z_][A-Za-z0-9_]*)?\[.*\]\+?=", re.S)
 
 
+#: (1.3.13) The characters that end a word in a line bash reads, before the next one starts.
+_WORD_ENDS = frozenset(" \t\n;&|()<>")
+
+
 @dataclass
 class _Line:
     """A shell line split into words and operators, as POSIX ``sh`` reads quoting.
@@ -906,6 +912,17 @@ class _Line:
     """
 
     tokens: list[tuple[str, bool]] = field(default_factory=list)  # (text, is_operator)
+    #: (1.3.13) the indices in ``tokens`` of the ``;`` a line break gives
+    breaks: set[int] = field(default_factory=set)
+    #: (1.3.13) the indices in ``tokens`` of the ``(`` that opens an array after a word
+    #: written with no quote or escape (``NAME=(``): bash reads ``"x="(`` as no assignment
+    plain_arrays: set[int] = field(default_factory=set)
+    #: (1.3.13) the indices in ``tokens`` of the digits written straight before a ``<`` or
+    #: ``>`` with no quote or escape: a redirection's descriptor (``2>&1``), not a word
+    descriptors: set[int] = field(default_factory=set)
+    #: (1.3.13) the indices in ``tokens`` of a declaring builtin written with no quote or
+    #: escape (:data:`_DECLARING_BUILTINS`), after which bash reads ``NAME=(`` as an array
+    declaring: set[int] = field(default_factory=set)
     expands: bool = False
     heredoc: bool = False
     #: (1.3.0) a heredoc whose body follows (`<<`, `<<-`), not only a here-string (`<<<`):
@@ -981,7 +998,10 @@ class _Line:
                     out._glued_parenthesis("".join(word), line, index)
                 elif char == "(":
                     out._parenthesis_after_words(line, index)
+                if started and char in "<>":
+                    out._descriptor("".join(word), line, index)
                 if started:
+                    out._declaring("".join(word), line, index)
                     out._end_word("".join(word))
                 word, started = [], False
                 index = out._separator(line, index)
@@ -989,8 +1009,19 @@ class _Line:
             index = out._word_part(line, index, word)
             started = True
         if started:
+            out._declaring("".join(word), line, len(line))
             out._end_word("".join(word))
         return out
+
+    def _declaring(self, text: str, line: str, index: int) -> None:
+        """(1.3.13) Note in :attr:`declaring` the word ending at ``index`` when it is a
+        declaring builtin written as it is: bash reads ``NAME=(`` after ``declare`` as an
+        array and after ``'declare'``, ``\\declare`` or ``builtin declare`` as a syntax
+        error (bash 5.3 and 3.2): the word's whole text in the line is its name."""
+        start = index - len(text)
+        if text in _DECLARING_BUILTINS and line[start:index] == text:
+            if start == 0 or line[start - 1] in _WORD_ENDS:
+                self.declaring.add(len(self.tokens))
 
     def _breaks(self, line: str, index: int) -> bool:
         """(1.3.11) Whether the carriage return at ``index`` reads as a line break."""
@@ -1066,6 +1097,14 @@ class _Line:
             names.append(text)
         self.functions.update(names or [""])
 
+    def _descriptor(self, text: str, line: str, index: int) -> None:
+        """(1.3.13) Note the word before the ``<`` / ``>`` at ``index`` in
+        :attr:`descriptors` when it is digits written as they are (``"2">f`` is a word)."""
+        start = index - len(text)
+        plain = line[start:index] == text and (start == 0 or line[start - 1] in " \t\n;&|()")
+        if plain and text.isdigit():
+            self.descriptors.add(len(self.tokens))
+
     def _glued_parenthesis(self, text: str, line: str, index: int) -> None:
         """A word with a ``(`` straight after it: ``NAME=(`` starts an array and ``name()``
         defines a function; anything else is an extended glob, a zsh glob qualifier
@@ -1073,6 +1112,12 @@ class _Line:
         name = text[:-1].removesuffix("+")
         if text.endswith("=") and name.isidentifier():
             self.arrays.add(name)
+            start = index - len(text)
+            plain = line[start:index] == text and (start == 0 or line[start - 1] in " \t\n;&|()")
+            if plain and name.isascii():
+                # (1.3.13) bash reads `é=(1)` as a syntax error (zsh as an array, so `arrays`
+                # still names it); nix-shell's exit reader reads only this set
+                self.plain_arrays.add(len(self.tokens) + 1)  # past the word's own token
             return
         if not self._word_globbed and _closes_at_once(line, index):
             return  # `name()`, a function definition
@@ -1124,6 +1169,7 @@ class _Line:
             _refuse_substitution_in([line[index:end]])
             return end
         if char in "\n\r":
+            self.breaks.add(len(self.tokens))
             self.tokens.append((";", True))
             return index + 1
         if char in _OPERATOR_CHARS:
@@ -1873,6 +1919,56 @@ def _array_elements(tokens: list[tuple[str, bool]]) -> list[tuple[str, list[str]
     return found
 
 
+@dataclass
+class _CaseFrame:
+    """(1.3.13) An open ``case`` command :class:`_CasePatterns` follows: the part being read
+    (``subject``, ``in``, ``pattern``, ``body``, or ``lost`` once it cannot follow it) and
+    the parentheses open in its body."""
+
+    part: str = "subject"
+    parentheses: int = 0
+
+
+class _CasePatterns:
+    """(1.3.13) Which commands :func:`_segments` splits out of a line are a ``case``
+    command's patterns (``*`` in ``case x in a) ;; *) make;; esac``), which bash matches and
+    never runs. What it cannot follow it leaves unmarked, so a word is read as a command,
+    as before."""
+
+    def __init__(self) -> None:
+        self.frames: list[_CaseFrame] = []
+
+    def word(self, current: list[str], text: str) -> None:
+        """Follow the word ``text`` about to join the command ``current``."""
+        top = self.frames[-1] if self.frames else None
+        starting = _command_not_started(current)
+        if starting and text == "case":
+            self.frames.append(_CaseFrame())
+        elif top is not None and top.part == "subject":
+            top.part = "in"
+        elif top is not None and top.part == "in":
+            top.part = "pattern" if text == "in" else "lost"
+        elif top is not None and top.part in ("pattern", "body") and starting and text == "esac":
+            self.frames.pop()
+
+    def ends_pattern(self, text: str) -> bool:
+        """Follow the operator ``text``: whether the command it ends is a pattern."""
+        top = self.frames[-1] if self.frames else None
+        if top is None or top.part not in ("pattern", "body"):
+            return False
+        if top.part == "pattern":
+            if text == ")":
+                top.part = "body"
+            return text in (")", "|")
+        if text in (";;", ";&", ";;&") and not top.parentheses:
+            top.part = "pattern"
+        elif text == "(":
+            top.parentheses += 1
+        elif text == ")" and top.parentheses:
+            top.parentheses -= 1
+        return False
+
+
 def _segments(
     line: str,
     walk: _Walk | None = None,
@@ -1952,11 +2048,14 @@ def _segments(
     before: str | None = None
     depth = 0  # (1.3.4) parentheses open inside `((`, counted from the second
     opened_empty = False  # the last `(` closed an empty segment
+    cases = _CasePatterns()  # (1.3.13)
 
-    def close(after: str | None) -> None:
+    def close(after: str | None, pattern: bool = False) -> None:
         nonlocal compound
         segment = _Segment(current)
         segment.at = (*base, len(segments))
+        if pattern and walk is not None and len(current) == 1:
+            walk.case_patterns.add(segment.at)  # (1.3.13) a word bash matches, never runs
         segment.scope = scope
         segment.arithmetic = depth > 0
         segment.plain = (
@@ -1995,7 +2094,7 @@ def _segments(
             # (1.3.4) `do (( X ))`, `if ! (( X ))`: keywords before a command
             # (:data:`_BEFORE_A_COMMAND`) leave the command empty for the arithmetic test
             empty_command = empty or _command_not_started(current)
-            close(text)
+            close(text, cases.ends_pattern(text))
             compound = compound or text in ("(", ")")
             if text == "(":
                 # `((`, or `( (`, which the scanner cannot tell apart: read as arithmetic
@@ -2006,6 +2105,7 @@ def _segments(
                 depth -= 1
             current, writes, reads, redirect, before = [], [], [], None, text
         else:
+            cases.word(current, text)
             current.append(text)
     close(None)
     return [segment for segment in segments if segment]
@@ -2089,6 +2189,11 @@ _RC_FILE_TOOLS = frozenset(
     | {"rpmspec", "rpmbuild", "rpmkeys", "rpmsign", "dpkg", "apt-get", "apt", "aptitude"}
 )
 _HOME_VARIABLES = frozenset({"HOME", "XDG_CONFIG_HOME"})
+#: (1.3.13) GNU parallel and sem read options from ``config`` in each of
+#: ``$PARALLEL_HOME``, ``$XDG_CONFIG_HOME/parallel``, each ``$XDG_CONFIG_DIRS/parallel``
+#: and ``$HOME/.parallel``, and from ``$HOME/.parallelrc`` (parallel 20261122,
+#: ``init_globals`` and ``parse_options``): options there can carry ``--rpl`` or ``-I``.
+_PARALLEL_CONFIG_VARIABLES = _HOME_VARIABLES | {"PARALLEL_HOME", "XDG_CONFIG_DIRS"}
 #: Programs that run a command in ``$SHELL`` (1.3.1): split's ``--filter``, gdb's ``run``;
 #: (1.3.11) kubectl edit's editor (``kubectl edit --help``, 1.36: "it will first attempt to
 #: use the shell that has been defined in the 'SHELL' environment variable").
@@ -2997,18 +3102,26 @@ def _named_operands(words: list[str], program: str) -> list[str]:
 def _rejoined(segment: list[str]) -> list[str]:
     """(1.3.4) Each ``${...}`` the scanner split at a space (``${A: X}``, ``${B[ X ]}``):
     the words from one whose braces stay open to the one that closes them, joined by a
-    space, each word in at most one."""
+    space, each word in at most one; and (1.3.13) each bash ``$[...]`` split so
+    (``$[ X ]``, which bash reads as one arithmetic expansion, as it reads ``$[X]``)."""
+    return _joined_open(segment, "${", "{", "}") + _joined_open(segment, "$[", "[", "]")
+
+
+def _joined_open(segment: list[str], opener: str, left: str, right: str) -> list[str]:
+    """The words of ``segment`` from one holding ``opener`` whose ``left`` stays open to
+    the word that closes it, joined by a space, each word in at most one
+    (:func:`_rejoined`)."""
     joined: list[str] = []
     index = 0
     while index < len(segment):
         word = segment[index]
-        depth = word.count("{") - word.count("}") if "${" in word else 0
+        depth = word.count(left) - word.count(right) if opener in word else 0
         if depth <= 0:
             index += 1
             continue
         end = index + 1
         while end < len(segment) and depth > 0:
-            depth += segment[end].count("{") - segment[end].count("}")
+            depth += segment[end].count(left) - segment[end].count(right)
             end += 1
         joined.append(" ".join(segment[index:end]))
         index = end
@@ -4063,6 +4176,17 @@ def _shell_operand_line(argv: list[str]) -> str | None:
             return None
         index += 1 + _option_names(arg)
     return None
+
+
+def _shell_runs_marked(argv: list[str], marker: str) -> bool:
+    """Whether a shell ``argv`` runs, as its line, an operand that holds ``marker`` past the
+    options that follow its ``-c`` cluster (1.3.13): ``bash -c -e {}``, ``sh -c -- {}`` and
+    ``bash -c -o errexit {}`` run the word find or xargs puts there, as ``bash -c {}`` does
+    (:func:`_shell_operand_line`)."""
+    if not argv or _wrapper(_program(argv[0])) not in (_shell, _other_shell):
+        return False
+    line = _shell_operand_line(argv)
+    return line is not None and marker in line
 
 
 def _option_names(arg: str) -> int:
@@ -8301,12 +8425,423 @@ def _is_command_option(word: str) -> bool:
 _TEXT_PROGRAMS = frozenset({"eval", "trap", "alias", "sg", "tmux", "screen"})
 
 
-def _hands_words_to_a_shell(argv: list[str]) -> bool:
+#: (1.3.13) eval, trap and alias run their words as shell text, but they are shell builtins
+#: xargs cannot run (there is no file of the name on Linux; macOS's /usr/bin/alias runs
+#: the builtin in a shell of its own, which runs nothing), as are ``.`` and ``source``.
+_BUILTIN_TEXT_PROGRAMS = frozenset({"eval", "trap", "alias"})
+#: (1.3.13) Stands for the input plain xargs appends to a command; no word can hold it, and
+#: its ``;`` shows whether a wrapper that joins words into a line escapes them
+#: (:func:`_reading_holds_input`).
+_APPENDED_INPUT = "\x00;\x00"
+
+
+def _xargs_appends_to_text(argv: list[str], commands: list[Inner]) -> bool:
+    """Whether ``argv``, an xargs with no replace string, appends its input where it lands
+    in shell text (1.3.13): in any command it may run (``commands``, each reading of its
+    options), read by :func:`_appended_to_text`, as one word when xargs hands each command
+    one (:func:`_xargs_one_word`)."""
+    if _tool_name(argv[0]) not in ("xargs", "gxargs") or _xargs_replace(argv)[0]:
+        return False
+    several = not _xargs_one_word(argv)
+    return any(
+        _appended_to_text(words, several=several)
+        for words in (_ending(argv, item) for item in commands)
+        if words is not None
+    )
+
+
+def _xargs_one_word(argv: list[str]) -> bool:
+    """Whether xargs ``argv`` hands each command at most one word of its input (1.3.13):
+    its last ``-n`` / ``--max-args`` / ``-L`` / ``-l`` / ``--max-lines`` is ``-n 1``, or
+    ``-L 1`` with ``-0`` or ``-d`` (a line is then one item: GNU and BSD xargs take the
+    last of ``-n`` and ``-L``). Its options are read with :func:`_xargs_replace`'s table."""
+    limit, items, index = "", False, 1
+    while index < len(argv) and argv[index].startswith("-") and argv[index] not in ("-", "--"):
+        word = argv[index]
+        index += 1
+        if word.startswith("--"):
+            name, eq, value = word.partition("=")
+            if name in _XARGS_LONG_VALUES and not eq:
+                value, index = (argv[index] if index < len(argv) else ""), index + 1
+            if name == "--max-args":
+                limit = "n" + value
+            elif name == "--max-lines":
+                limit = "L" + (value or "1")
+            items = items or name in ("--null", "--delimiter")
+            continue
+        for position, letter in enumerate(word[1:], start=1):
+            items = items or letter in "0d"
+            if letter not in _XARGS_SHORT_VALUES and letter not in _XARGS_SHORT_OPTIONAL:
+                continue
+            value = word[position + 1 :]
+            if not value and letter in _XARGS_SHORT_VALUES:
+                value, index = (argv[index] if index < len(argv) else ""), index + 1
+            if letter in "nL":
+                limit = letter + value
+            elif letter == "l":
+                limit = "L" + (value or "1")
+            break
+    kind, number = limit[:1], limit[1:]
+    one = _ascii_digits(number) and int(number) == 1
+    return one and (kind == "n" or (kind == "L" and items))
+
+
+def _xargs_names_program(argv: list[str], commands: list[Inner]) -> bool:
+    """Whether ``argv``, an xargs with no replace string, runs a command whose program its
+    input names (1.3.13): a wrapper or runner it runs ends with no command of its own, so
+    a word of the input is the program (``xargs timeout 5``, ``xargs sudo -u root``,
+    ``xargs pipenv run``; ``xargs timeout -s`` takes two words, then the program), read
+    by :func:`_input_is_program` with one to :data:`_APPENDED_WORDS` words appended."""
+    if _tool_name(argv[0]) not in ("xargs", "gxargs") or _xargs_replace(argv)[0]:
+        return False
+    return any(
+        _input_is_program([*words, *[_APPENDED_INPUT] * count], 0)
+        for words in (_ending(argv, item) for item in commands)
+        if words is not None
+        for count in range(1, _APPENDED_WORDS + 1)
+    )
+
+
+#: (1.3.13) How many words of xargs's input :func:`_xargs_names_program` appends: the
+#: values a wrapper's options or operands may still take before its command
+#: (``timeout -s SIG DURATION``, ``flock -w SECONDS FILE``), then the program.
+_APPENDED_WORDS = 3
+
+
+def _input_is_program(argv: list[str], depth: int) -> bool:
+    """Whether :data:`_APPENDED_INPUT`, a word of ``argv``, is the program a reading of the
+    wrapper or runner ``argv`` runs, past its ``NAME=value`` words, or of a line an
+    escaping wrapper makes (``sudo -s``), at any depth (1.3.13). A line it is joined into
+    unescaped is :func:`_reading_holds_input`'s; a shell's operand is a script it reads."""
+    if depth > _MAX_DEPTH:
+        raise _Unanalyzable("its wrappers nest too deep")
+    prefixed = _past_builtin_prefixes(argv)
+    if len(prefixed) < len(argv) and (
+        prefixed[0] == _APPENDED_INPUT or _input_is_program(prefixed, depth + 1)
+    ):
+        return True  # (1.3.13) `xargs command`, `xargs command -p env`
+    wrapper = _wrapper(_program(argv[0]))
+    try:
+        inner = wrapper(argv) if wrapper is not None else []
+        launched = _normalized(argv)[1].launched
+    except (_Unanalyzable, *_READER_ERRORS):
+        return False  # the walk reads it, and refuses it there
+    following = launched if wrapper is None else [] if wrapper is _shell else inner
+    for item in following:
+        words = _escaped_command(item) if isinstance(item, str) else item
+        if words is None or _APPENDED_INPUT not in words:
+            continue
+        start = next((i for i, word in enumerate(words) if not _is_assignment(word)), len(words))
+        if start < len(words) and (
+            words[start] == _APPENDED_INPUT or _input_is_program(words[start:], depth + 1)
+        ):
+            return True
+    return False
+
+
+def _escaped_command(line: str) -> list[str] | None:
+    """The words of the command in ``line`` that :data:`_APPENDED_INPUT` is a whole word
+    of, as an escaping wrapper's line holds it (1.3.13); None when the line does not."""
+    try:
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        words = list(lexer)
+    except ValueError:
+        return None
+    if _APPENDED_INPUT not in words:
+        return None
+    at = words.index(_APPENDED_INPUT)
+    ends = [i for i, word in enumerate(words) if set(word) <= set(lexer.punctuation_chars)]
+    first = max((i + 1 for i in ends if i < at), default=0)
+    last = min((i for i in ends if i > at), default=len(words))
+    return words[first:last]
+
+
+def _appended_to_text(argv: list[str], depth: int = 0, *, several: bool = True) -> bool:
+    """Whether the input plain xargs appends to ``argv`` lands in shell text (1.3.13), as
+    :func:`_marker_in_text` reads ``xargs -I``'s marker put last: among sg's, tmux's or
+    screen's words, or after a ``-c`` cluster (``flock F -c``, ``script -q F -c``); in the
+    line watch runs through ``sh -c``; in parallel's command line when no argument source
+    follows it. The words reach the command a wrapper or a runner (``nice``, ``time``,
+    ``flock F``) ends with, which is read the same way: as the wrapper reads ``argv`` with
+    the input put last (:func:`_marked_in_text`), and as the command ``argv`` ends with
+    (:func:`_ending`). ``several`` says whether more than one word may arrive, which sg,
+    tmux and screen read (:func:`_own_appended_reading`)."""
+    if depth > _MAX_DEPTH:
+        raise _Unanalyzable("its wrappers nest too deep")
+    return _marked_in_text([*argv, _APPENDED_INPUT], depth, several) or _ends_in_text(
+        argv, depth, several
+    )
+
+
+def _marked_in_text(argv: list[str], depth: int, several: bool) -> bool:
+    """Whether :data:`_APPENDED_INPUT`, a word of ``argv``, lands in shell text (1.3.13):
+    read as :func:`_appended_to_text` reads it, then in each reading the wrapper or runner
+    gives of ``argv`` that holds it (:func:`_reading_holds_input`), so ``env A=1``,
+    ``env -S 'tmux new'``, ``sudo -s`` and ``npx tmux@1`` are read as they run it."""
+    if depth > _MAX_DEPTH:
+        raise _Unanalyzable("its wrappers nest too deep")
+    _refuse_input_named(argv, _APPENDED_INPUT)  # `xargs read`, `xargs flock F read`
+    if _shell_runs_marked(argv, _APPENDED_INPUT):
+        return True  # (1.3.13) `xargs bash -c -e`: its first word is the shell's line
+    program, wrapper = _program(argv[0]), _wrapper(_program(argv[0]))
+    if program in _BUILTIN_TEXT_PROGRAMS:
+        return False  # no file of the name: xargs cannot run it (`command eval` can)
+    own = _own_appended_reading(argv, several)
+    if own is not None:
+        return own
+    prefixed = _past_builtin_prefixes(argv)
+    if len(prefixed) < len(argv) and _marked_in_text(prefixed, depth + 1, several):
+        return True  # (1.3.13) `command watch`, `env A=1 command tmux new`
+    try:
+        inner = wrapper(argv) if wrapper is not None else []
+        launched = _normalized(argv)[1].launched
+    except (_Unanalyzable, *_READER_ERRORS):
+        return False  # read as the command it ends with (:func:`_ends_in_text`)
+    if program in _PARALLEL_PROGRAMS and any(isinstance(item, str) for item in launched):
+        return not _PARALLEL_SOURCES.intersection(argv)
+    if wrapper is None and _marker_in_shell_words(argv, _APPENDED_INPUT, several=several):
+        return True
+    following = launched if wrapper is None else [] if wrapper is _shell else inner
+    return any(_reading_holds_input(item, depth, several) for item in following)
+
+
+def _reading_holds_input(item: Inner, depth: int, several: bool) -> bool:
+    """Whether a wrapper's reading ``item`` puts :data:`_APPENDED_INPUT` in shell text
+    (1.3.13): an argv that holds it, read past its ``NAME=value`` words; a line that holds
+    it whole (``sudo -s`` escapes each word for its shell), as the command of that line it
+    is a word of; and any line that holds it split, the input joined into the text
+    unescaped (``watch``)."""
+    if isinstance(item, list):
+        if _APPENDED_INPUT not in item:
+            return False
+        start = next((i for i, word in enumerate(item) if not _is_assignment(word)), len(item))
+        return start < len(item) and _marked_in_text(item[start:], depth + 1, several)
+    if _APPENDED_INPUT[0] not in item:
+        return False
+    words = _escaped_command(item)
+    return words is None or _reading_holds_input(words, depth, several)
+
+
+def _ends_in_text(argv: list[str], depth: int, several: bool) -> bool:
+    """:func:`_appended_to_text` for the command ``argv`` ends with, as each reading of
+    its wrapper or runner gives it (:func:`_ending`), the input put last there."""
+    program, wrapper = _program(argv[0]), _wrapper(_program(argv[0]))
+    if program in _OWN_APPENDED_READERS:
+        return False  # read whole by :func:`_marked_in_text`
+    try:
+        inner = wrapper(argv) if wrapper is not None else []
+        launched = _normalized(argv)[1].launched
+    except (_Unanalyzable, *_READER_ERRORS):
+        return False  # the walk reads it, and refuses it there
+    if wrapper is _watch and not any(isinstance(item, list) for item in inner):
+        return True
+    if program in _PARALLEL_PROGRAMS and any(isinstance(item, str) for item in launched):
+        return not _PARALLEL_SOURCES.intersection(argv)
+    appended = [*argv, _APPENDED_INPUT]
+    if wrapper is None and program not in _BUILTIN_TEXT_PROGRAMS:
+        if _marker_in_shell_words(appended, _APPENDED_INPUT, several=several):
+            return True
+    following = launched if wrapper is None else [] if wrapper is _shell else inner
+    return any(
+        _appended_to_text(words, depth + 1, several=several)
+        for words in (_ending(argv, item) for item in following)
+        if words is not None
+    )
+
+
+def _ending(argv: list[str], item: Inner) -> list[str] | None:
+    """The words ``argv`` ends with that ``item`` is (1.3.13): an argv, or a line that
+    joins them (``sudo -s``, which escapes them for its shell); None for any other."""
+    if isinstance(item, list):
+        return item if 0 < len(item) < len(argv) and argv[len(argv) - len(item) :] == item else None
+    length = -1
+    for start in range(len(argv) - 1, 0, -1):
+        length += len(argv[start]) + 1
+        if length >= len(item):
+            return argv[start:] if " ".join(argv[start:]) == item else None
+    return None
+
+
+def _hands_words_to_a_shell(argv: list[str], *, named_past: bool = True) -> bool:
     """Whether a leaf hands its words to a shell the walk does not follow: a
-    :data:`_RUNS_ARGUMENTS_AS_SHELL` program, or a shell named past the program."""
+    :data:`_RUNS_ARGUMENTS_AS_SHELL` program, or a shell named past the program. Without
+    ``named_past`` (1.3.13) the shell must be the program itself: plain xargs's command is
+    read past its wrappers, so a shell's name among a program's words (``grep bash -c``)
+    is one of its arguments."""
     if _program(argv[0]) in _RUNS_ARGUMENTS_AS_SHELL:
         return True
+    if not named_past:
+        return _is_shell(_program(argv[0]))
     return any(_is_shell(_program(word)) for word in argv[1:])
+
+
+def _marker_in_shell_words(argv: list[str], marker: str, *, several: bool = True) -> bool:
+    """Whether ``marker`` lands in shell text a leaf hands a shell
+    (:func:`_hands_words_to_a_shell`, :func:`_marker_in_text`), read as written and, since
+    1.3.13, past its builtin prefixes (:func:`_past_builtin_prefixes`: ``command eval``).
+    The input plain xargs appends (:data:`_APPENDED_INPUT`) is read by sg, tmux and screen
+    as they read it (:func:`_own_appended_reading`), and by a shell only when the shell is
+    the program: its command is read past its wrappers."""
+    return any(
+        _lands_in_shell_words(words, marker, several)
+        for words in (argv, _past_builtin_prefixes(argv))
+    )
+
+
+def _lands_in_shell_words(argv: list[str], marker: str, several: bool) -> bool:
+    """:func:`_marker_in_shell_words` for one reading of ``argv``."""
+    appended = marker == _APPENDED_INPUT
+    own = _own_appended_reading(argv, several) if appended else None
+    if own is not None:
+        return own
+    shell = _hands_words_to_a_shell(argv, named_past=not appended)
+    return shell and _marker_in_text(argv, marker)
+
+
+def _past_builtin_prefixes(argv: list[str]) -> list[str]:
+    """``argv`` past the words that run the command after them (1.3.13):
+    :data:`_BUILTIN_PREFIXES` and their options (``command -p``, bash's ``exec -a NAME``),
+    so ``command eval`` and ``builtin eval`` are read as ``eval`` (macOS's
+    ``/usr/bin/command`` runs ``builtin command "$@"`` in sh). ``command -v`` and ``-V``
+    run nothing: ``argv`` is given back as it is. One word always remains."""
+    index = 0
+    while index < len(argv) - 1 and _program(argv[index]) in _BUILTIN_PREFIXES:
+        prefix = _program(argv[index])
+        index += 1
+        while index < len(argv) - 1 and argv[index].startswith("-") and argv[index] != "-":
+            letters = argv[index][1:]
+            index += 1
+            if prefix == "command" and {"v", "V"} & set(letters):
+                return argv
+            if prefix == "exec" and letters.find("a") == len(letters) - 1:
+                index += 1  # `-a NAME`; `-aNAME` holds it
+    if index >= len(argv):
+        return argv  # `exec -a NAME` with no command after it runs nothing
+    return argv[index:]
+
+
+def _own_appended_reading(argv: list[str], several: bool) -> bool | None:
+    """Whether the input plain xargs appends to ``argv`` (:data:`_APPENDED_INPUT`, put
+    last; ``several`` when more than one word may arrive) lands where sg, tmux or screen
+    runs it, read as each reads its words (1.3.13); None for any other program, whose words
+    :func:`_marker_in_text` reads."""
+    reader = _OWN_APPENDED_READERS.get(_program(argv[0]))
+    return None if reader is None else reader(argv, several)
+
+
+def _sg_runs_input(argv: list[str], several: bool) -> bool:
+    """Whether the input is the group or the command of ``sg [-|-l] GROUP [-c] COMMAND``
+    (1.3.13): sg hands COMMAND alone to ``sh -c`` and drops the words after it (shadow
+    4.16, src/newgrp.c, https://github.com/shadow-maint/shadow), so ``xargs sg grp ls``
+    runs ``ls`` and ``xargs sg grp`` runs the input."""
+    del several  # any word past the command is dropped
+    index = 2 if argv[1:2] in (["-"], ["-l"]) else 1
+    index += 1  # the group
+    if index + 1 < len(argv) and argv[index] == "-c":
+        index += 1
+    return _APPENDED_INPUT in argv[: index + 1]
+
+
+#: (1.3.13) tmux 3.5a's own options (tmux.c, read with its own BSD getopt, so they end at
+#: the first other word): the flags, and those that take a value; ``-c`` runs a shell.
+_TMUX_FLAGS = frozenset("2CDdlNquUvV")
+_TMUX_VALUED = frozenset("cfLST")
+#: (1.3.13) tmux 3.5a commands, by name and alias, whose ``-t`` names a target, which tmux
+#: looks up as written (cmd-queue.c's ``cmdq_find_flag``), with their option templates
+#: (each ``cmd-*.c`` ``.args``); none takes a command, a format or keys in ``-t``.
+_TMUX_TARGET_COMMANDS = {
+    name: template
+    for names, template in (
+        ("kill-session", "aCt:"),
+        ("kill-window killw kill-pane killp", "at:"),
+        ("has-session has", "t:"),
+        ("select-window selectw", "lnpTt:"),
+        ("select-pane selectp", "DdegLlMmP:RT:t:UZ"),
+        ("list-windows lsw", "F:f:at:"),
+        ("list-panes lsp", "asF:f:t:"),
+        ("list-clients lsc", "F:f:t:"),
+        ("unlink-window unlinkw", "kt:"),
+    )
+    for name in names.split()
+}
+
+
+def _tmux_runs_input(argv: list[str], several: bool) -> bool:
+    """Whether the input may run in tmux ``argv`` (1.3.13): it does unless it is one word
+    that fills the ``-t`` of a :data:`_TMUX_TARGET_COMMANDS` command it lands in. More
+    words may end that command with ``;`` and start one that runs a shell (``new-window``,
+    ``run-shell``, ``if-shell``); one word elsewhere may be the command, or an option such
+    as ``-F`` whose format runs ``#(...)`` (tmux's cmd-parse.y, arguments.c)."""
+    words = _tmux_commands(argv)
+    if words is None or several:
+        return True
+    ends = [i for i, word in enumerate(words) if word.endswith(";") and word[-2:] != "\\;"]
+    command = words[max(ends, default=-1) + 1 :]
+    template = _TMUX_TARGET_COMMANDS.get(command[0]) if command else None
+    return template is None or _tmux_flag_taking_input(command, template) != "t"
+
+
+def _tmux_commands(argv: list[str]) -> list[str] | None:
+    """tmux ``argv`` past its own options, or None where ``-c`` runs a shell or an option
+    is unknown (1.3.13)."""
+    index = 1
+    while index < len(argv) and argv[index].startswith("-") and argv[index] != "-":
+        word = argv[index]
+        index += 1
+        if word == "--":
+            break
+        for position, letter in enumerate(word[1:], start=1):
+            if letter not in _TMUX_VALUED:
+                if letter not in _TMUX_FLAGS:
+                    return None
+                continue
+            if letter == "c":
+                return None
+            index += 0 if word[position + 1 :] else 1  # the input as a value leaves no command
+            break
+    return argv[index:]
+
+
+def _tmux_flag_taking_input(command: list[str], template: str) -> str | None:
+    """The flag of tmux ``command`` whose value is the input, read with ``template`` as
+    tmux's args_parse reads one (1.3.13); None when the input is no flag's value."""
+    index = 1
+    while index < len(command) and command[index].startswith("-") and command[index] != "-":
+        word = command[index]
+        index += 1
+        if word == "--":
+            break
+        for position, letter in enumerate(word[1:], start=1):
+            found = template.find(letter) if letter.isascii() and letter.isalnum() else -1
+            if found == -1:
+                return None
+            if template[found + 1 : found + 2] != ":":
+                continue
+            if word[position + 1 :]:
+                break
+            if command[index : index + 1] == [_APPENDED_INPUT]:
+                return letter
+            index += 1
+            break
+    return None
+
+
+def _screen_runs_input(argv: list[str], several: bool) -> bool:
+    """Whether the input may run in screen ``argv`` (1.3.13): screen reads its words as
+    options, then as the command a new window runs, unless its first word lists or wipes
+    sessions (``-ls``, ``-list``, ``-wipe``) or prints its version or help, after which it
+    reads the rest only as options and ends (GNU screen 4.9.1, screen.c's ``main``)."""
+    del several  # any number of words is read so
+    return argv[1:2] not in (["-ls"], ["-list"], ["-wipe"], ["-v"], ["--version"], ["--help"])
+
+
+#: (1.3.13) The programs that read xargs's appended input themselves.
+_OWN_APPENDED_READERS: dict[str, Callable[[list[str], bool], bool]] = {
+    "sg": _sg_runs_input,
+    "tmux": _tmux_runs_input,
+    "screen": _screen_runs_input,
+}
 
 
 #: Programs that run the command their arguments name, the policy following none of them
@@ -8926,6 +9461,14 @@ _TILDE = re.compile(r"^~([+-]?)(?=/|$)")
 _TILDE_VARIABLES = {"": "HOME", "+": "PWD", "-": "OLDPWD"}
 #: The most forms of one word the line's own variable values are put into.
 _MAX_VARIANTS = 32
+_MORE_VALUES = "its words take more values than the policy reads"
+
+
+def _more_values(written: bool) -> None:
+    """None, the value readings' answer past :data:`_MAX_VARIANTS` values; with ``written``
+    (1.3.13, :meth:`_Walk.evaluated_argvs`) the line is refused instead."""
+    if written:
+        raise _Unanalyzable(_MORE_VALUES)
 
 
 def _read_paths(text: str) -> list[str]:
@@ -10621,7 +11164,15 @@ class _Starter:
     start it opens a shell that reads stdin; ``python``, uv run's reading (``-m``, ``-s``,
     a ``.py`` file, a URL or ``-`` run by python); ``package``, the program word is a
     package that may carry a version (``npx cowsay@1``); ``installable``, the program is
-    a Nix installable's attribute (``nixpkgs#bash``)."""
+    a Nix installable's attribute (``nixpkgs#bash``); ``nix`` (1.3.13), its words are also
+    read option by option as Nix reads them (:func:`_nix_reads_no_command`), with
+    ``values``, ``pairs`` and ``flags`` its tables; ``kept_open`` (1.3.13), the ``lines``
+    options whose line an interactive shell runs with an ``exit`` added after it
+    (:meth:`ShellCommandPolicy._kept_open`); ``folded`` (1.3.13), a long option name is
+    also read in ASCII lower case (:func:`_starter_step`), and with ``folded_only`` only
+    so when the starter knows it in lower case; ``numbers`` (1.3.13), options whose value
+    is optional and a number, which take the next word only when it is one
+    (:func:`_number_step`)."""
 
     values: frozenset[str] = frozenset()
     pairs: frozenset[str] = frozenset()
@@ -10639,6 +11190,11 @@ class _Starter:
     python: bool = False
     package: bool = False
     installable: bool = False
+    nix: bool = False
+    kept_open: frozenset[str] = frozenset()
+    folded: bool = False
+    folded_only: bool = False
+    numbers: frozenset[str] = frozenset()
 
 
 #: uv run, ``uv run --help`` (uv 0.9.18), https://docs.astral.sh/uv/reference/cli/#uv-run:
@@ -10758,12 +11314,145 @@ _YARN_EXEC = _Starter(flags=_names("-h --help"), line=True)
 #: direnv exec, direnv(1), https://direnv.net/man/direnv.1.html: ``direnv exec DIR COMMAND
 #: [...ARGS]``.
 _DIRENV_EXEC = _Starter(operands=1)
+#: (1.3.13) The flag each Boolean setting of nix.conf gives the Nix commands and its
+#: ``no-`` form (https://nix.dev/manual/nix/2.35/command-ref/conf-file.html, Nix 2.35.6:
+#: "Every configuration setting has corresponding command line flag", "Boolean settings
+#: do not need an argument, and can be explicitly disabled with the no- prefix"): none
+#: takes a word, so ``nix develop --show-trace -c make`` runs make. A setting's aliases are
+#: flags too, with no ``no-`` form (``.aliases = aliases`` in ``BaseSetting<bool>::
+#: convertToArg``, src/libutil/configuration.cc), and the sandbox setting adds
+#: ``--relaxed-sandbox`` (``BaseSetting<SandboxMode>::convertToArg``, src/libstore/
+#: globals.cc).
+_NIX_SETTING_FLAGS = _names(
+    "--abort-on-warn --no-abort-on-warn --accept-flake-config --no-accept-flake-config "
+    "--allow-dirty --no-allow-dirty --allow-dirty-locks --no-allow-dirty-locks "
+    "--allow-import-from-derivation --no-allow-import-from-derivation "
+    "--allow-new-privileges --no-allow-new-privileges --allow-symlinked-store "
+    "--no-allow-symlinked-store --allow-unsafe-native-code-during-evaluation "
+    "--no-allow-unsafe-native-code-during-evaluation --always-allow-substitutes "
+    "--no-always-allow-substitutes --auto-allocate-uids --no-auto-allocate-uids "
+    "--auto-optimise-store --no-auto-optimise-store --builders-use-substitutes "
+    "--no-builders-use-substitutes --compress-build-log --no-compress-build-log "
+    "--debugger-on-trace --no-debugger-on-trace --debugger-on-warn --no-debugger-on-warn "
+    "--eval-cache --no-eval-cache --fallback --no-fallback --filetransfer-retry-jitter "
+    "--no-filetransfer-retry-jitter --filter-syscalls --no-filter-syscalls --fsync-metadata "
+    "--no-fsync-metadata --fsync-store-paths --no-fsync-store-paths --http2 --no-http2 "
+    "--http3 --no-http3 --ignore-try --no-ignore-try --impersonate-linux-26 "
+    "--no-impersonate-linux-26 --keep-build-log --no-keep-build-log --keep-derivations "
+    "--no-keep-derivations --keep-env-derivations --no-keep-env-derivations --keep-failed "
+    "--no-keep-failed --keep-going --no-keep-going --keep-outputs --no-keep-outputs "
+    "--nix-shell-always-looks-for-shell-nix --no-nix-shell-always-looks-for-shell-nix "
+    "--nix-shell-shebang-arguments-relative-to-script "
+    "--no-nix-shell-shebang-arguments-relative-to-script --preallocate-contents "
+    "--no-preallocate-contents --print-missing --no-print-missing --pure-eval "
+    "--no-pure-eval --require-drop-supplementary-groups "
+    "--no-require-drop-supplementary-groups --require-sigs --no-require-sigs "
+    "--restrict-eval --no-restrict-eval --run-diff-hook --no-run-diff-hook --sandbox "
+    "--no-sandbox --sandbox-fallback --no-sandbox-fallback --show-trace --no-show-trace "
+    "--substitute --no-substitute --sync-before-registering --no-sync-before-registering "
+    "--trace-function-calls --no-trace-function-calls --trace-import-from-derivation "
+    "--no-trace-import-from-derivation --trace-verbose --no-trace-verbose "
+    "--trust-tarballs-from-git-forges --no-trust-tarballs-from-git-forges --use-case-hack "
+    "--no-use-case-hack --use-cgroups --no-use-cgroups --use-registries --no-use-registries "
+    "--use-sqlite-wal --no-use-sqlite-wal --use-xdg-base-directories "
+    "--no-use-xdg-base-directories --warn-dirty --no-warn-dirty --warn-short-path-literals "
+    "--no-warn-short-path-literals "
+    "--build-compress-log --build-fallback --build-impersonate-linux-26 --build-keep-log "
+    "--build-use-chroot --build-use-sandbox --build-use-substitutes --env-keep-derivations "
+    "--gc-keep-derivations --gc-keep-outputs --relaxed-sandbox"
+)
+#: (1.3.13) The flags of the other nix.conf settings of that page (Nix 2.35.6): each takes
+#: one word, its value, and so does the ``extra-`` form of each list setting, which appends
+#: to it ("for settings that take a list of items, you can prefix the name of the setting
+#: by extra- to append"; ``isAppendable``, src/libutil/include/nix/util/config-impl.hh and
+#: src/libstore/globals.cc), and each alias the source gives a setting
+#: (``commit-lockfile-summary``, ``build-timeout``, ``build-cores``, ``binary-caches``
+#: ...). Nix reads a flag's value from the next word only: ``Args::processFlag``
+#: (src/libutil/args.cc) looks the whole word up, so ``--cores=4`` names no flag. A
+#: setting this table does not hold is read both ways, as any unknown option is.
+_NIX_SETTING_VALUES = _names(
+    "--access-tokens --allowed-impure-host-deps --allowed-uris --allowed-users --bash-prompt "
+    "--bash-prompt-prefix --bash-prompt-suffix --binary-cache-public-keys --binary-caches "
+    "--binary-caches-parallel-connections --build-chroot-dirs --build-cores --build-dir "
+    "--build-hook --build-max-jobs --build-max-log-size --build-max-silent-time "
+    "--build-poll-interval --build-sandbox-paths --build-timeout --build-users-group --builders "
+    "--commit-lock-file-summary --commit-lockfile-summary --connect-timeout --cores --diff-hook "
+    "--download-attempts --download-buffer-size --download-speed "
+    "--eval-attrset-update-layer-rhs-threshold --eval-profile-file --eval-profiler "
+    "--eval-profiler-frequency --eval-system --experimental-features --external-builders "
+    "--extra-access-tokens --extra-allowed-uris --extra-allowed-users --extra-build-hook "
+    "--extra-experimental-features --extra-extra-platforms --extra-hashed-mirrors "
+    "--extra-ignored-acls --extra-impure-env --extra-nix-path --extra-platforms "
+    "--extra-sandbox-paths --extra-secret-key-files --extra-substituters --extra-system-features "
+    "--extra-trusted-public-keys --extra-trusted-substituters --extra-trusted-users "
+    "--filetransfer-retry-attempts --filetransfer-retry-delay "
+    "--filetransfer-retry-delay-rate-limited --filetransfer-retry-max-delay --flake-registry "
+    "--gc-reserved-space --hashed-mirrors --http-connections --id-count --ignored-acls "
+    "--impure-env --json-log-path --lint-absolute-path-literals --lint-short-path-literals "
+    "--lint-url-literals --log-lines --max-build-log-size --max-call-depth --max-free --max-jobs "
+    "--max-silent-time --max-substitution-jobs --min-free --min-free-check-interval "
+    "--nar-buffer-size --narinfo-cache-meta-ttl --narinfo-cache-negative-ttl "
+    "--narinfo-cache-positive-ttl --netrc-file --nix-path --plugin-files --post-build-hook "
+    "--pre-build-hook --sandbox-build-dir --sandbox-dev-shm-size --sandbox-paths "
+    "--secret-key-files --ssl-cert-file --stalled-download-timeout --start-id --store "
+    "--substituters --substitution-max-jobs --system --system-features --tarball-ttl --timeout "
+    "--trusted-binary-caches --trusted-public-keys --trusted-substituters --trusted-users "
+    "--upgrade-nix-store-path-url --user-agent-suffix --warn-large-path-threshold"
+)
 #: nix-shell, https://nix.dev/manual/nix/stable/command-ref/nix-shell.html: ``--command
 #: cmd`` and ``--run cmd`` run cmd in a shell; with neither it "starts an interactive
-#: shell".
-_NIX_SHELL = _Starter(lines=_names("--run --command"), program=False, bare=True)
+#: shell". (1.3.13) Its other options, from that page and its common options (Nix 2.35):
+#: ``-p`` and ``-E`` say how its operands are read and take no word; ``-i`` takes one in a
+#: ``#!`` line (elsewhere nix-shell refuses it). (1.3.13) ``--command``'s line runs in an
+#: interactive shell that nix-shell ends with an ``exit`` it adds after the line: "This
+#: command is executed in an interactive shell. (Use `--run` to use a non-interactive shell
+#: instead.) However, a call to `exit` is implicitly added to the command, so the shell will
+#: exit after running the command. To prevent this, add `return` at the end" (the page
+#: above). The shell is interactive when stdin and stderr are terminals and no ``--run`` is
+#: given (``isatty(STDIN_FILENO) && isatty(STDERR_FILENO)``, https://github.com/NixOS/nix/
+#: blob/master/src/nix/nix-build/nix-build.cc), as it is for a bare ``nix-shell``.
+_NIX_SHELL = _Starter(
+    values=_names(
+        "-A --attr -I --include --exclude --keep -i -j --max-jobs --cores --max-silent-time "
+        "--timeout --eval-store --log-format --arg-from-stdin --store -o --out-link --add-root "
+        "--drv-link"
+    )
+    | _NIX_SETTING_VALUES,
+    pairs=_names("--arg --argstr --arg-from-file --option --override-flake"),
+    flags=_names(
+        "-p --packages -E --expr --pure --impure --repair --fallback --readonly-mode -k "
+        "--keep-going -K --keep-failed -Q --no-build-output -v --verbose --quiet --debug "
+        "--debugger --dry-run --no-out-link --no-link --help --version"
+    )
+    | _NIX_SETTING_FLAGS,
+    lines=_names("--run --command"),
+    program=False,
+    bare=True,
+    nix=True,
+    kept_open=_names("--command"),
+)
+#: (1.3.13) Words with which a line keeps the interactive shell nix-shell's ``--command``
+#: starts open after it (:meth:`ShellCommandPolicy._kept_open`): ``return`` leaves the
+#: startup file the line is read from, and ``alias`` and ``enable`` (``alias exit=:``,
+#: ``enable -n exit``) change what the ``exit`` after it runs, as a function named ``exit``
+#: does.
+_KEEPING_OPEN = frozenset({"return", "enable", "alias"})
 #: The new Nix CLI's options that take two words (``--option NAME VALUE``).
 _NIX_PAIRS = _names("--option --arg --argstr --arg-from-file --override-input --override-flake")
+#: (1.3.13) The new Nix CLI's common options that take one word and none
+#: (https://nix.dev/manual/nix/stable/command-ref/new-cli/nix3-develop.html, Nix 2.35:
+#: "Common evaluation options", "Common flake-related options", "Logging-related
+#: options", "Miscellaneous global options"; ``--expr`` takes the expression here).
+_NIX_COMMON_VALUES = _names(
+    "--eval-store -I --include --inputs-from --output-lock-file --reference-lock-file "
+    "--update-input --log-format --expr -f --file --arg-from-stdin -j --max-jobs --cores "
+    "--store --builders"
+)
+_NIX_COMMON_FLAGS = _names(
+    "--debugger --impure --commit-lock-file --no-update-lock-file --no-write-lock-file "
+    "--no-registries --recreate-lock-file --debug -v --verbose --quiet -L --print-build-logs "
+    "--offline --refresh --repair --help --version --keep-going --keep-failed --fallback"
+)
 #: nix run, https://nix.dev/manual/nix/stable/command-ref/new-cli/nix3-run.html: ``nix run
 #: [option…] installable args…``, the args passed to the installable's program.
 _NIX_RUN = _Starter(
@@ -10783,13 +11472,34 @@ _NIX_RUN = _Starter(
 #: nix shell and nix develop, https://nix.dev/manual/nix/stable/command-ref/new-cli/
 #: nix3-env-shell.html and nix3-develop.html: ``-c`` / ``--command`` "Command and arguments
 #: to be executed"; without it they start a shell. nix develop's phase options run a
-#: phase of the build instead.
-_NIX_SHELL3 = _Starter(trailing=_names("-c --command"), program=False, bare=True)
+#: phase of the build instead. (1.3.13) Their own options beside the common ones: ``-k`` /
+#: ``--keep-env-var`` and ``-u`` / ``--unset-env-var`` take a name, ``-s`` /
+#: ``--set-env-var`` a name and a value, nix develop's ``--profile`` a path and
+#: ``--redirect`` two words.
+_NIX_SHELL3 = _Starter(
+    values=_NIX_COMMON_VALUES
+    | _NIX_SETTING_VALUES
+    | _names("-k --keep-env-var -u --unset-env-var"),
+    pairs=_NIX_PAIRS | _names("-s --set-env-var"),
+    flags=_NIX_COMMON_FLAGS
+    | _NIX_SETTING_FLAGS
+    | _names("--stdin -i --ignore-env --ignore-environment"),
+    trailing=_names("-c --command"),
+    program=False,
+    bare=True,
+    nix=True,
+)
 _NIX_DEVELOP = _Starter(
+    values=_NIX_COMMON_VALUES
+    | _NIX_SETTING_VALUES
+    | _names("-k --keep-env-var -u --unset-env-var --profile"),
+    pairs=_NIX_PAIRS | _names("-s --set-env-var --redirect"),
+    flags=_NIX_COMMON_FLAGS | _NIX_SETTING_FLAGS | _names("-i --ignore-env --ignore-environment"),
     trailing=_names("-c --command"),
     idle=_names("--unpack --configure --build --check --install --installcheck --phase"),
     program=False,
     bare=True,
+    nix=True,
 )
 #: lxc exec, https://documentation.ubuntu.com/lxd/latest/reference/manpages/lxc/exec/:
 #: ``lxc exec [<remote>:]<instance> [flags] [--] <command line>``, "executed directly using
@@ -10807,6 +11517,35 @@ _LXC_EXEC = _Starter(
 #: [name|id] [-- extra_ssh_args]``, ``-c`` / ``--command`` "executes a single command on
 #: the machine via SSH"; the extra arguments reach ``ssh``.
 _VAGRANT_SSH = _Starter(lines=_names("-c --command"), program=False, dash_line=True)
+#: (1.3.13) Subcommands that open a shell and name no command: ``pipenv shell`` "Spawns a
+#: shell within the virtualenv" (https://pipenv.pypa.io/en/latest/cli.html, its
+#: ``SHELL_ARGS`` handed to that shell), ``poetry shell`` "runs a subshell with virtual
+#: environment activated" (poetry-plugin-shell; built in before Poetry 2.0), and LXD's
+#: default alias ``shell``, ``exec @ARGS@ -- su -l``. With stdin fed, the shell runs what it
+#: reads; only their help starts nothing, and only where it is read as an option: first,
+#: after flags alone (:func:`_idle_first`). ``flags``: pipenv shell's own, Poetry's and
+#: lxc's global ones.
+_PIPENV_SHELL = _Starter(
+    flags=_names("--fancy --anyway -q --quiet"),
+    idle=_names("-h --help"),
+    program=False,
+    bare=True,
+)
+_POETRY_SHELL = _Starter(
+    flags=_names(
+        "-q --quiet -v -vv -vvv --verbose --ansi --no-ansi -n --no-interaction --no-plugins "
+        "--no-cache"
+    ),
+    idle=_names("-h --help -V --version"),
+    program=False,
+    bare=True,
+)
+_LXC_SHELL = _Starter(
+    flags=_names("--debug -q --quiet -v --verbose --force-local"),
+    idle=_names("-h --help --version"),
+    program=False,
+    bare=True,
+)
 #: xcrun, xcrun(1) (macOS): ``xcrun [--sdk <SDK name>] <tool name> ... tool arguments
 #: ...``; with ``--find`` or a ``--show-*`` option it prints and runs nothing.
 _XCRUN = _Starter(
@@ -10824,8 +11563,8 @@ _STARTERS: dict[str, dict[tuple[str, ...], _Starter]] = {
     "uv": {("run",): _UV_RUN, ("tool", "run"): _UV_TOOL_RUN},
     "uvx": {(): _UV_TOOL_RUN},
     "conda": {("run",): _CONDA_RUN},
-    "pipenv": {("run",): _PIPENV_RUN},
-    "poetry": {("run",): _POETRY_RUN},
+    "pipenv": {("run",): _PIPENV_RUN, ("shell",): _PIPENV_SHELL},
+    "poetry": {("run",): _POETRY_RUN, ("shell",): _POETRY_SHELL},
     "bundle": {("exec",): _BUNDLE_EXEC},
     "bundler": {("exec",): _BUNDLE_EXEC},
     "npx": {(): _NPX},
@@ -10836,12 +11575,36 @@ _STARTERS: dict[str, dict[tuple[str, ...], _Starter]] = {
     "direnv": {("exec",): _DIRENV_EXEC},
     "nix-shell": {(): _NIX_SHELL},
     "nix": {("run",): _NIX_RUN, ("shell",): _NIX_SHELL3, ("develop",): _NIX_DEVELOP},
-    "lxc": {("exec",): _LXC_EXEC},
+    "lxc": {("exec",): _LXC_EXEC, ("shell",): _LXC_SHELL},
     "vagrant": {("ssh",): _VAGRANT_SSH},
     "xcrun": {(): _XCRUN},
 }
 #: Global options before a subcommand that take two words.
 _STARTER_GLOBAL_PAIRS = {"nix": _NIX_PAIRS}
+#: (1.3.13) Global options before a subcommand that take the next word as their value, so
+#: that word is never the subcommand, and those that take none: Poetry 2.5's
+#: (https://python-poetry.org/docs/cli/#global-options), pipenv's ("Global Options",
+#: https://pipenv.pypa.io/en/latest/cli.html) and LXD's lxc's ("Options",
+#: https://documentation.ubuntu.com/lxd/latest/reference/manpages/lxc/; its flags take a
+#: value only after ``=``). An option in neither table may take the next word or not.
+_STARTER_GLOBAL_VALUES = {
+    "poetry": _names("-C --directory -P --project"),
+    "pipenv": _names("--python --pypi-mirror"),
+    "lxc": _names("--project"),
+}
+_STARTER_GLOBAL_FLAGS = {
+    "poetry": _names(
+        "-h --help -q --quiet -V --version --ansi --no-ansi -n --no-interaction --no-plugins "
+        "--no-cache -v -vv -vvv --verbose"
+    ),
+    "pipenv": _names(
+        "--where --venv --py --envs --rm --bare --man --support --site-packages --clear -q "
+        "--quiet -v --verbose --version -h --help"
+    ),
+    "lxc": _names(
+        "--all --debug --force-local -h --help -q --quiet --sub-commands -v --verbose --version"
+    ),
+}
 #: The most places a starter's subcommand or program may start, or commands it may run,
 #: that the check reads (1.3.11): each option it does not know adds a place, and reading
 #: them all would cost the square of the line. Past it the line is refused.
@@ -10859,20 +11622,31 @@ def _subcommand_places(name: str, argv: list[str]) -> list[tuple[int, int, _Star
     of its first word and of the word after it, and its reading. It is right after the
     program, or after options before it, each option word read as perhaps taking the next
     word (a two-word one, :data:`_STARTER_GLOBAL_PAIRS`, the next two), so a value that
-    spells a subcommand is read as one too (it only adds commands)."""
+    spells a subcommand is read as one too (it only adds commands). Since 1.3.13 the word
+    after a global option that surely takes it (:data:`_STARTER_GLOBAL_VALUES`, not itself
+    perhaps a value) is that value alone, and one that surely takes none
+    (:data:`_STARTER_GLOBAL_FLAGS`) is no value."""
     table = _STARTERS[name]
     found: list[tuple[int, int, _Starter]] = [(1, 1, table[()])] if () in table else []
     pairs = _STARTER_GLOBAL_PAIRS.get(name, frozenset())
+    values = _STARTER_GLOBAL_VALUES.get(name, frozenset())
+    flags = _STARTER_GLOBAL_FLAGS.get(name, frozenset())
     optional = 0  # how many words after the last option may be its values
+    value = False  # (1.3.13) the word is surely the value of the option before it
     for index in range(1, len(argv)):
+        word = argv[index]
+        if value:
+            value = False
+            continue
         found += [
             (index, index + len(path), starter)
             for path, starter in table.items()
             if path and tuple(argv[index : index + len(path)]) == path
         ]
-        word = argv[index]
         if word.startswith("-") and word not in ("-", "--"):
-            optional = 2 if word in pairs else 0 if "=" in word else 1
+            value = optional == 0 and word in values
+            known = value or (optional == 0 and word in flags)
+            optional = 0 if known else 2 if word in pairs else 0 if "=" in word else 1
         elif optional > 0:
             optional -= 1
         else:
@@ -10887,65 +11661,184 @@ _OptionStep = tuple[list[tuple[str, str]], int]
 def _starter_step(starter: _Starter, args: list[str], index: int) -> list[_OptionStep]:
     """The readings of the option word ``args[index]`` (1.3.11): one for an option the
     starter knows (none when its value is missing), two for one it does not, read as a
-    flag and as taking the next word."""
+    flag and as taking the next word. For a ``folded`` starter (1.3.13) a long option's
+    name is also read in ASCII lower case, as Perl's Getopt::Long reads it, beside the
+    readings of the name as written."""
+    word = args[index]
+    if not word.startswith("--"):
+        return _short_step(starter, args, index)
+    steps = _long_step(starter, args, index, word)
+    name, equals, value = word.partition("=")
+    lowered = name.translate(_ASCII_LOWER)
+    if starter.folded and lowered != name:
+        folded = _long_step(starter, args, index, f"{lowered}{equals}{value}")
+        if starter.folded_only and lowered in _starter_names(starter):
+            return folded
+        steps += [step for step in folded if step not in steps]
+    return steps
+
+
+def _starter_names(starter: _Starter) -> frozenset[str]:
+    """Every option name ``starter``'s tables hold (1.3.13)."""
+    return (
+        starter.values
+        | starter.pairs
+        | starter.flags
+        | starter.lines
+        | starter.joined
+        | starter.trailing
+        | starter.directory
+        | starter.idle
+        | starter.numbers
+    )
+
+
+#: (1.3.13) ASCII upper-case letters to lower case, as Perl's ``lc`` folds a byte string.
+_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+
+
+def _long_step(starter: _Starter, args: list[str], index: int, word: str) -> list[_OptionStep]:
+    """The readings of the long option ``word`` at ``args[index]`` (1.3.11)."""
+    takes = starter.values | starter.lines | starter.directory
+    known = starter.flags | starter.joined | starter.idle | starter.trailing
+    following = args[index + 1] if index + 1 < len(args) else ""
+    name, equals, value = word.partition("=")
+    if equals:
+        return [([(name, value)], index + 1)]
+    if name in starter.numbers:
+        return _number_step([], name, args, index)
+    if name in starter.pairs:
+        return [([(name, " ".join(args[index + 1 : index + 3]))], index + 3)]
+    if name in takes:
+        return [([(name, following)], index + 2)] if index + 1 < len(args) else []
+    if name in known:
+        return [([(name, "")], index + 1)]
+    return [([(name, "")], index + 1), ([(name, following)], index + 2)]
+
+
+def _short_step(starter: _Starter, args: list[str], index: int) -> list[_OptionStep]:
+    """The readings of the short option cluster ``args[index]`` (1.3.11). A letter the
+    starter does not know is read as taking the rest of the word or the next word as its
+    value and (1.3.13) as a flag the rest of the cluster follows, so a known letter after
+    it is read (``-YJ prof``); a ``numbers`` letter is read as Getopt::Long reads an
+    optional number (``-l5k`` is ``-l 5 -k``)."""
     word = args[index]
     takes = starter.values | starter.lines | starter.directory
     known = starter.flags | starter.joined | starter.idle | starter.trailing
     following = args[index + 1] if index + 1 < len(args) else ""
-    if word.startswith("--"):
-        name, equals, value = word.partition("=")
-        if equals:
-            return [([(name, value)], index + 1)]
-        if name in starter.pairs:
-            return [([(name, " ".join(args[index + 1 : index + 3]))], index + 3)]
-        if name in takes:
-            return [([(name, following)], index + 2)] if index + 1 < len(args) else []
-        if name in known:
-            return [([(name, "")], index + 1)]
-        return [([(name, "")], index + 1), ([(name, following)], index + 2)]
     found: list[tuple[str, str]] = []
+    steps: list[_OptionStep] = []
+    unknown = 0
     for position in range(1, len(word)):
         letter, rest = f"-{word[position]}", word[position + 1 :]
         if letter in takes:
             if rest:
-                return [([*found, (letter, rest)], index + 1)]
-            return [([*found, (letter, following)], index + 2)] if index + 1 < len(args) else []
-        if letter not in known:
-            return [
-                ([*found, (letter, rest)], index + 1),
-                ([*found, (letter, following)], index + 2),
-            ]
+                return [*steps, ([*found, (letter, rest)], index + 1)]
+            if index + 1 < len(args):
+                steps.append(([*found, (letter, following)], index + 2))
+            return steps
+        if letter in starter.numbers and not rest:
+            return [*steps, *_number_step(found, letter, args, index)]
+        if letter in starter.numbers and _ascii_digits(rest):
+            return [*steps, ([*found, (letter, rest)], index + 1)]
+        if letter not in known and (letter not in starter.numbers or _has_digit(rest)):
+            unknown += 1
+            steps.append(([*found, (letter, rest)], index + 1))
+            if letter not in starter.numbers:
+                steps.append(([*found, (letter, following)], index + 2))
+            if not rest or unknown >= _MAX_UNKNOWN_LETTERS:
+                return steps
         found.append((letter, ""))
-    return [(found, index + 1)]
+    return [*steps, (found, index + 1)]
 
 
-def _starter_options(starter: _Starter, args: list[str]) -> tuple[set[int], list[tuple[str, str]]]:
+#: (1.3.13) The letters a starter does not know that one option cluster is read past: each
+#: is read three ways, the cluster going on after it (:func:`_short_step`). The last one is
+#: read as 1.3.11 read the first, taking the rest of the word or the next word, and the
+#: cluster ends there: refusing past it refused ``pipenv run -v pytest -pno:cacheprovider``,
+#: where ``-v pytest`` read as an option and its value made pytest's word a cluster.
+_MAX_UNKNOWN_LETTERS = 8
+
+
+def _has_digit(text: str) -> bool:
+    return any("0" <= character <= "9" for character in text)
+
+
+#: (1.3.13) A word with no digit that some Getopt::Long's ``PAT_FLOAT`` may still take as a
+#: number: 2.52's (Perl 5.34) takes ``._`` and ``._e_`` (``(?=[0-9.])[0-9_]*(\.[0-9_]+)?``),
+#: older ones ``_`` (``[0-9_]+``), and Perl's ``$`` takes a line feed after it; a union of
+#: those shapes, so a word any of them takes is read both ways.
+_DIGITLESS_NUMBER = re.compile(r"[-+]?[0-9._]+(?:[eE][-+]?[0-9_]*)?\n?")
+
+
+def _number_step(
+    found: list[tuple[str, str]], name: str, args: list[str], index: int
+) -> list[_OptionStep]:
+    """The readings of the ``numbers`` option ``name``, written last in ``args[index]``
+    with no value (1.3.13): Getopt::Long takes the next word as its value only when it
+    reads as a number (``l:f``; ``-l 5`` is 5, ``-l convert`` is ``-l`` alone), so a word
+    of ASCII digits is read as the value, one with no digit as the next word unless a
+    Getopt::Long may read it as a number (:data:`_DIGITLESS_NUMBER`: ``-l ._ eval`` runs
+    ``eval`` under Perl 5.34), and any other both ways (``-5``, ``1e3`` and ``0x5`` are
+    numbers to Getopt::Long 2.52)."""
+    alone = ([*found, (name, "")], index + 1)
+    following = args[index + 1] if index + 1 < len(args) else ""
+    if not following or not (_has_digit(following) or _DIGITLESS_NUMBER.fullmatch(following)):
+        return [alone]
+    taken = ([*found, (name, args[index + 1])], index + 2)
+    return [taken] if _ascii_digits(args[index + 1]) else [alone, taken]
+
+
+def _starter_options(
+    starter: _Starter,
+    args: list[str],
+    *,
+    whole: bool = True,
+    active: set[int] | None = None,
+) -> tuple[set[int], list[tuple[str, str]]]:
     """Each place in ``args`` where the program may start, past the options and the
     starter's operands, and every option read before one (1.3.11). An option the starter
     does not know is read both ways (:func:`_starter_step`), so a start may have several
-    places; options may follow its operands (lxc's ``exec c --cwd D -- cmd``)."""
+    places; options may follow its operands (lxc's ``exec c --cwd D -- cmd``). A known
+    option written last with no value is refused (1.3.13) unless ``args`` are only the
+    words before one place (``whole`` False), where a reading may cut off its value.
+    ``active`` (1.3.13) collects the places some reading reaches with no ``idle`` option
+    before them: in ``xcrun -zf bash -c LINE`` only the reading of ``-z`` as a flag gives
+    ``-f``, and the one where ``-z`` takes ``f`` runs bash."""
     starts: set[int] = set()
     options: list[tuple[str, str]] = []
-    seen: set[tuple[int, int]] = set()
-    todo = [(0, 0)]
+    seen: set[tuple[int, int, bool]] = set()
+    todo = [(0, 0, False)]
+
+    def start(place: int, idle: bool) -> None:
+        starts.add(place)
+        if active is not None and not idle:
+            active.add(place)
+
     while todo:
-        index, operands = todo.pop()
-        if (index, operands) in seen or index > len(args):
+        index, operands, idle = todo.pop()
+        if (index, operands, idle) in seen or index > len(args):
             continue
-        seen.add((index, operands))
+        seen.add((index, operands, idle))
         word = args[index] if index < len(args) else None
         if word == "--":
-            starts.add(index + 1 + max(starter.operands - operands, 0))
+            start(index + 1 + max(starter.operands - operands, 0), idle)
             continue
         if word is None or word == "-" or not word.startswith("-"):
             if word is not None and operands < starter.operands:
-                todo.append((index + 1, operands + 1))
+                todo.append((index + 1, operands + 1, idle))
             else:
-                starts.add(index)
+                start(index, idle)
             continue
-        for given, after in _starter_step(starter, args, index):
+        steps = _starter_step(starter, args, index)
+        if not steps and whole:
+            # (1.3.13) an option it knows ends the words before its value: what xargs
+            # appends there is that value and the command
+            raise _Unanalyzable(f"its {word.partition('=')[0]} has no value")
+        for given, after in steps:
             options += given
-            todo.append((after, operands))
+            stops = idle or any(name in starter.idle for name, _ in given)
+            todo.append((after, operands, stops))
     return starts, options
 
 
@@ -10990,6 +11883,92 @@ def _starter_program(starter: _Starter, rest: list[str], names: set[str]) -> Inn
     return list(rest)
 
 
+#: (1.3.13) A place in a Nix command's words: the word's index, and 0 for the word itself
+#: or the offset of the letter or the rest a compound option was split at.
+_NixPlace = tuple[int, int]
+
+
+def _ascii_letter(character: str) -> bool:
+    return character.isascii() and character.isalpha()
+
+
+def _nix_after(word: str, index: int, offset: int) -> _NixPlace:
+    """The place after the letter at ``offset`` of a compound option ``word``."""
+    return (index, offset + 1) if offset + 1 < len(word) else (index + 1, 0)
+
+
+def _nix_item(args: list[str], place: _NixPlace) -> tuple[str, _NixPlace]:
+    """The word Nix reads as an option or operand at ``place``, and the place after it
+    (1.3.13). Nix's ``Args::parseCmdline`` splits a compound option there: ``-Lc`` is ``-L
+    -c``, and at the first character that is no letter the rest is a word of its own
+    (``-j4`` is ``-j 4``), split again when it is read the same way."""
+    index, offset = place
+    word = args[index]
+    if offset and _ascii_letter(word[offset]):
+        return f"-{word[offset]}", _nix_after(word, index, offset)
+    if len(word) - offset > 2 and word[offset] == "-" and _ascii_letter(word[offset + 1]):
+        return f"-{word[offset + 1]}", _nix_after(word, index, offset + 1)
+    return word[offset:], (index + 1, 0)
+
+
+def _nix_value(args: list[str], place: _NixPlace) -> _NixPlace | None:
+    """The place after the word an option takes at ``place``, which Nix takes as it is,
+    unsplit; None when there is none."""
+    index, offset = place
+    if index >= len(args):
+        return None
+    if offset and _ascii_letter(args[index][offset]):
+        return _nix_after(args[index], index, offset)
+    return (index + 1, 0)
+
+
+def _nix_reads_no_command(starter: _Starter, args: list[str]) -> bool:
+    """Whether some reading of ``args`` with ``starter``'s option tables reaches their end
+    naming no command (1.3.13): an option it does not know is read as taking no word and as
+    taking one; an option that runs a command, or runs nothing, ends a reading. One whose
+    value is missing counts as reaching the end (Nix refuses the line, but a table that
+    gives an option a word it does not take must not hide a shell). After ``--`` no command
+    option is read."""
+    todo: list[_NixPlace] = [(0, 0)]
+    seen: set[_NixPlace] = set()
+    ends = starter.lines | starter.trailing | starter.idle
+    while todo:
+        place = todo.pop()
+        if place in seen:
+            continue
+        seen.add(place)
+        if place[0] >= len(args):
+            return True
+        word, after = _nix_item(args, place)
+        if word == "--":
+            return True
+        if word in ends:
+            continue
+        nexts: list[_NixPlace | None] = [after]
+        if word.startswith("-") and word != "-" and word not in starter.flags:
+            taken = _nix_value(args, after)
+            if word in starter.pairs:
+                nexts = [_nix_value(args, taken) if taken is not None else None]
+            else:
+                nexts = [taken] if word in starter.values else [after, taken]
+        if None in nexts:
+            return True
+        todo += [step for step in nexts if step is not None]
+    return False
+
+
+def _idle_first(starter: _Starter, args: list[str]) -> bool:
+    """Whether an ``idle`` option of a starter that names no command comes first in
+    ``args``, only ``flags`` before it (1.3.13). Later it may be an option's value or the
+    shell's argument (``pipenv shell -- -c LINE --help``), where it starts nothing."""
+    for word in args:
+        if word in starter.idle:
+            return True
+        if word not in starter.flags:
+            return False
+    return False
+
+
 def _starter_search(name: str, starter: _Starter, args: list[str]) -> list[Inner]:
     """What a starter whose operands name no program runs (1.3.11): each line its
     ``lines`` options give, the program and words after a ``trailing`` option, and for
@@ -10999,6 +11978,9 @@ def _starter_search(name: str, starter: _Starter, args: list[str]) -> list[Inner
     for index, word in enumerate(args):
         _within_starts(name, len(found))
         option, equals, value = word.partition("=")
+        if (option in starter.lines or word in starter.trailing) and not equals:
+            if index + 1 == len(args):  # (1.3.13) what xargs appends is its line
+                raise _Unanalyzable(f"its {option} has no value")
         if option in starter.lines:
             if equals or index + 1 < len(args):
                 found.append(value if equals else args[index + 1])
@@ -11008,10 +11990,344 @@ def _starter_search(name: str, starter: _Starter, args: list[str]) -> list[Inner
             found.append(args[index + 1 :])
         elif word == "--" and starter.dash_line and index + 1 < len(args):
             found.append(["ssh", "vagrant", *args[index + 1 :]])
-    idle = any(word.partition("=")[0] in starter.idle for word in args)
-    if starter.bare and not found and not idle:
+    if starter.lines or starter.trailing:
+        idle = any(word.partition("=")[0] in starter.idle for word in args)
+    else:
+        idle = _idle_first(starter, args)
+    if starter.bare and (
+        not found and not idle or starter.nix and _nix_reads_no_command(starter, args)
+    ):
         raise _Unanalyzable(f"{_label(name)} with no command starts a shell that reads stdin")
     return found
+
+
+def _kept_open_lines(starter: _Starter, args: list[str]) -> list[str]:
+    """The lines ``starter``'s ``kept_open`` options give in ``args`` (1.3.13), every word
+    searched as :func:`_starter_search` searches it. nix-shell reads no ``--command=LINE``:
+    :func:`_nix_reads_no_command` reads that word as an option it does not know."""
+    return [args[index + 1] for index, word in enumerate(args[:-1]) if word in starter.kept_open]
+
+
+def _exit_runs_last(line: str) -> bool:
+    """Whether the ``exit`` nix-shell writes after its ``--command`` line (``LINE + "\nexit"``,
+    1.3.13) runs once the line has run: a command of its own at the top level, after a line
+    break, outside every compound command, pipeline, ``&&`` / ``||`` list, subshell and
+    heredoc body, with no syntax error before it (:class:`_ExitReader`). A line this reading
+    does not follow is read as keeping the shell open, as is one with a carriage return,
+    which bash reads as part of a word (``fi\r`` closes nothing)."""
+    if "\r" in line:
+        return False  # bash reads it in a word, which the scan here does not
+    text = line + "\nexit"
+    try:
+        if _Line.scan(text).body_heredoc:
+            # (1.3.13) each body line, its delimiter's included, left empty as bash reads
+            # it (`<<-` strips its tabs, a quoted delimiter is read whole), the `exit` too
+            # when it is one; a body that does not end raises
+            text = _joined(text, blank=True)
+        return _ExitReader(_Line.scan(text)).reads_exit_last()
+    except (_Unanalyzable, ValueError, IndexError):
+        return False
+
+
+@dataclass
+class _Frame:
+    """(1.3.13) A compound command :class:`_ExitReader` is inside: its kind (``if``,
+    ``loop``, ``case``, ``group``, ``subshell``), the part being read, and how many
+    commands that part holds so far."""
+
+    kind: str
+    part: str
+    commands: int = 0
+
+
+#: (1.3.13) The reserved words that open a compound command in command position, with the
+#: kind and first part :class:`_ExitReader` gives it.
+_OPENERS = {
+    "if": ("if", "cond"),
+    "while": ("loop", "cond"),
+    "until": ("loop", "cond"),
+    "for": ("loop", "head"),
+    "select": ("loop", "head"),
+    "case": ("case", "word"),
+    "{": ("group", "body"),
+}
+#: (1.3.13) Reserved words that move a compound command on: the kind and parts each may
+#: follow, and the part it starts (None: the compound command ends).
+_MOVERS = {
+    "then": ("if", ("cond",), "then"),
+    "elif": ("if", ("then",), "cond"),
+    "else": ("if", ("then",), "else"),
+    "fi": ("if", ("then", "else"), None),
+    "do": ("loop", ("cond",), "body"),
+    "done": ("loop", ("body",), None),
+    "}": ("group", ("body",), None),
+}
+#: (1.3.13) Words :class:`_ExitReader` does not follow in command position.
+_UNFOLLOWED = frozenset({"in", "function", "coproc", "]]", "esac"})
+#: (1.3.13) The further words bash reserves in command position.
+_RESERVED = frozenset({"!", "time", "[[", "esac", *_UNFOLLOWED})
+
+
+class _ExitReader:
+    """(1.3.13) Reads the tokens of a nix-shell ``--command`` line with the ``exit`` written
+    after it as bash parses them, refusing (``_Unanalyzable``) a syntax error or a shape
+    it does not follow: an operator with no command before it, a list or pipe operator
+    with none after it, a redirection with no target, an unclosed or stray compound
+    command, a word after one (``fi x``), ``;;`` outside ``case``, an empty compound part."""
+
+    def __init__(self, scanned: _Line) -> None:
+        self.tokens, self.breaks = scanned.tokens, scanned.breaks
+        self.plain_arrays, self.descriptors = scanned.plain_arrays, scanned.descriptors
+        self.declaring_words = scanned.declaring
+        self.frames: list[_Frame] = []
+        self.command_position = True
+        self.completed = False  # a command ended, no separator since
+        self.pending = ""  # "list" after && || | |&, "redirect", "prefix" after ! or time
+        self.inside = ""  # "array" in NAME=(...), "test" in [[ ... ]]
+        self.last_word = ""
+        self.assigned = False  # only assignments so far in this command
+        self.declaring = False  # (1.3.13) this command's word is a declaring builtin
+        self.redirected = False  # (1.3.13) a redirection came in this command
+        self.pattern_word = False  # (1.3.13) a case pattern's word came, no `|` or `)` since
+        self.word_index = -1
+        self.closed = False  # a compound command or [[ test ended, no separator since
+
+    def reads_exit_last(self) -> bool:
+        """Whether the last token is the ``exit`` after a line break, read at the top
+        level, with nothing pending."""
+        *line, last = self.tokens
+        for index, (token, is_operator) in enumerate(line):
+            self._step(index, token, is_operator)
+        return (
+            last == ("exit", False)
+            and len(line) - 1 in self.breaks
+            and not self.frames
+            and not self.pending
+            and not self.inside
+        )
+
+    def _step(self, index: int, token: str, is_operator: bool) -> None:
+        if self.inside:
+            self._inside(index, token, is_operator)
+        elif index in self.breaks:
+            self.assigned = self.closed = self.declaring = self.redirected = False
+            self._break()
+        elif is_operator:
+            if "<" in token or ">" in token:
+                # (1.3.13) a redirection keeps the assignments and a compound command's end,
+                # but bash 5.3 and 3.2 read `NAME=(` after one as a syntax error, among
+                # assignments (`x=1 >f a=(1)`, `a=(1) >f b=(2)`), before a declaring
+                # builtin (`x=1 >f declare a=(1)`) or among its words (`declare >f a=(1)`)
+                self.redirected = True
+            elif token != "(":  # nosec B105 - a shell token, not a password
+                self.assigned = self.closed = self.declaring = self.redirected = False
+            self._operator(index, token)
+        else:
+            self._word(index, token)
+            self.last_word = token
+
+    def _inside(self, index: int, token: str, is_operator: bool) -> None:
+        if (self.inside, token, is_operator) in (("array", ")", True), ("test", "]]", False)):
+            self.closed = self.inside == "test"
+            self.inside, self.completed = "", True
+        elif index in self.breaks and self.inside == "test":
+            raise _Unanalyzable("it breaks a [[ test")
+        elif is_operator and self.inside == "array" and index not in self.breaks:
+            raise _Unanalyzable("it holds an operator in an array")
+
+    def _break(self) -> None:
+        if self.pending in ("redirect", "prefix"):
+            raise _Unanalyzable("a line break ends it early")
+        top = self.frames[-1] if self.frames else None
+        if top is not None and top.kind == "loop" and top.part == "head":
+            top.part = "head-end"
+        if self._in_patterns() and (top is not None and top.commands):
+            raise _Unanalyzable("it breaks a case pattern")  # (1.3.13) `a\nb)`, `a|\nb)`
+        self.completed = False
+        if top is None or top.kind != "case" or top.part == "body":
+            self.command_position = True
+
+    def _operator(self, index: int, token: str) -> None:
+        if "<" in token or ">" in token:
+            self._start_command()
+            self.pending = "redirect"
+        elif token == "|" and self._in_patterns():  # nosec B105 - a shell token, not a password
+            if not self.pattern_word:
+                raise _Unanalyzable("it reads a | with no case pattern before it")  # `|a)`
+            self.pattern_word = False
+            return  # `a|b)`, a pattern's alternatives
+        elif token in (";", "&", "&&", "||", "|", "|&"):
+            self._separator(token)
+        elif token in (";;", ";&", ";;&"):
+            self._arm_end()
+        elif token == "(":  # nosec B105 - a shell token, not a password
+            self._open_parenthesis(index)
+        elif token == ")":  # nosec B105 - a shell token, not a password
+            self._close_parenthesis()
+        else:
+            raise _Unanalyzable(f"it holds the operator {token}")
+
+    def _in_patterns(self) -> bool:
+        top = self.frames[-1] if self.frames else None
+        return top is not None and top.kind == "case" and top.part == "pattern"
+
+    def _separator(self, token: str) -> None:
+        top = self.frames[-1] if self.frames else None
+        if token == ";" and top is not None and top.kind == "loop" and top.part == "head":  # nosec B105 - a shell token, not a password
+            top.part = "head-end"
+            self.command_position, self.completed = True, False
+            return
+        if not self.completed or self.pending:
+            raise _Unanalyzable(f"nothing comes before its {token}")
+        self.pending = "list" if token in ("&&", "||", "|", "|&") else ""
+        self.command_position, self.completed = True, False
+
+    def _arm_end(self) -> None:
+        top = self.frames[-1] if self.frames else None
+        if top is None or top.kind != "case" or top.part != "body" or self.pending:
+            raise _Unanalyzable("it ends a case arm outside case")
+        top.part, top.commands = "pattern", 0
+        self.command_position, self.completed = True, False
+
+    def _open_parenthesis(self, index: int) -> None:
+        top = self.frames[-1] if self.frames else None
+        if top is not None and top.kind == "case" and top.part == "pattern" and not top.commands:
+            return  # `(a)`, the optional opening of a pattern
+        arrays = (self.assigned or self.declaring) and not self.redirected
+        if arrays and index in self.plain_arrays:
+            self.inside = "array"  # `NAME=(...)`, `NAME+=(...)`, (1.3.13) `declare NAME=(`
+            return
+        if self.assigned:
+            raise _Unanalyzable("it opens a parenthesis after an assignment")
+        if not self.command_position:
+            raise _Unanalyzable("it opens a parenthesis inside a command")
+        self._start_command()
+        self.frames.append(_Frame("subshell", "body"))
+        self.pending = ""
+
+    def _close_parenthesis(self) -> None:
+        top = self.frames[-1] if self.frames else None
+        if top is not None and top.kind == "case" and top.part == "pattern" and top.commands:
+            if not self.pattern_word:
+                raise _Unanalyzable("it reads a ) with no case pattern before it")  # `a|)`
+            self.pattern_word = False
+            top.part, top.commands = "body", 0
+            self.command_position, self.completed = True, False
+            return
+        if top is None or top.kind != "subshell" or not top.commands or self.pending:
+            raise _Unanalyzable("it closes a parenthesis it did not open")
+        self._close()
+
+    def _word(self, index: int, token: str) -> None:
+        if self.pending == "redirect":
+            self.pending, self.completed = "", True
+            return
+        if self.closed and index not in self.descriptors:
+            raise _Unanalyzable(f"it reads {token} after a compound command")
+        if self.closed:
+            return  # `fi 2>&1`: the redirection's descriptor
+        top = self.frames[-1] if self.frames else None
+        if top is not None and top.kind == "case" and top.part != "body":
+            self._case_word(top, token)
+        elif top is not None and top.kind == "loop" and top.part in ("head", "head-end"):
+            self._loop_head(top, token)
+        elif not self.command_position:
+            self.completed = True
+        else:
+            self.word_index = index
+            self._command_word(token)
+
+    def _case_word(self, top: _Frame, token: str) -> None:
+        if top.part == "word":
+            top.part = "in"
+        elif top.part == "in" and token == "in":  # nosec B105 - a shell token, not a password
+            top.part = "pattern"
+        elif top.part == "pattern" and token == "esac" and not top.commands:  # nosec B105 - a shell token, not a password
+            self._close()
+        elif top.part == "pattern":
+            if self.pattern_word:  # (1.3.13) bash 5.3 and 3.2: `a b)` is a syntax error
+                raise _Unanalyzable("it reads two words in a case pattern")
+            top.commands += 1  # a pattern word
+            self.pattern_word = True
+        else:
+            raise _Unanalyzable("it reads case without in")
+
+    def _loop_head(self, top: _Frame, token: str) -> None:
+        if token == "do" and (top.part == "head-end" or top.commands == 1):  # nosec B105 - a shell token, not a password
+            top.part, top.commands = "body", 0
+            self.command_position, self.completed = True, False
+        elif top.part == "head" and top.commands < 2:
+            top.commands += 1  # the name, then `in`
+            if top.commands == 2 and token != "in":  # nosec B105 - a shell token, not a password
+                raise _Unanalyzable("it reads a loop head it does not follow")
+        elif top.part == "head":
+            top.commands += 1  # a word of the list; `do` among them is a word
+        else:
+            raise _Unanalyzable("it reads a loop without do")
+
+    def _command_word(self, token: str) -> None:
+        top = self.frames[-1] if self.frames else None
+        if self.assigned and (token in _OPENERS or token in _MOVERS or token in _RESERVED):
+            raise _Unanalyzable(f"it reads {token} after an assignment")
+        if _is_assignment(token):
+            self._start_command()
+            self.pending, self.completed, self.assigned = "", True, True
+        elif token in _OPENERS:
+            self._start_command()
+            self.frames.append(_Frame(*_OPENERS[token]))
+            self.command_position = token in ("if", "while", "until", "{")
+            self.pending, self.completed = "", False
+        elif token in _MOVERS:
+            self._move(top, token)
+        elif token == "esac" and top is not None and top.kind == "case" and not self.pending:  # nosec B105 - a shell token, not a password
+            self._close()
+        elif token in ("!", "time"):
+            self.pending = "prefix"
+        elif token == "[[":  # nosec B105 - a shell token, not a password
+            self._start_command()
+            self.inside, self.pending = "test", ""
+        elif token in _UNFOLLOWED:
+            raise _Unanalyzable(f"it reads {token} where a command goes")
+        else:
+            self._start_command()
+            self.pending, self.command_position, self.completed = "", False, True
+            self.assigned = False
+            self.declaring = self.word_index in self.declaring_words
+
+    def _move(self, top: _Frame | None, token: str) -> None:
+        kind, parts, after = _MOVERS[token]
+        if top is None or top.kind != kind or top.part not in parts:
+            raise _Unanalyzable(f"it reads {token} outside its compound command")
+        if not top.commands or self.pending:
+            raise _Unanalyzable(f"nothing comes before its {token}")
+        if after is None:
+            self._close()
+            return
+        top.part, top.commands = after, 0
+        self.command_position, self.completed = True, False
+
+    def _close(self) -> None:
+        self.frames.pop()
+        self.command_position, self.completed, self.closed = False, True, True
+
+    def _start_command(self) -> None:
+        if self.frames:
+            self.frames[-1].commands += 1
+
+
+def _interactive_lines(walks: Iterable[_Walk]) -> list[tuple[str, str]]:
+    """(1.3.13) Each line a starter in ``walks`` hands an interactive shell that runs an
+    ``exit`` after it (nix-shell's ``--command``), with the starter's name, once each."""
+    found: dict[tuple[str, str], None] = {}
+    for walk in walks:
+        for argv in walk.everything:
+            name = _tool_name(argv[0]) if argv else ""
+            if name not in _STARTERS:
+                continue
+            for _, start, starter in _subcommand_places(name, argv):
+                lines = _kept_open_lines(starter, argv[start:])
+                found.update(dict.fromkeys((name, line) for line in lines))
+    return list(found)
 
 
 def _options_before(starter: _Starter, words: list[str]) -> list[tuple[str, str]]:
@@ -11034,18 +12350,20 @@ def _starter_reading(
     names, and each line an option gives, the options ``before`` the subcommand counted
     too. A line run by a ``--script-shell`` the policy does not know as a shell is
     refused."""
-    starts, options = _starter_options(starter, args)
+    active: set[int] = set()
+    starts, options = _starter_options(starter, args, active=active)
     _within_starts(name, len(starts))
-    options += _options_before(starter, before)
+    earlier = _options_before(starter, before)
+    options += earlier
     names = {option for option, _ in options}
     found: list[Inner] = [value for option, value in options if option in starter.lines]
     shells = [value for option, value in options if option == "--script-shell"]
     if found and any(not _is_shell(_program(v)) for v in shells):  # a `$` value: no shell
         raise _Unanalyzable(f"{_label(name)} runs its line with a program it does not know")
-    if names & starter.idle:
+    if {option for option, _ in earlier} & starter.idle:
         return found
     places = [value for option, value in options if option in starter.directory and value]
-    for start in sorted(starts):
+    for start in sorted(active):  # (1.3.13) the places a reading with no idle option reaches
         rest = args[start:]
         if not rest:
             continue
@@ -11058,18 +12376,43 @@ def _starter_reading(
 
 def _started(argv: list[str]) -> _Found:
     """What a :data:`_STARTERS` program starts (1.3.11), at each place one of its
-    subcommands may begin, walked beside it as a runner's command is."""
+    subcommands may begin, walked beside it as a runner's command is; for lxc also in the
+    words its ``shell`` alias gives (:func:`_lxc_alias`, 1.3.13)."""
     name = _tool_name(argv[0])
     found = _Found()
-    places = _subcommand_places(name, argv)
-    _within_starts(name, len(places))
-    for first, start, starter in places:
-        if starter.program:
-            items = _starter_reading(name, starter, argv[start:], argv[1:first])
-        else:
-            items = _starter_search(name, starter, argv[start:])
-        found.launched += [item for item in items if item not in found.launched]
+    expanded = _lxc_alias(argv) if name == "lxc" else None
+    for words in (argv,) if expanded is None else (argv, expanded):
+        places = _subcommand_places(name, words)
+        _within_starts(name, len(places))
+        for first, start, starter in places:
+            if starter.program:
+                items = _starter_reading(name, starter, words[start:], words[1:first])
+            else:
+                items = _starter_search(name, starter, words[start:])
+            if words is expanded and _LXC_ALIAS_TAIL in items:
+                raise _Unanalyzable(
+                    f"{_label(name)} with no command starts a shell that reads stdin"
+                )
+            found.launched += [item for item in items if item not in found.launched]
     return found
+
+
+#: (1.3.13) What LXD's default alias ``shell`` puts after the instance: ``exec @ARGS@ --
+#: su -l`` (lxc/main_aliases.go, ``defaultAliases``).
+_LXC_ALIAS_TAIL = ["su", "-l"]
+
+
+def _lxc_alias(argv: list[str]) -> list[str] | None:
+    """The words lxc runs when its first word that starts with no ``-`` is the alias
+    ``shell`` (1.3.13): lxc looks an alias up past those words alone, never past their
+    values (lxc/main_aliases.go, ``expandAlias``, https://github.com/canonical/lxd), so
+    ``lxc --project shell list`` runs ``lxc --project exec list -- su -l``, a list in the
+    project ``exec``, and ``lxc --project shell exec c1`` runs ``su -l`` in ``c1``, which
+    is refused as ``lxc shell c1`` is. None when the alias is not there."""
+    first = next((i for i, word in enumerate(argv[1:], 1) if not word.startswith("-")), 0)
+    if not first or argv[first] != "shell":
+        return None
+    return [*argv[:first], "exec", *argv[first + 1 :], "--", *_LXC_ALIAS_TAIL]
 
 
 _LAUNCHING_OPTIONS.update(dict.fromkeys(_STARTERS, _started))
@@ -11079,10 +12422,15 @@ _LAUNCHING_OPTIONS.update(dict.fromkeys(_STARTERS, _started))
 #: solve the same tasks as xargs. If command is not given GNU parallel will behave similar
 #: to cat | sh"; the command's words are a line its shell runs, each argument put in
 #: quoted. An option with an optional value (``--eof``, ``--max-lines``) is read both ways.
+#: parallel reads its options with Getopt::Long's ``bundling`` (``Getopt::Long::Configure(
+#: "bundling","require_order")``), whose ``ignore_case`` is on, so a long name is read in any
+#: case (``--ARG-SEP``) and a single letter only as written (1.3.13, ``folded``).
 _PARALLEL = _Starter(
+    folded=True,
     values=_names(
-        "-a --arg-file --arg-file-sep --arg-sep --basefile --bf --basenamereplace --bnr "
-        "--basenameextensionreplace --bner --bin --block --block-size --block-timeout --bt "
+        # (1.3.13) --argfile is -a's other name (parallel 20261122: "arg-file|argfile|a=s")
+        "-a --arg-file --argfile --arg-file-sep --arg-sep --basefile --bf --basenamereplace "
+        "--bnr --basenameextensionreplace --bner --bin --block --block-size --block-timeout --bt "
         "-C --colsep --delay -d --delimiter --dirnamereplace --dnr -E --env "
         "--extensionreplace --er --halt --halt-on-error --header -I --joblog --jl -j --jobs "
         "-P --max-procs --limit --load --memfree --memsuspend --milestone --minversion -n "
@@ -11091,13 +12439,48 @@ _PARALLEL = _Starter(
         "--seqreplace --shard --shell-completion --slotreplace --ssh-delay --tagstring "
         "--term-seq --total-jobs --total --tmpdir --timeout --transferfile --tf --trc "
         "--trim --workdir --wd -L --match --process-slot-var --group-by"
+        # (1.3.13) the rest of its table but the options :data:`_PARALLEL_CODE` refuses;
+        # ``-U``, ``-B``, ``-W`` and ``-H`` are retired, an error
+        " --debug -D --result -U --sshdelay --tag-string --ctag-string --ctagstring "
+        "--transfer-file --transfer-files --transferfiles -B --work-dir -W --tempdir -H "
+        "--totaljobs --ms --argsep --argfilesep --linkinputsource --xapplyinputsource "
+        "--haltonerror --termseq --maxprocs --maxchars --processslotvar --maxargs "
+        "--maxreplaceargs --col-sep --min-version --semaphoretimeout --semaphorename "
+        "--blocksize --blocktimeout --_parset --_pipe_block --_buf_start --_buf_growth "
+        "--_buf_cap --shellcompletion"
     ),
     flags=_names(
         "-k --keep-order --tag -v --verbose -q --quote -0 --null --dry-run --pipe "
         "--pipe-part --progress --bar --eta --will-cite --citation -u --ungroup -X -m "
         "--xargs --shuf --nonall --onall --plus --line-buffer --group --cat --fifo --csv "
         "--fg --bg --semaphore --tmux --tmuxpane --lb -h --help --version"
+        # (1.3.13) the rest of parallel 20261122's table (``options_completion_hash``):
+        # an option missing here was read both ways, so `--link echo {1}` read `echo` as
+        # its value and the input as the command
+        " --resume --resume-failed --resumefailed --silent --keeporder --no-keep-order "
+        "--nokeeporder --nok --no-k -g --latest-line --latestline --ll --line-buffered "
+        "--linebuffer --linebuffered --tmux-pane --noswap --max-line-length-allowed "
+        "--maxlinelengthallowed --number-of-cpus --numberofcpus --number-of-sockets "
+        "--numberofsockets --number-of-cores --numberofcores --number-of-threads "
+        "--numberofthreads --use-sockets-instead-of-threads --usesocketsinsteadofthreads "
+        "--use-cores-instead-of-threads --usecoresinsteadofthreads "
+        "--use-cpus-instead-of-cores --usecpusinsteadofcores --shell-quote --shellquote "
+        "--shell_quote --ctag --color --colour --color-failed --colour-failed --colorfailed "
+        "--colourfailed --color-fail --colour-fail --colorfail --colourfail --cf "
+        "--filter-hosts --filterhosts --filter-host --controlmaster -M --transfer --cleanup "
+        "--ctrl-c --ctrlc --no-ctrl-c --no-ctrlc --noctrlc --compress --open-tty -o --tty -T "
+        "--dryrun --dr --recordenv --record-env --session --plain --tollef --gnu --link "
+        "--xapply --bibtex --willcite --nn --nonotice --no-notice --no-run-if-empty "
+        "--norunifempty -r --interactive -p -t -V --show-limits --showlimits --exit -x "
+        "--wait --_pipe-means-argfiles -Y --skip-first-line --skipfirstline --unsafe --_bug "
+        "--spreadstdin --round-robin --roundrobin --round --regexp --regex --remove-rec-sep "
+        "--removerecsep --rrs --output-as-files --outputasfiles --files --output-as-files0 "
+        "--outputasfiles0 --files0 --pipepart --tee --hgrp --hostgrp --hostgroup --hostgroups "
+        "--embed --fast --_no_blocksize_warning"
     ),
+    # (1.3.13) Getopt::Long's ``max-lines|maxlines|l:f``: the next word is its value only
+    # when it reads as a number (:func:`_number_step`)
+    numbers=_names("-l --max-lines --maxlines"),
 )
 #: parallel's options that run a program or Perl code of their own (``--rpl``,
 #: ``--filter``, ``--parens``, which renames ``{= =}``, the compressors, ``--combineexec``,
@@ -11109,48 +12492,1234 @@ _PARALLEL_CODE = _names(
     "--combine-executable --sql --sql-master --sql-worker --sql-and-worker -J --profile "
     "--shebang --hashbang --shebang-wrap -S --sshlogin --slf --sshloginfile --ssh "
     "--rsync-opts --onall --nonall"
+    # (1.3.13) parallel(1): ``--group-by val`` and ``--shard`` / ``--bin`` take "column
+    # [perlexpr]", compiled as Perl (``column_perlexpr``), and with a column ``--colsep``
+    # goes into ``perl -F``; ``--template file=repl`` reads the file's text as a command
+    # line's, ``{= =}`` included
+    " --group-by --groupby --shard --bin --template --tmpl"
+    # (1.3.13) the other names parallel 20261122 gives those options
+    " --sqlmaster --sqlworker --sqlandworker --rsyncopts --use-compress-program "
+    "--usecompressprogram --compressprogram --use-decompress-program "
+    "--usedecompressprogram --decompressprogram --combine-exec --combineexecutable"
 )
 #: The words that start parallel's argument sources.
 _PARALLEL_SOURCES = frozenset({":::", ":::+", "::::", "::::+"})
+#: parallel's options that put other words in place of those (parallel(1): ``--arg-sep
+#: sep-str`` "Use sep-str instead of ::: as separator string", ``--arg-file-sep`` likewise
+#: for ``::::``), and their spellings without the inner dashes: the command then ends at a
+#: word the check does not look for, so they are refused (1.3.13), as is a prefix of one
+#: that is no option of its own (Getopt::Long takes a unique prefix; ``--arg-file`` is
+#: ``-a``).
+_PARALLEL_SEPARATORS = _names("--arg-sep --argsep --arg-file-sep --argfilesep")
+_PARALLEL_KNOWN = _PARALLEL.values | _PARALLEL.flags | _PARALLEL.numbers | _PARALLEL_CODE
 
 
-def _parallel(argv: list[str]) -> list[Inner]:
+def _moves_parallel_sources(name: str) -> bool:
+    """Whether the option ``name`` may be one of :data:`_PARALLEL_SEPARATORS` (1.3.13)."""
+    return name in _PARALLEL_SEPARATORS or (
+        name.startswith("--")
+        and name not in _PARALLEL_KNOWN
+        and any(separator.startswith(name) for separator in _PARALLEL_SEPARATORS)
+    )
+
+
+#: (1.3.13) A size as parallel reads one (parallel(1), "UNIT PREFIX"): a number and one unit
+#: letter, which ``multiply_binary_prefix`` turns into factors before it evaluates the value
+#: as Perl (GNU Parallel 20261122).
+_PARALLEL_SIZE = r"[-+]?[0-9]+(?:\.[0-9]+)?(?:[KMGTPEZYXkmgtpezyx][iI]?)?"
+#: (1.3.13) parallel's options whose value it evaluates as Perl, with the plain values each
+#: takes; any other value is refused. ``--jobs``: "Evaluate expr" (parallel(1), ``--jobs``;
+#: ``eval $opt_P``), and a value that names a file is read as the expression ("procfile"),
+#: unless it is a count, ``--jobs``' ``/^[-+]?\d+%?$/``; the sizes (``multiply_binary_prefix``);
+#: the durations, once ``s``, ``m``, ``h`` and ``d`` are factors (``multiply_time_units``;
+#: ``--delay``'s ``auto``); ``--limit "command args"``, which runs a command of its own
+#: unless it is ``io``, ``mem`` or ``load`` with a size; ``--term-seq``, put in the Perl a
+#: ``--pipe`` job runs (``$termseq = "..."``).
+_PARALLEL_PLAIN_VALUES: dict[str, re.Pattern[str]] = {
+    **dict.fromkeys(
+        _names("-j -P --jobs --max-procs --maxprocs"), re.compile(r"[-+]?[0-9]+%?(?:auto)?")
+    ),
+    **dict.fromkeys(
+        _names(
+            "-n --max-args --maxargs -N --max-replace-args --maxreplaceargs -s --max-chars "
+            "--maxchars -L --block --block-size --blocksize --memfree --memsuspend"
+        ),
+        re.compile(_PARALLEL_SIZE),
+    ),
+    **dict.fromkeys(
+        _names(
+            "--timeout --delay --block-timeout --blocktimeout --bt --semaphore-timeout "
+            "--semaphoretimeout --st"
+        ),
+        # (1.3.13) a sign too: `--semaphore-timeout -10` exits after 10 seconds
+        re.compile(r"[-+]?(?:[0-9]+(?:\.[0-9]+)?[dhmsDHMS]?)+(?:auto)?|[0-9]+(?:\.[0-9]+)?%"),
+    ),
+    "--limit": re.compile(rf"(?:io|mem|load)[ \t]+{_PARALLEL_SIZE}"),
+    **dict.fromkeys(_names("--term-seq --termseq"), re.compile(r"[A-Za-z0-9,]*")),
+}
+#: (1.3.13) What runs Perl in a ``--match`` regexp: parallel puts it in the code a ``{n.m}``
+#: replacement string runs, as a pattern and inside a double-quoted string
+#: (``m\001$re\001 or ::warning("... '$re'")``), so a variable, an ``@{[ ]}``, a quote or a
+#: code block there runs.
+_PARALLEL_MATCH_CODE = re.compile(r"[$@\"]|\(\?\??\{|\(\*\{")
+#: (1.3.13) The options that name a variable parallel sets for each job.
+_PARALLEL_SLOT_VARIABLE = _names("--process-slot-var --processslotvar")
+
+
+def _parallel_option_names(name: str, table: Iterable[str]) -> list[str]:
+    """The options of ``table`` that parallel may read the option ``name`` as (1.3.13):
+    itself, or for a long name it does not know, each it is a prefix of (Getopt::Long takes
+    a unique prefix)."""
+    if name in _PARALLEL_KNOWN or not name.startswith("--"):
+        return [name] if name in table else []
+    return [option for option in table if option.startswith(name)]
+
+
+def _refuse_parallel_values(options: list[tuple[str, str]]) -> None:
+    """Refuse a parallel option whose value parallel runs as Perl or as a command (1.3.13):
+    one of :data:`_PARALLEL_PLAIN_VALUES` with no plain value, a ``--match`` regexp that
+    holds code (:data:`_PARALLEL_MATCH_CODE`), and a ``--process-slot-var`` naming a
+    variable that changes which program runs or how it loads."""
+    for name, value in options:
+        for option in _parallel_option_names(name, _PARALLEL_PLAIN_VALUES):
+            _unreadable(value, option)
+            if not _PARALLEL_PLAIN_VALUES[option].fullmatch(value):
+                raise _Unanalyzable("parallel is given an option that runs code of its own")
+        if _parallel_option_names(name, ("--match",)) and _PARALLEL_MATCH_CODE.search(value):
+            raise _Unanalyzable("parallel is given an option that runs code of its own")
+        if _parallel_option_names(name, _PARALLEL_SLOT_VARIABLE):
+            _unreadable(value, name)
+            if _dangerous_assignment(f"{value}=0"):
+                raise _Unanalyzable(f"it sets {value}")
+
+
+#: What stands for parallel's input in its command line (1.3.13): the marker the walk
+#: reads as ``xargs -I {}``'s.
+_PARALLEL_INPUT = "{}"
+#: parallel's replacement strings (parallel(1), "Replacement strings"): ``{}`` the input
+#: line, ``{.}`` ``{/}`` ``{//}`` ``{/.}`` parts of it, and ``{n}`` / ``{n.}`` / ``{n/}`` /
+#: ``{n//}`` / ``{n/.}`` (``n`` negative counting from the end) an input source or column;
+#: ``{#}`` / ``{%}`` the job's sequence and slot numbers (``{rpl:format}`` formats one), and
+#: with ``--plus`` ``{##}``, ``{0#}``, ``{0%}``, are numbers. "If the command line contains
+#: no replacement strings then {} will be appended to the command line", and they "are
+#: normally quoted, so special characters are not parsed by the shell": put inside a
+#: quoted word, parallel's quotes end that word's, the BUGS section's ``echo 'a{}b'``.
+_PARALLEL_STRING = r"\{(?:|\.|/|//|/\.|#|%|-?[0-9]+(?:\.|/|//|/\.)?)(?::[^\s{}]*)?\}"
+_PARALLEL_NUMBER = re.compile(r"\{0?[#%](?::[^\s{}]*)?\}|\{##\}", re.ASCII)
+#: (1.3.13) Where parallel reads its default strings (``%Global::replace``), as its
+#: ``replace_rpl_def`` finds them: ``{``, a position (``-?\d+(?:\.\d+)?\s*``), the string's
+#: prefix, a format (``:%.*?``) and ``}``, so ``{2 }``, ``{2.3}`` and ``{:% 5s}`` are strings
+#: and ``{print}`` is none. ``{}`` is the empty prefix.
+_PARALLEL_DEFAULT_PREFIXES = ("/.", "//", "/", ".", "#", "%", "")
+_PARALLEL_STRING_FORM = r"\{{(?:-?\d+(?:\.\d+)?\s*)?(?:{})(?::%[^}}]*)?\}}"
+#: (1.3.13) The strings ``--plus`` adds (``%Global::plus``, GNU Parallel 20261122), each read
+#: as ``replace_rpl_def`` reads a ``{``-led one: prefix, capture group and postfix, with a
+#: position and a format.
+_PARALLEL_PLUS_KEYS = (
+    "{+/}",
+    "{+.}",
+    "{+..}",
+    "{+...}",
+    "{..}",
+    "{...}",
+    "{/..}",
+    "{/...}",
+    "{choose_k}",
+    "{uniq}",
+    "{##}",
+    "{0#}",
+    "{0%}",
+    "{seq(.*?)}",
+    "{slot(.*?)}",
+    "{:-([^}]+?)}",
+    r"{:(\d+?)}",
+    r"{:(\d+?):(\d+?)}",
+    "{#((?:[^#}:]|:[^%])[^}]*?)}",
+    "{##([^#}][^}]*?)}",
+    "{%([^}]+?)}",
+    "{%%([^}]+?)}",
+    "{/([^#%}/]+?)/([^}]*?)}",
+    "{/#([^}]+?)/([^}]*?)}",
+    "{/%([^}]+?)/([^}]*?)}",
+    "{//([^}]+?)/([^}]*?)}",
+    "{^([^}]+?)}",
+    "{^^([^}]+?)}",
+    "{,([^}]+?)}",
+    "{,,([^}]+?)}",
+    "{slot}",
+    "{host}",
+    "{sshlogin}",
+    "{hgrp}",
+    "{agrp}",
+    "{%jq:(.*?)%}",
+)
+
+
+def _parallel_plus_string(key: str) -> str:
+    """The pattern of the ``--plus`` string ``key`` (1.3.13), split into a prefix, a
+    capture group and a postfix as parallel splits it, the group a pattern as written
+    (``.`` reading a newline too, as Perl's ``/s`` does)."""
+    parts = re.fullmatch(r"\{([^(]*)(\(.*\))?([^)]*)\}", key, re.DOTALL)
+    if parts is None:  # pragma: no cover - every key above splits
+        raise ValueError(key)
+    prefix, group, postfix = parts.group(1), parts.group(2) or "", parts.group(3)
+    return (
+        rf"(?s:\{{(?:-?\d+(?:\.\d+)?\s*)?{re.escape(prefix)}{group}{re.escape(postfix)}"
+        r"(?::%.*?)?\})"
+    )
+
+
+_PARALLEL_PLUS_STRINGS = "|".join(_parallel_plus_string(key) for key in _PARALLEL_PLUS_KEYS)
+#: (1.3.13) ``--header`` with a header row parallel reads from a file or stdin: each column
+#: name is put in a regular expression (``s<\{$s(...)\}>``), so any brace group may be one.
+_PARALLEL_BRACED = r"\{[^{}]*\}"
+#: (1.3.13) A ``--header`` column name read as written: one a regular expression matches
+#: only as itself.
+_PARALLEL_PLAIN_NAME = re.compile(r"[A-Za-z0-9_]+")
+#: The default string each option renames to its value (parallel(1): ``-I`` ``{}``,
+#: ``--extensionreplace`` / ``--er`` ``{.}``, ``--basenamereplace`` / ``--bnr`` ``{/}``,
+#: ``--basenameextensionreplace`` / ``--bner`` ``{/.}``, ``--dirnamereplace`` / ``--dnr``
+#: ``{//}``, ``--seqreplace`` ``{#}``, ``--slotreplace`` ``{%}``; ``-i`` / ``--replace``
+#: take theirs as an optional value).
+_PARALLEL_RENAMES = {
+    **dict.fromkeys(("-I", "-i", "--replace"), "{}"),
+    **dict.fromkeys(("--extensionreplace", "--er"), "{.}"),
+    **dict.fromkeys(("--basenamereplace", "--bnr"), "{/}"),
+    **dict.fromkeys(("--basenameextensionreplace", "--bner"), "{/.}"),
+    **dict.fromkeys(("--dirnamereplace", "--dnr"), "{//}"),
+    "--seqreplace": "{#}",
+    "--slotreplace": "{%}",
+}
+#: (1.3.13) The renamed strings that stand for a number, not the input.
+_PARALLEL_NUMBER_STRINGS = frozenset({"{#}", "{%}"})
+#: (1.3.13) What a renamed string that is no ``{...}`` takes after its prefix: parallel
+#: matches it as ``\Q$prefix\E \s*`` (ASCII white space, as Perl reads a byte string).
+_PARALLEL_RENAMED_SPACE = r"[ \t\n\r\f\v]*"
+#: The values options rename replacement strings to, and the defaults those replace.
+_ParallelStrings = tuple[frozenset[str], frozenset[str]]
+
+
+def _is_parallel_option(name: str, option: str) -> bool:
+    """Whether parallel reads the option word ``name`` as ``option`` (1.3.13): the same
+    name, or a prefix of it that is no option of its own (Getopt::Long takes a unique
+    one)."""
+    return name == option or (
+        option.startswith("--")
+        and len(name) > 2
+        and name not in _PARALLEL_KNOWN
+        and option.startswith(name)
+    )
+
+
+@dataclass(frozen=True)
+class _Strings:
+    """(1.3.13) The replacement strings parallel reads in a word, as one search of
+    ``renamed|braced`` finds them (leftmost first, ``renamed`` first at one place):
+    ``braced``, the strings that end with ``}`` (its default ones, ``--plus``'s,
+    ``--header``'s and a value an option renames one to that starts with ``{``), searched
+    only up to the last ``}`` of the word (:func:`_brace_end`), and ``renamed``, a value
+    that does not start with ``{`` (``-I @@``), searched through the whole word."""
+
+    braced: re.Pattern[str]
+    renamed: re.Pattern[str] | None = None
+
+    @classmethod
+    def of(cls, defaults: str, value: str | None = None, *, braced: bool = False) -> _Strings:
+        """The strings ``defaults`` gives, with the pattern of the string an option
+        renames one to, ``value`` (:func:`_parallel_value_pattern`), if any: ``braced``
+        when that string starts with ``{``, and so ends with ``}``."""
+        if value is None:
+            return cls(re.compile(defaults))
+        if braced:
+            return cls(re.compile(f"{value}|{defaults}"))
+        return cls(re.compile(defaults), re.compile(value))
+
+    def finditer(self, text: str) -> Iterator[re.Match[str]]:
+        """Each string in ``text``, in order; neither pattern matches an empty text."""
+        end = _brace_end(text)
+        if self.renamed is None:
+            yield from self.braced.finditer(text, 0, end)
+            return
+        renamed, braced = self.renamed.search(text), self.braced.search(text, 0, end)
+        while (found := _leftmost(renamed, braced)) is not None:
+            yield found
+            if renamed is not None and renamed.start() < found.end():
+                renamed = self.renamed.search(text, found.end())
+            if braced is not None and braced.start() < found.end():
+                braced = self.braced.search(text, found.end(), end)
+
+    def sub(self, put: Callable[[re.Match[str]], str], text: str) -> str:
+        """``text`` with each string replaced by what ``put`` gives for it."""
+        pieces, place = [], 0
+        for found in self.finditer(text):
+            pieces += [text[place : found.start()], put(found)]
+            place = found.end()
+        return "".join(pieces) + text[place:]
+
+
+def _leftmost(first: re.Match[str] | None, second: re.Match[str] | None) -> re.Match[str] | None:
+    """The match of the two that starts first, ``first`` where both start at one place."""
+    if first is not None and (second is None or first.start() <= second.start()):
+        return first
+    return second
+
+
+def _brace_end(text: str) -> int:
+    """Where a search of ``text`` for strings that end with ``}`` may stop (1.3.13): past
+    its last ``}``. From each start after it a lazy group of parallel's patterns scanned to
+    the end of the text and failed, which made the search quadratic (``{:-x`` written
+    3,200 times took 12 s)."""
+    return text.rfind("}") + 1
+
+
+def _parallel_strings(
+    options: list[tuple[str, str]],
+    sources: list[str] | None = None,
+    plain: frozenset[str] = frozenset(),
+) -> list[tuple[_Strings, str | None]]:
+    """Where parallel may put its input in a command line (1.3.13): a pattern of the
+    strings it reads (:func:`_parallel_read_strings`), then one of each value an option
+    renames one to with them, with that value. Options read two ways give values of both
+    readings, and a value put where the other reading's program is hides that reading's
+    command, so each is put on its own."""
+    defaults = _parallel_read_strings(options, sources, plain)
+    patterns: list[tuple[_Strings, str | None]] = [(_Strings.of(defaults), None)]
+    values = _parallel_renamed(options)[0]
+    _within_starts("parallel", len(values))
+    for value in sorted(values):
+        braced = value.startswith("{")
+        for spaced in (True, False) if not braced else (True,):
+            pattern = _parallel_value_pattern(value, spaced=spaced)
+            patterns.append((_Strings.of(defaults, pattern, braced=braced), value))
+    return patterns
+
+
+def _parallel_value_pattern(value: str, *, spaced: bool = True) -> str:
+    """The pattern of the string an option renames one to ``value`` (1.3.13), as
+    parallel's ``replace_rpl_def`` reads a key: split into a prefix, a group and a
+    postfix; a ``{``-led one matched with a position and a format, any other with the
+    white space after its prefix in a word (``\\Q$prefix\\E \\s*``), or without it when
+    not ``spaced`` (both are read, :func:`_parallel_strings`). A group, ``(...)``, is a
+    pattern parallel matches, and a ``{``-led value with no closing ``}`` none it splits:
+    refused."""
+    braced = value.startswith("{")
+    split = r"\{([^(]*)(\(.*\))?([^)]*)\}" if braced else r"([^(]*)(\(.*\))?([^)]*)"
+    parts = re.fullmatch(split, value, re.DOTALL)
+    if parts is None or parts.group(2) is not None:
+        raise _Unanalyzable("parallel reads a replacement string it is given as a pattern")
+    prefix, postfix = re.escape(parts.group(1)), re.escape(parts.group(3))
+    if braced:
+        return rf"\{{(?:-?\d+(?:\.\d+)?\s*)?{prefix}{postfix}(?::%[^}}]*)?\}}"
+    return f"{prefix}{_PARALLEL_RENAMED_SPACE if spaced else ''}{postfix}"
+
+
+def _parallel_value_in(value: str | None, words: list[str]) -> bool:
+    """Whether a word of parallel's command ``words`` holds the string an option renames
+    one to ``value`` (1.3.13, :func:`_parallel_value_pattern`); with no value, the default
+    strings, always."""
+    if value is None:
+        return True
+    pattern = re.compile(_parallel_value_pattern(value))
+    return any(pattern.search(word) for word in words)
+
+
+def _parallel_matches(words: list[str], pattern: _Strings) -> list[tuple[int, int, str]]:
+    """Each string ``pattern`` finds in parallel's command ``words``, read word by word as
+    parallel reads them (``replace_rpl_def`` on each word: a string never spans two), with
+    its start and end in the line the words join (1.3.13)."""
+    found: list[tuple[int, int, str]] = []
+    offset = 0
+    for word in words:
+        found += [(offset + m.start(), offset + m.end(), m.group()) for m in pattern.finditer(word)]
+        offset += len(word) + 1
+    return found
+
+
+def _parallel_renamed(options: list[tuple[str, str]]) -> _ParallelStrings:
+    """The values ``options`` rename replacement strings to, and the default strings they
+    take the place of (1.3.13). ``--seqreplace`` and ``--slotreplace`` rename a number,
+    so their values put no input in."""
+    values: set[str] = set()
+    renamed: set[str] = set()
+    for name, value in options:
+        defaults = {d for o, d in _PARALLEL_RENAMES.items() if _is_parallel_option(name, o)}
+        renamed |= defaults
+        values |= {value} if defaults - _PARALLEL_NUMBER_STRINGS and value else set()
+    return frozenset(values), frozenset(renamed)
+
+
+def _parallel_read_strings(
+    options: list[tuple[str, str]], sources: list[str] | None, plain: frozenset[str]
+) -> str:
+    """The pattern of the strings parallel reads in its command (1.3.13): its default
+    strings but those in ``plain`` (``""`` for ``{}`` once ``-I`` surely renames it), and
+    the strings ``--plus`` and ``--header`` add when a reading gives either (in any case,
+    or a prefix: Getopt::Long's). A profile (``~/.parallel/config``) or ``$PARALLEL`` may
+    turn them on too; they are outside the line."""
+    kept = [re.escape(prefix) for prefix in _PARALLEL_DEFAULT_PREFIXES if prefix not in plain]
+    parts = [_PARALLEL_STRING_FORM.format("|".join(kept))]
+    names = {name for name, _ in options}
+    if any(_parallel_option_names(name, ("--plus",)) for name in names):
+        parts.append(_PARALLEL_PLUS_STRINGS)
+    if any(_parallel_option_names(name, ("--header",)) for name in names):
+        parts.append(_parallel_header_strings(names, sources))
+    return "|".join(parts)
+
+
+def _parallel_header_strings(names: AbstractSet[str], sources: list[str] | None) -> str:
+    """The strings ``--header`` adds (1.3.13): ``{name}`` for each column name of the
+    header row, the first word of each literal ``:::`` list, cut at a newline and split at
+    tabs (the default ``--colsep``), with a sub-position, a default string's suffix and a
+    format; any brace group when a row comes from a file or stdin, ``--colsep`` or
+    ``--csv`` may split it, or a name is not plain (parallel reads it as a pattern)."""
+    groups = _parallel_literal_groups(sources or [])
+    splitting = ("-C", "--colsep", "--col-sep", "--csv", "-a", "--arg-file", "--argfile")
+    if groups is None or any(_parallel_option_names(name, splitting) for name in names):
+        return _PARALLEL_BRACED
+    row = [group[0].split("\n", 1)[0].removesuffix("\r") for group in groups if group]
+    columns = [name for line in row for name in line.split("\t") if name]
+    if not all(_PARALLEL_PLAIN_NAME.fullmatch(name) for name in columns):
+        return _PARALLEL_BRACED
+    found = "|".join(re.escape(name) for name in columns) or "(?!)"
+    return rf"\{{(?:{found})(?:\.\d+)?(?:|/|//|\.|/\.)(?::%[^}}]*)?\}}"
+
+
+def _parallel_literal_groups(sources: list[str]) -> list[list[str]] | None:
+    """The words of each ``:::`` / ``:::+`` list in ``sources``, the words after parallel's
+    command (1.3.13); None when it reads a file (``::::``) or stdin (no list)."""
+    groups: list[list[str]] = []
+    for word in sources:
+        if word.startswith("::::") and word in _PARALLEL_SOURCES:
+            return None
+        if word in _PARALLEL_SOURCES:
+            groups.append([])
+        elif groups:
+            groups[-1].append(word)
+    return groups or None
+
+
+def _has_parallel_string(words: list[str], strings: _ParallelStrings) -> bool:
+    """Whether a word of parallel's command ``words`` surely holds a replacement string
+    (1.3.13): a value an option renames one to, or a default string, numbers and
+    positional ones included, that is no form of a string an option renames (``{1}`` is
+    ``{}``'s) and that carries no format. parallel then appends no input."""
+    values, renamed = strings
+    return any(value in word for word in words for value in values) or any(
+        ":" not in match.group() and _parallel_family(match.group()) not in renamed
+        for word in words
+        for match in re.finditer(_PARALLEL_STRING, word)
+    )
+
+
+def _parallel_family(string: str) -> str:
+    """The default string a positional one is a form of (1.3.13): ``{3.}`` of ``{.}``."""
+    return "{" + re.sub(r"^-?[0-9]+", "", string[1:-1]) + "}"
+
+
+def _quoted_places(line: str) -> set[int]:
+    """The places in ``line`` inside quotes, after a backslash or inside a ``${...}``
+    expansion, as a shell reads them (1.3.13): single and double quotes, ``$'...'``
+    (opened by an unquoted, unescaped ``$``; a backslash in it takes the next character),
+    a backslash outside single quotes, and every place inside ``${...}`` however its quotes
+    nest (``"${y:-"{}"}"``), where the input parallel quotes for the line is read in
+    another quoting. A quote opened inside ``${...}`` is read as one, so a ``}`` in it does
+    not end the expansion."""
+    places: set[int] = set()
+    opened: list[str] = []
+    index = 0
+    while index < len(line):
+        top = opened[-1] if opened else ""
+        if top:
+            places.add(index)
+        index += _quoting_step(line, index, top, opened, places)
+    return places
+
+
+def _quoting_step(line: str, index: int, top: str, opened: list[str], places: set[int]) -> int:
+    """Read the character at ``index`` for :func:`_quoted_places` inside the quoting
+    ``top`` (``""`` unquoted, ``'``, ``"``, ``$'`` or ``${``), opening or closing one on
+    ``opened``; how many characters it took."""
+    char = line[index]
+    if top == "'":
+        if char == "'":
+            opened.pop()
+    elif char == "\\":
+        places.update((index, index + 1))
+        return 2
+    elif top == "$'":
+        if char == "'":
+            opened.pop()
+    elif line.startswith("${", index):
+        opened.append("${")
+        places.update((index, index + 1))
+        return 2
+    elif (char == "}" and top == "${") or (char == '"' and top == '"'):
+        opened.pop()
+    elif char == '"':
+        opened.append('"')
+    elif top != '"' and line.startswith("$'", index):
+        opened.append("$'")
+        places.add(index + 1)
+        return 2
+    elif top != '"' and char == "'":
+        opened.append("'")
+    return 1
+
+
+def _parallel_with_input(
+    words: list[str],
+    options: list[tuple[str, str]],
+    reading: _ParallelReading,
+    put: str = _PARALLEL_INPUT,
+) -> list[Inner]:
+    """The lines parallel runs for its command ``words`` (1.3.13): its input put at each
+    replacement string as ``put`` (:data:`_PARALLEL_INPUT`), and appended when the line may
+    have none; with ``-q`` / ``--quote`` also as the words it quotes one by one. A
+    replacement string inside a quoted word puts the input in shell text there: refused,
+    and so (1.3.13) is any input ``--fast`` puts in under ``-q``. As parallel 20261122's
+    source reads, its fast path quotes a replacement only when ``-q`` is off
+    (``$quote_replace and not $quoting``) and has no pass that quotes the whole command, so
+    under ``-q`` the input goes into the shell's text as it is."""
+    line = " ".join(words)
+    quoting = any(_is_parallel_option(n, o) for n, _ in options for o in ("-q", "--quote"))
+    raw = quoting and any(_is_parallel_option(n, "--fast") for n, _ in options)
+    readings: list[Inner] = []
+    for pattern, value in _parallel_strings(options, reading.sources, reading.plain):
+        if not _parallel_value_in(value, words):
+            continue
+        if _parallel_inputs(words, pattern, quoting):
+            placed = [_put_input(pattern, word, put) for word in words]
+            readings += [" ".join(placed), placed] if quoting else [" ".join(placed)]
+    if not _has_parallel_string(words, _parallel_renamed(options)):
+        readings += [f"{line} {put}"]
+        readings += [[*words, put]] if quoting else []
+    if raw and readings:
+        raise _Unanalyzable("the text a shell runs holds the input find or xargs puts in it")
+    return readings
+
+
+def _parallel_inputs(
+    words: list[str], pattern: _Strings, quoting: bool
+) -> list[tuple[int, int, str]]:
+    """The replacement strings ``pattern`` finds in parallel's command ``words`` that put
+    input in, not a number (1.3.13, :func:`_parallel_matches`); one inside a quoted word of
+    the line they join, unless ``-q`` quotes each word, puts the input in shell text
+    there: refused."""
+    quoted: set[int] = set() if quoting else _quoted_places(" ".join(words))
+    found = [f for f in _parallel_matches(words, pattern) if not _PARALLEL_NUMBER.fullmatch(f[2])]
+    if any(quoted.intersection(range(start, end)) for start, end, _ in found):
+        raise _Unanalyzable("the text a shell runs holds the input find or xargs puts in it")
+    return found
+
+
+def _put_input(pattern: _Strings, text: str, put: str = _PARALLEL_INPUT) -> str:
+    """``text`` with ``put`` (:data:`_PARALLEL_INPUT`) at each replacement string
+    ``pattern`` finds that is no number (1.3.13)."""
+    return pattern.sub(lambda m: m.group() if _PARALLEL_NUMBER.fullmatch(m.group()) else put, text)
+
+
+def _walk_parallel_input(
+    words: list[str], options: list[tuple[str, str]], reading: _ParallelReading
+) -> None:
+    """Walk each line parallel runs with its input (:func:`_parallel_with_input`) on its
+    own, as ``xargs -I``'s command is walked, and refuse what that walk refuses (1.3.13):
+    the input after ``sh -c``, in eval's, tmux's or ``su -c``'s words, as sqlite3's SQL.
+    Each reading's characters are spent from the decision's budget for the commands
+    runners start (:data:`_STARTS_LEFT`), so readings nested in one another stay bounded."""
+    with _start_budget(" ".join(words)) as left:
+        for line in _parallel_with_input(words, options, reading):
+            left[0] -= _length(line) + 1
+            if left[0] < 0:
+                raise _Unanalyzable(_TOO_MANY_STARTS)
+            try:
+                _Walk.of(line, marker=_PARALLEL_INPUT)
+            except _EmptyLine:
+                continue
+            except _Unanalyzable as why:
+                raise _Unanalyzable(str(why)) from None
+        for line in _parallel_with_input(words, options, reading, _PARALLEL_VALUE):
+            if isinstance(line, str):
+                left[0] -= _length(line) + 1
+                if left[0] < 0:
+                    raise _Unanalyzable(_TOO_MANY_STARTS)
+                _refuse_input_evaluated_again(line)
+
+
+#: (1.3.13) parallel's input as a shell reads it in the line parallel runs: replacement
+#: strings "are normally quoted, so special characters are not parsed by the shell"
+#: (parallel(1), "Replacement strings"; QUOTING), so the input is one word, neither split
+#: nor globbed, as a double-quoted ``$`` value is. Bash still evaluates that word's text
+#: again where it reads a word as arithmetic ("Shell Arithmetic": ``let``, ``((``, ``[[``'s
+#: ``-eq``, an integer attribute), as an indexed array's subscript ("Arrays"), or as a
+#: variable's name (``read``, ``printf -v``, ``declare``, ``unset``, ``test -v``, a
+#: nameref; "Bash Builtins"), and through any variable it is assigned to.
+_PARALLEL_VALUE = '"$1"'
+#: (1.3.13) The refusals of a value the shell evaluates again or reads as a name, which
+#: :func:`_refuse_input_evaluated_again` keeps, and those of a builtin that runs text or an
+#: option a ``$`` word gives (:func:`_refuse_code_builtins`): bash's ``compgen -W WORDS``
+#: expands each word again, and ``compgen "$1"`` takes ``-Ccmd`` as ``-C``, which runs cmd
+#: (both make a marker file in bash 3.2 and 5.3).
+_EVALUATED_AGAIN = frozenset(
+    {
+        "it sets a variable a `$` value names",
+        "it evaluates again a value the shell gives a variable",
+        "it evaluates again a value that may run a command",
+        "it evaluates again a value it does not follow",
+        "it assigns, in arithmetic, a variable a value names",
+        "it expands its words again (compgen -W)",
+        "it runs compgen with an option the shell decides",
+        "it runs emulate with words the shell decides",
+        "it runs zstyle with an option the shell decides",
+    }
+)
+
+
+def _refuse_input_evaluated_again(line: Inner) -> None:
+    """Refuse parallel's command ``line``, its input written as :data:`_PARALLEL_VALUE`, for
+    each refusal of :data:`_EVALUATED_AGAIN` a walk of it raises with ``$1`` handed words
+    the line does not show (:attr:`_Walk.handed`), as a ``-c`` line handed find's or
+    xargs's input is (1.3.13): ``ls | parallel 'let x={}'`` is read as ``sh -c 'let
+    x="$1"' sh NAME``. Every other refusal is left to the walk of the input as
+    :data:`_PARALLEL_INPUT`, so it moves no other verdict, and the walk reads past it: each
+    segment, then the values the line evaluates again once it is walked, so one refusal
+    does not hide a later one. A line the scanner refuses is read again with the input
+    inside each ``[`` as a name (:func:`_named_in_brackets`). An argv is one command
+    (:func:`_refuse_input_named`)."""
+    walk = _Walk(handed=True)
+    walk._line_length = _length(line)
+    if isinstance(line, list):
+        segments: list[list[str]] = [line]
+    else:
+        try:
+            segments = [*_segments(line, walk)]
+        except (_Unanalyzable, *_READER_ERRORS):
+            named = _BRACKETED_WORD.sub(_named_in_brackets, line)
+            if named != line:  # `let a[{}]++`
+                _refuse_input_evaluated_again(named)
+            return  # the walk of the input as `{}` reads the line
+    shadowed = _may_rename_builtins(segments)
+    shadowed = shadowed or bool(isinstance(line, str) and _Line.scan(line).functions)
+    for segment in segments:
+        assigned = None if shadowed else _declared_as_assigned(segment)
+        if assigned is None:
+            _evaluated_again(walk.command, segment, 0, False, False, None)
+            stepped = _past_precommands(segment)
+            if stepped != segment:  # (1.3.13) `exec bash -c`, `command sh -c`: what they run
+                _evaluated_again(walk.command, stepped, 0, False, False, None)
+            continue
+        try:  # (1.3.13) as the assignments alone; any refusal of theirs stands
+            walk.command(assigned, 0, False, False, None)
+        except _READER_ERRORS:
+            raise _Unanalyzable("it sets a variable a `$` value names") from None
+    _evaluated_again(walk._refuse_re_evaluated)
+
+
+def _past_precommands(segment: list[str]) -> list[str]:
+    """``segment`` with its leading assignments kept and the builtin prefixes and keywords
+    after them dropped (1.3.13, :func:`_command_word_first`): ``F="$1" exec bash -c
+    'let x=F'`` and ``command sh -c`` run the shell after them, which reads an exported
+    value as ``bash -c`` does."""
+    index = 0
+    while index < len(segment) - 1 and _is_assignment(segment[index]):
+        index += 1
+    return [*segment[:index], *_command_word_first(segment[index:])]
+
+
+#: (1.3.13) Commands that may give a builtin's name another meaning before it runs: a
+#: builtin turned off (bash's ``enable -n``, zsh's ``disable``), or text or a file the line
+#: does not show, which may define an alias or a function.
+_RENAMING_COMMANDS = frozenset(
+    {"enable", "disable", "unfunction", "eval", "source", ".", "trap", "fc", "emulate"}
+)
+#: (1.3.13) Word starts that define a function by assignment: zsh's ``functions[NAME]=``
+#: and ``functions+=``, and bash's ``BASH_FUNC_NAME%%`` environment entries.
+_FUNCTION_WORDS = ("functions", "bash_func_")
+
+
+def _may_rename_builtins(segments: list[list[str]]) -> bool:
+    """Whether a builtin may not be the builtin in a line of ``segments`` (1.3.13):
+    ``alias`` anywhere in a word (``command alias export=eval``, ``eval 'alias ...'``,
+    bash's ``BASH_ALIASES``, ``shopt -s expand_aliases``), a word that defines a function
+    (:data:`_FUNCTION_WORDS`), or a command (past its assignments and builtin prefixes) of
+    :data:`_RENAMING_COMMANDS` or whose word the shell decides (a ``$``, a backtick, a
+    quote, an escape or a glob or brace character). Until then only a plain ``alias``
+    command counted, so ``command alias export=eval`` let ``export F={}`` be read as an
+    assignment."""
+    for segment in segments:
+        folded = [word.casefold() for word in segment]
+        if any("alias" in word or word.startswith(_FUNCTION_WORDS) for word in folded):
+            return True
+        words = _past_precommands(segment)
+        index = 0
+        while index < len(words) - 1 and _is_assignment(words[index]):
+            index += 1
+        program = words[index] if index < len(words) else ""
+        if _program(program) in _RENAMING_COMMANDS or any(c in program for c in "$`'\"\\*?[{"):
+            return True
+    return False
+
+
+#: (1.3.13) The declaring builtins whose ``NAME=VALUE`` words assign as the plain
+#: assignments would. bash's ``declare``, ``typeset`` and ``local`` read a quoted compound
+#: value into an array the line made (``declare -a x; declare x="$1"`` runs the
+#: substitutions in its subscripts, bash 5.3 and 3.2); ``export`` and ``readonly`` keep
+#: the value a string.
+_ASSIGNING_DECLARERS = frozenset({"export", "readonly"})
+
+
+def _declared_as_assigned(segment: list[str]) -> list[str] | None:
+    """The ``NAME=VALUE`` words of an :data:`_ASSIGNING_DECLARERS` command with no option
+    (1.3.13), each name a plain ASCII identifier: ``export F="$1"`` sets ``F`` to the
+    input as ``F="$1"`` does, so the input is a value there, not a name. None for any other
+    command, a quoted builtin name included."""
+    if len(segment) < 2 or segment[0] not in _ASSIGNING_DECLARERS:
+        return None
+    assigned: list[str] = []
+    for word in segment[1:]:
+        name, equals, _ = word.partition("=")
+        if not (name.isascii() and name.isidentifier()):
+            return None
+        if equals:
+            assigned.append(word)
+    return assigned or None
+
+
+#: (1.3.13) A word of a line, where a bracket may hold a subscript; and the name the input
+#: is read as there (:func:`_named_in_brackets`): one the shell gives a value.
+_BRACKETED_WORD = re.compile(r"\S+")
+_PARALLEL_NAMED = "REPLY"
+
+
+def _named_in_brackets(match: re.Match[str]) -> str:
+    """The word ``match`` found with each :data:`_PARALLEL_VALUE` inside a ``[`` written as
+    :data:`_PARALLEL_NAMED` (1.3.13): the scanner reads no ``$`` in a glob's brackets, and
+    an arithmetic subscript there evaluates the value a name holds as it does a ``$``
+    value's (``let a[{}]++``, ``y=a[{}]; let z=y``)."""
+    first, *pieces = match.group().split(_PARALLEL_VALUE)
+    parts, depth = [first], first.count("[") - first.count("]")
+    for piece in pieces:
+        parts += [_PARALLEL_NAMED if depth > 0 else _PARALLEL_VALUE, piece]
+        depth += piece.count("[") - piece.count("]")
+    return "".join(parts)
+
+
+#: (1.3.13) Builtins that set a variable a word of theirs names (``read NAME``, ``getopts
+#: OPTSTRING NAME``, ``wait -p NAME``; bash manual, "Bash Builtins") and have a file of
+#: their name that runs them in a shell, so xargs, find and parallel run them: macOS's
+#: /usr/bin/read, getopts and wait (FreeBSD's script, one file under each name) run
+#: ``builtin`` with their own base name, lower cased, and ``"$@"``, so on a file system that
+#: ignores case ``READ`` runs read too; Fedora's and RHEL's run ``builtin read "$@"`` and
+#: the like.
+_NAMING_BUILTINS = frozenset({"read", "getopts", "wait"})
+
+
+def _refuse_input_named(argv: list[str], marker: str) -> None:
+    """Refuse a command handed find's, xargs's or parallel's input at each word that holds
+    ``marker`` (xargs's appended input is :data:`_APPENDED_INPUT`, put last by
+    :func:`_marked_in_text` through each wrapper and runner) whose program, as written or
+    past its builtin prefixes (:func:`_past_builtin_prefixes`), has the base name of one of
+    :data:`_NAMING_BUILTINS`, case-folded, a bare name too, since PATH finds
+    /usr/bin/read: read as that builtin with the input as ``"$@"`` (1.3.13), so the checks
+    that refuse ``sh -c 'read "$@"'`` refuse it (:func:`_refuse_input_evaluated_again`).
+    A command whose words hold no ``marker`` is walked as written, as it was already."""
+    for words in (argv, _past_builtin_prefixes(argv)):
+        name = _program(words[0]).rsplit("/", 1)[-1].removeprefix("=").casefold()
+        if name in _NAMING_BUILTINS:
+            given = [name, *(word.replace(marker, "$@") for word in words[1:])]  # dequoted
+            _refuse_input_evaluated_again(given)
+
+
+def _evaluated_again(step: Callable[..., object], *args: Any) -> None:
+    """Run ``step`` of :func:`_refuse_input_evaluated_again`, raising only a refusal of
+    :data:`_EVALUATED_AGAIN` (1.3.13)."""
+    try:
+        step(*args)
+    except _Unanalyzable as why:
+        if str(why) in _EVALUATED_AGAIN:
+            raise _Unanalyzable(str(why)) from None
+    except _READER_ERRORS:
+        return
+
+
+def _parallel(argv: list[str], *, waits: bool = False) -> list[Inner]:
     """What GNU parallel runs (1.3.11): its command's words as one line at each place the
     command may start (:func:`_starter_options`); with no command, each ``:::`` argument
     as a line. With no command and arguments it reads from stdin or a file (``::::``,
     ``-a``) the lines it runs are unseen, and a replacement string or an option that runs
-    Perl code or a program of its own is unread: those are refused."""
+    Perl code or a program of its own is unread: those are refused. With ``waits``
+    (:func:`_sem`, 1.3.13) ``--wait`` and no command runs ``true``."""
     args = argv[1:]
-    if any("{=" in word for word in args):
+    if any("{=" in word or _parallel_runs_perl(word) for word in args):
         raise _Unanalyzable("parallel runs Perl code in a replacement string")
     starts, options = _starter_options(_PARALLEL, args)
     _within_starts("parallel", len(starts))
+    if any(
+        start < len(args) and len(args[start]) > 1 and args[start][0] == "+" for start in starts
+    ):
+        # (1.3.13) Getopt::Long takes `+` before a long option as it takes `--` unless
+        # POSIXLY_CORRECT is set (Getopt::Long 2.52, `bundling` and `require_order` too):
+        # `+pipe` and `+arg-sep @@` are options where the command would start
+        raise _Unanalyzable("parallel reads a word starting with + as an option")
     names = {option for option, _ in options}
     if any(
         name in _PARALLEL_CODE
-        or (name.startswith("--") and any(code.startswith(name) for code in _PARALLEL_CODE))
+        or (
+            name.startswith("--")
+            and name not in _PARALLEL_KNOWN  # (1.3.13) `--group` is no `--group-by`
+            and any(code.startswith(name) for code in _PARALLEL_CODE)
+        )
         for name in names
     ):
         raise _Unanalyzable("parallel is given an option that runs code of its own")
+    _refuse_parallel_values(options)  # (1.3.13)
+    if any(_moves_parallel_sources(name) for name in names):
+        raise _Unanalyzable("parallel is given an option that moves where its arguments start")
+    if any(_parallel_option_names(name, _PARALLEL_RETRY_FAILED) for name in names):
+        # (1.3.13) it "ignores the command and arguments on the command line: It only
+        # looks at the joblog" (parallel(1), --retry-failed)
+        raise _Unanalyzable("parallel runs the lines it reads from stdin or a file")
     found: list[Inner] = []
+    settings = _parallel_settings(args)  # (1.3.13)
     for start in sorted(starts):
         rest = args[start:]
         cut = next((i for i, word in enumerate(rest) if word in _PARALLEL_SOURCES), len(rest))
         if rest[:cut]:
-            found.append(" ".join(rest[:cut]))
+            reading = _ParallelReading.of(settings.get(start), rest[cut:], names)
+            found += _parallel_command(rest[:cut], options, reading)
             continue
         sources = rest[cut:]
+        if waits and not sources and "--wait" in names:
+            continue  # `@ARGV = "true"`
         if (
             not sources
             or any(w.startswith("::::") for w in sources)
-            or names & {"-a", "--arg-file"}
+            or names & {"-a", "--arg-file", "--argfile"}
         ):
             raise _Unanalyzable("parallel runs the lines it reads from stdin or a file")
         found += [word for word in sources if word not in _PARALLEL_SOURCES]
+    _refuse_unquoted_input(args)  # (1.3.13)
     return found
 
 
+#: (1.3.13) parallel 20261122 pastes a replacement string's format, ``{rpl:%FORMAT}``,
+#: into Perl as ``sprintf('FORMAT',$_)`` (``replacer``), in the command and in
+#: ``--transferfile``, ``--return``, ``--template``, ``--tagstring``, ``--workdir``,
+#: ``--results``, ``--retries`` and ``--filter``, so a quote in it runs Perl
+#: (``{#:%'.qx'...'.'}``); only a plain printf conversion is read. ``{seq…}`` and
+#: ``{slot…}`` evaluate what follows the name as Perl (``$_=eval
+#: q{$job->seq()}.qq{$$1}``, ``--plus``): only plain arithmetic is read, with or without
+#: ``--plus``, since parallel also reads its options from its profile.
+_PARALLEL_PLAIN_FORMAT = re.compile(r"%[-+ 0#]*[0-9]*(?:\.[0-9]*)?[csduoxXeEfgGbBi]")
+_PARALLEL_COUNTER = re.compile(r"\{(?:-?[0-9]+(?:\.[0-9]+)?\s*)?(?:seq|slot)([^}]*)\}")
+_PARALLEL_ARITHMETIC = re.compile(r"(?:[-+*/][0-9]+)*")
+#: (1.3.13) parallel's ``--retry-failed`` runs the commands its ``--joblog`` file holds.
+_PARALLEL_RETRY_FAILED = ("--retry-failed", "--retryfailed")
+
+
+def _parallel_runs_perl(word: str) -> bool:
+    """Whether ``word``, one of parallel's words, holds a replacement string whose format or
+    ``seq`` / ``slot`` suffix parallel runs as Perl (1.3.13, :data:`_PARALLEL_COUNTER`): a
+    ``:%`` after a ``{`` whose text up to the next ``}`` is no plain printf conversion
+    (read wherever the string starts: ``{seq(.*?)}`` may take a ``}`` before its format),
+    or a ``seq`` / ``slot`` suffix, up to its format, that is no plain arithmetic."""
+    opened, end = word.find("{"), -1
+    for found in re.finditer(":%", word):
+        if end < found.end():  # (1.3.13) each `}` found once: the search was quadratic
+            end = word.find("}", found.end())
+            if end == -1:
+                break
+        if -1 < opened < found.start():
+            if not _PARALLEL_PLAIN_FORMAT.fullmatch(word, found.start() + 1, end):
+                return True
+    return any(
+        not _PARALLEL_ARITHMETIC.fullmatch(match.group(1).partition(":%")[0])
+        for match in _PARALLEL_COUNTER.finditer(word, 0, _brace_end(word))
+    )
+
+
+#: (1.3.13) parallel's options read as parallel reads them: a long name it knows in lower
+#: case only so (``--QUOTE`` is ``--quote``), for :func:`_refuse_unquoted_input`.
+_PARALLEL_AS_READ = replace(_PARALLEL, folded_only=True)
+#: (1.3.13) What ends the first word of parallel's command line: a replacement string that
+#: starts before its first space, tab, newline or ``=`` "is (part of) the command (and not
+#: just argument or variable definition V1={})", and parallel then puts every input in
+#: unquoted (``$Global::quote_replace = 0`` where ``"@command" =~ /^[^ \t\n=]*\177</``,
+#: GNU Parallel 20261122), so ``parallel {1} {2} ::: echo ::: 'x; rm a'`` runs ``echo x;
+#: rm a``.
+_PARALLEL_WORD_END = re.compile(r"[ \t\n=]")
+
+
+def _refuse_unquoted_input(args: list[str]) -> None:
+    """Refuse a parallel command line whose first word holds a replacement string when
+    any input is put in it (1.3.13, :data:`_PARALLEL_WORD_END`): at each place the command
+    may start as parallel reads its options (:data:`_PARALLEL_AS_READ`), with the strings
+    the options before that place rename."""
+    starts, _ = _starter_options(_PARALLEL_AS_READ, args)
+    for start in sorted(starts):
+        rest = args[start:]
+        cut = next((i for i, word in enumerate(rest) if word in _PARALLEL_SOURCES), len(rest))
+        before = _starter_options(_PARALLEL_AS_READ, args[:start], whole=False)[1]
+        if rest[:cut] and _puts_input_unquoted(rest[:cut], before, rest[cut:]):
+            raise _Unanalyzable("the text a shell runs holds the input find or xargs puts in it")
+
+
+def _puts_input_unquoted(
+    words: list[str], options: list[tuple[str, str]], sources: list[str]
+) -> bool:
+    """Whether a replacement string starts in the first word of parallel's command
+    ``words`` and a word holds one that puts input in, a string that is no number
+    (1.3.13). With a string in it parallel appends no input."""
+    first = len(_PARALLEL_WORD_END.split(words[0], maxsplit=1)[0])
+    matches = [
+        match
+        for pattern, value in _parallel_strings(options, sources)
+        if _parallel_value_in(value, words)
+        for match in _parallel_matches(words, pattern)
+    ]
+    return any(start < first for start, _, _ in matches) and any(
+        not _PARALLEL_NUMBER.fullmatch(text) for _, _, text in matches
+    )
+
+
+@dataclass(frozen=True)
+class _ParallelSetting:
+    """(1.3.13) What every reading of parallel's options before one place its command may
+    start gives, read as parallel reads them (:data:`_PARALLEL_AS_READ`): the names any of
+    them gives, and each option's last value that all of them give alike (an alias by its
+    first name, :data:`_PARALLEL_ALIASES`)."""
+
+    names: frozenset[str]
+    last: Mapping[str, str]
+
+    def given(self, options: list[tuple[str, str]]) -> _ParallelSetting:
+        """This setting with ``options`` read after it."""
+        last = {**self.last, **{_PARALLEL_ALIASES.get(n, n): v for n, v in options}}
+        return _ParallelSetting(self.names | {name for name, _ in options}, last)
+
+    def joined(self, other: _ParallelSetting) -> _ParallelSetting:
+        """What this setting and ``other``, two readings of one place, both give."""
+        last = {k: v for k, v in self.last.items() if other.last.get(k) == v}
+        return _ParallelSetting(self.names | other.names, last)
+
+
+#: (1.3.13) parallel's option names that are one option (Getopt::Long's aliases).
+_PARALLEL_ALIASES = {
+    "--max-args": "-n",
+    "--maxargs": "-n",
+    "--max-replace-args": "-N",
+    "--maxreplaceargs": "-N",
+    "--dryrun": "--dry-run",
+    "--dr": "--dry-run",
+    "--spreadstdin": "--pipe",
+    "--quote": "-q",
+}
+
+
+def _parallel_settings(args: list[str]) -> dict[int, _ParallelSetting]:
+    """The :class:`_ParallelSetting` at each place in parallel's ``args`` where its command
+    may start (1.3.13): every reading of its options followed to that place, one word at a
+    time (each reading moves forward, so each place is read once)."""
+    reached: dict[int, _ParallelSetting] = {0: _ParallelSetting(frozenset(), {})}
+    starts: dict[int, _ParallelSetting] = {}
+    for index in range(len(args) + 1):
+        setting = reached.pop(index, None)
+        if setting is None:
+            continue
+        word = args[index] if index < len(args) else None
+        if word is None or word == "-" or not word.startswith("-"):
+            _join_setting(starts, index, setting)
+        elif word == "--":
+            _join_setting(starts, index + 1, setting)
+        else:
+            for given, after in _starter_step(_PARALLEL_AS_READ, args, index):
+                _join_setting(reached, after, setting.given(given))
+    return starts
+
+
+def _join_setting(
+    table: dict[int, _ParallelSetting], index: int, setting: _ParallelSetting
+) -> None:
+    """Put ``setting`` at ``index`` in ``table``, joined with one already there (1.3.13)."""
+    known = table.get(index)
+    table[index] = setting if known is None else known.joined(setting)
+
+
+@dataclass(frozen=True)
+class _ParallelReading:
+    """(1.3.13) How parallel reads its command at one place it may start: that place's
+    :class:`_ParallelSetting` (None when parallel's own reading of its options never
+    reaches it), the words after the command (its ``:::`` lists), the option names any
+    reading gives, and the default strings no reading there leaves (``""`` for ``{}``
+    when ``-I`` surely renames it to a value of its own)."""
+
+    setting: _ParallelSetting | None
+    sources: list[str]
+    names: AbstractSet[str]
+    plain: frozenset[str]
+
+    @classmethod
+    def of(
+        cls, setting: _ParallelSetting | None, sources: list[str], names: AbstractSet[str]
+    ) -> _ParallelReading:
+        """The reading of a start whose setting is ``setting``: ``{}`` is plain once every
+        reading's last ``-I`` gives one value with no brace or parenthesis (a pattern's
+        parts) and none gives ``-i`` / ``--replace``, which renames it too."""
+        renamed = setting.last.get("-I", "") if setting is not None else ""
+        replaced = any(_parallel_option_names(name, ("-i", "--replace")) for name in names)
+        surely = renamed and not replaced and not any(char in renamed for char in "{}()")
+        return cls(setting, sources, names, frozenset({""}) if surely else frozenset())
+
+    def maybe(self, *options: str) -> bool:
+        """Whether a reading may give one of ``options`` (a prefix of one included)."""
+        return any(_parallel_option_names(name, options) for name in self.names)
+
+    def known(self) -> bool:
+        """Whether parallel's own reading reaches this place with only options it knows."""
+        return self.setting is not None and self.setting.names <= _PARALLEL_KNOWN
+
+
+def _parallel_command(
+    words: list[str], options: list[tuple[str, str]], reading: _ParallelReading
+) -> list[Inner]:
+    """What parallel runs for its command ``words`` at one place (1.3.13): the command as
+    written, and with its input put in: nothing more when it puts none in
+    (:func:`_parallel_takes_no_input`), each literal ``:::`` word
+    (:func:`_parallel_literal_runs`), else the input walked as unseen
+    (:func:`_walk_parallel_input`)."""
+    line = " ".join(words)
+    if _parallel_takes_no_input(reading):
+        return [line]
+    literal = _parallel_literal_runs(words, options, reading)
+    if literal is not None:
+        return [line, *literal]
+    _walk_parallel_input(words, options, reading)
+    return [line]
+
+
+def _parallel_takes_no_input(reading: _ParallelReading) -> bool:
+    """Whether parallel surely puts no input in its command (1.3.13): ``--dry-run`` runs
+    none; ``-N 0``, or ``-n 0`` with no ``-N``, ``-L`` or ``-l`` (which set a count over a
+    zero ``-n``), "read one argument, but insert 0"; ``--pipe`` with no ``:::`` / ``::::``
+    list or ``-a`` puts its input on stdin and none in the line. Each surely: every
+    reading at the place gives it, the last value counting, and for the counts and
+    ``--pipe`` with only options parallel knows."""
+    setting = reading.setting
+    if setting is None:
+        return False
+    if "--dry-run" in setting.last:
+        return True
+    if not reading.known():
+        return False
+    last = setting.last
+    if any(_PARALLEL_ALIASES.get(name, name) == "-N" for name in setting.names):
+        return _is_zero(last.get("-N", ""))
+    lines = setting.names & _names("-L -l --max-lines --maxlines")
+    if not lines and _is_zero(last.get("-n", "")):
+        return True
+    files = reading.maybe("-a", "--arg-file", "--argfile", "--cat", "--fifo")
+    return "--pipe" in last and not reading.sources and not files
+
+
+def _is_zero(value: str) -> bool:
+    """Whether a count parallel reads is zero (1.3.13): one or more ``0`` digits."""
+    return bool(value) and not value.strip("0")
+
+
+#: (1.3.13) parallel's options that change neither which words its literal ``:::`` lists
+#: give its command nor where they go, ``-I`` (read by its pattern) and ``-q`` included.
+_PARALLEL_LITERAL_OPTIONS = _names(
+    "-k --keep-order -j --jobs -P --max-procs -v --verbose --tag --bar --eta --progress "
+    "--will-cite -u --ungroup --line-buffer --lb --group -q --quote -I --halt "
+    "--halt-on-error --joblog --jl --timeout --delay --nice"
+)
+#: (1.3.13) The most commands a literal reading of parallel's lists
+#: (:func:`_parallel_literal_runs`) puts its words in; past it the input is read as unseen.
+_MAX_PARALLEL_RUNS = 16
+#: (1.3.13) A ``:::`` word read as the text parallel is given: none of the characters a
+#: shell expands (``$``, a backquote, globs, braces, a tilde, zsh's extended globs and a
+#: leading ``=``, zsh's ``<x-y>``) or a backslash the word may have lost.
+_PARALLEL_LITERAL_WORD = re.compile(r"(?!=)[^$`*?\[\]{}~()<>^#!\\\x00]*")
+#: (1.3.13) The replacement strings a literal reading puts a word in as itself: ``{}``,
+#: ``{0}`` (every argument) and a position.
+_PARALLEL_PLAIN_STRING = re.compile(r"\{(-?[0-9]+)?\}")
+
+
+def _parallel_literal_runs(
+    words: list[str], options: list[tuple[str, str]], reading: _ParallelReading
+) -> list[Inner] | None:
+    """The commands parallel runs when each argument is a literal ``:::`` word (1.3.13):
+    its command with the words of one combination of its lists (a superset of what
+    ``:::+`` links) put at each ``{}``, ``{n}`` or ``-I`` string, quoted as parallel
+    quotes them (with ``-q`` put in each word as it is), or appended when it has none;
+    each line a newline in a word splits it into is an argument. None when it is not read
+    so: an argument from a file or stdin, an empty list, a word the shell expands, an
+    option outside :data:`_PARALLEL_LITERAL_OPTIONS` or one some reading leaves out,
+    another string, more than :data:`_MAX_PARALLEL_RUNS` combinations, or lines that may
+    run past :func:`_literal_room`."""
+    groups = _parallel_literal_groups(reading.sources)
+    setting = reading.setting
+    if groups is None or setting is None or not setting.names <= _PARALLEL_LITERAL_OPTIONS:
+        return None
+    if not all(
+        group and all(_PARALLEL_LITERAL_WORD.fullmatch(word) for word in group) for group in groups
+    ):
+        return None
+    values = [[part for word in group for part in word.split("\n")] for group in groups]
+    if math.prod(len(group) for group in values) > _MAX_PARALLEL_RUNS:
+        return None
+    spacings = (True, False) if "-I" in setting.last else (True,)
+    readings = [_parallel_literal_places(words, options, reading, setting, s) for s in spacings]
+    room = _literal_room(words)
+    runs: list[Inner] = []
+    for places, combination in itertools.product(readings, itertools.product(*values)):
+        if places is None:
+            return None
+        room -= _literal_size(words, places, combination)
+        if room < 0:
+            return None
+        run = _parallel_literal_run(words, places, list(combination), "-q" in setting.last)
+        runs += [run] if run not in runs else []
+    return runs
+
+
+#: (1.3.13) Where a literal reading puts its words in parallel's command: ``"at"`` each
+#: string found (start, end, and its position, None for every argument), ``"append"``
+#: after the command, or ``"none"`` (the command holds only number strings).
+_LiteralPlaces = tuple[str, list[tuple[int, int, int | None]]]
+
+
+def _parallel_literal_places(
+    words: list[str],
+    options: list[tuple[str, str]],
+    reading: _ParallelReading,
+    setting: _ParallelSetting,
+    spaced: bool,
+) -> _LiteralPlaces | None:
+    """Where a literal reading puts its words in the line ``words`` joins (1.3.13): each
+    input string the line's patterns find, a ``{}``, ``{n}`` or the value ``-I`` surely
+    gives (with the white space after it in its word when ``spaced``); after the line when
+    there is none, unless it holds a number string. None when ``-I`` or ``-q`` is given by
+    some readings only, another rename's value is in the line, or another string is
+    there."""
+    given = {_PARALLEL_ALIASES.get(name, name) for name in setting.names}
+    if any(option in given and option not in setting.last for option in ("-I", "-q")):
+        return None
+    renamed = setting.last.get("-I")
+    if renamed is not None and not reading.plain:
+        return None
+    values = [value for value in _parallel_renamed(options)[0] if value != renamed]
+    if any(_parallel_value_in(value, words) for value in values):
+        return None
+    defaults = _parallel_read_strings(options, reading.sources, reading.plain)
+    value = None if renamed is None else _parallel_value_pattern(renamed, spaced=spaced)
+    pattern = _Strings.of(defaults, value, braced=bool(renamed and renamed.startswith("{")))
+    places: list[tuple[int, int, int | None]] = []
+    for start, end, text in _parallel_inputs(words, pattern, "-q" in setting.last):
+        plain = _PARALLEL_PLAIN_STRING.fullmatch(text)
+        if plain is None and (renamed is None or not text.startswith(renamed)):
+            return None
+        raw = plain.group(1) if plain is not None else None
+        position = None if raw is None or raw == "0" else int(raw)
+        places.append((start, end, position))
+    if places:
+        return ("at", places)
+    kind = "none" if _has_parallel_string(words, _parallel_renamed(options)) else "append"
+    return (kind, [])
+
+
+def _parallel_literal_run(
+    words: list[str], places: _LiteralPlaces, values: list[str], quoting: bool
+) -> Inner:
+    """parallel's command ``words`` with the arguments ``values`` (one per list) put at
+    ``places`` (1.3.13): a line, each argument quoted; with ``-q`` (``quoting``) the
+    words, each argument put in as it is."""
+    kind, found = places
+    if kind == "none":
+        return " ".join(words)
+    if quoting:
+        return _parallel_quoted_run(words, places, values)
+    line = " ".join(words)
+    if kind == "append":
+        return " ".join([line, *(shlex.quote(value) for value in values)])
+    for start, end, position in reversed(found):
+        line = line[:start] + _parallel_argument(values, position, shlex.quote) + line[end:]
+    return line
+
+
+def _parallel_quoted_run(words: list[str], places: _LiteralPlaces, values: list[str]) -> list[str]:
+    """The words parallel's ``-q`` runs with ``values`` at ``places`` (1.3.13), each
+    argument put in as it is: at a string for every argument the first joins the text
+    before it and each other starts a word of its own, the last taking the text after it
+    (``replace_placeholders`` puts an unquoted space, ``\\0spc``, before each)."""
+    kind, found = places
+    if kind == "append":
+        return [*words, *values]
+    run: list[str] = []
+    offset = 0
+    for word in words:
+        end_of_word = offset + len(word)
+        pieces = [""]
+        last = offset
+        for start, end, position in found:
+            if start < offset or end > end_of_word:
+                continue
+            pieces[-1] += word[last - offset : start - offset]
+            if position is None:
+                pieces[-1] += values[0]
+                pieces += values[1:]
+            else:
+                pieces[-1] += _parallel_argument(values, position, str)
+            last = end
+        pieces[-1] += word[last - offset :]
+        run += pieces
+        offset = end_of_word + 1
+    return run
+
+
+def _parallel_argument(values: list[str], position: int | None, quote: Callable[[str], str]) -> str:
+    """The text parallel puts at a string (1.3.13): every argument, each quoted, for
+    ``{}`` and ``{0}``; the argument at a position (from the end when negative; ``-0`` is
+    past it), or nothing when there is none."""
+    if position is None:
+        return " ".join(quote(value) for value in values)
+    index = position - 1 if position > 0 else len(values) + position
+    return quote(values[index]) if 0 <= index < len(values) else ""
+
+
+def _literal_room(words: list[str]) -> int:
+    """The characters a literal reading of parallel's lists may build (1.3.13): half of
+    what is left of the decision's budget for the commands runners start
+    (:data:`_STARTS_LEFT`), or outside a decision what a walk of the command would have."""
+    left = _STARTS_LEFT.get()
+    if left is not None:
+        return left[0] // 2
+    return _START_WORK * _length(" ".join(words)) + _START_WORK_FLOOR
+
+
+def _literal_size(words: list[str], places: _LiteralPlaces, values: Sequence[str]) -> int:
+    """At most the characters one literal run of parallel's command ``words`` takes with
+    ``values`` at ``places`` (1.3.13), worked out before it is built: a quoted value is
+    at most four times its length and two quotes."""
+    kind, found = places
+    each = sum(4 * len(value) + 3 for value in values)
+    return sum(len(word) + 1 for word in words) + each * (len(found) if kind == "at" else 1)
+
+
 _LAUNCHING_OPTIONS["parallel"] = _parallel
+
+
+def _sem(argv: list[str]) -> list[Inner]:
+    """What sem runs (1.3.13): parallel(1), "The command sem is an alias for parallel
+    --semaphore" (parallel 20261122 sets ``$Global::semaphore`` when ``$0`` is ``sem``), so
+    it is read as ``parallel --semaphore`` with its words; ``sem --wait`` runs ``true``.
+    It hands its command no input (``@opt::a = ("/dev/null")`` and one empty argument), so
+    the checks of paths and hosts parallel hands on from stdin leave it out."""
+    return _parallel(["parallel", "--semaphore", *argv[1:]], waits=True)
+
+
+_LAUNCHING_OPTIONS["sem"] = _sem
+#: (1.3.13) The names GNU parallel runs under: ``sem`` is ``parallel --semaphore``.
+_PARALLEL_PROGRAMS = frozenset({"parallel", "sem"})
 
 
 def _queued(argv: list[str]) -> list[Inner]:
@@ -11160,22 +13729,60 @@ def _queued(argv: list[str]) -> list[Inner]:
     file``, ``-`` for stdin). The policy sees neither, so a line that queues them is
     refused, and so is ``crontab -e``, which installs what an editor leaves; listing,
     showing and removing jobs (at's ``-l``, ``-c``, ``-r``, ``-d``, crontab's ``-l``,
-    ``-r``, ``-T``) and the version start nothing."""
+    ``-r``, ``-T``) and the version start nothing. Since 1.3.13 the words are read as
+    getopt reads them (:func:`_queue_reading_idle`)."""
     name = _tool_name(argv[0])
-    values, inert = ("un", "lrTV") if name == "crontab" else ("qftu", "lcrdV")
-    letters: set[str] = set()
-    for word in argv[1:]:
-        if word in ("--help", "--version"):
-            return []
-        if not word.startswith("-") or word.startswith("--") or word == "-":
-            continue
-        for letter in word[1:]:
-            if letter in values:
-                break
-            letters.add(letter)
-    if not letters & set(inert):
+    values, inert = _QUEUE_OPTIONS["crontab" if name == "crontab" else "at"]
+    if not _queue_reading_idle(argv[1:], values, inert):
         raise _Unanalyzable(f"{name} queues commands it reads from stdin or a file")
     return []
+
+
+#: The option letters that take a value, and those that start nothing, of at and batch
+#: (macOS at(1): getopt string ``q:f:t:rmvldbc``, batch ``f:q:mv``; Debian at
+#: ``q:f:Mmu:bvlrdhVct:``) and of crontab (macOS crontab(1), Vixie cron: ``u:lerx:``,
+#: ``-x`` taking the debug flags, as in Vixie cron and cronie built with DEBUGGING;
+#: cronie's ``-n`` read as taking a value), 1.3.13; and BusyBox crontab's ``-c DIR``
+#: (getopt32 ``u:c:lerd``, usage ``crontab [-c DIR] [-u USER] [-ler]|[FILE]``,
+#: https://raw.githubusercontent.com/mirror/busybox/master/miscutils/crontab.c), so
+#: ``crontab -cl -`` installs stdin there.
+_QUEUE_OPTIONS = {"at": ("qftu", "lcrdV"), "crontab": ("cunx", "lrTV")}
+
+
+def _queue_reading_idle(words: list[str], values: str, inert: str) -> bool:
+    """Whether at, batch or crontab, reading ``words`` as getopt does, meets an option that
+    starts nothing in an option position (1.3.13): one of the ``inert`` letters, or
+    ``--help`` / ``--version`` (getopt reads either as a cluster led by ``-``, which it
+    refuses). A letter of ``values`` takes the rest of its word, or the next word whatever
+    it holds (``at -f -l now`` reads the file ``-l``). The options end at ``--`` and at
+    the first operand, as BSD's getopt (macOS) reads them: GNU's reads on past an operand
+    (``crontab - -l`` lists there and installs stdin on macOS), so it meets such an option
+    wherever BSD's does, and BSD's reading alone decides. ``-V`` counts only when no
+    operand follows (1.3.13)."""
+    index = 0
+    version = False
+    while index < len(words):
+        word = words[index]
+        index += 1
+        if word == "--":
+            return version and index == len(words)
+        if not word.startswith("-") or word == "-":
+            return False
+        if word in ("--help", "--version"):
+            return True
+        if word.startswith("--"):
+            continue
+        for position, letter in enumerate(word[1:], start=1):
+            if letter in values:
+                index += 1 if position + 1 == len(word) else 0
+                break
+            if letter == "V":
+                # (1.3.13) the version starts nothing only with no operand after it: Debian
+                # at exits at it today, and a release that went on would queue the job
+                version = True
+            elif letter in inert:
+                return True
+    return version
 
 
 #: The programs that queue commands for atd or cron (1.3.11).
@@ -11184,7 +13791,11 @@ _LAUNCHING_OPTIONS.update(dict.fromkeys(_QUEUERS, _queued))
 
 #: The programs whose command is walked beside them (1.3.3), and (1.3.11) the starters,
 #: parallel and the queuers (read at any path, as these are).
-_RUNNER_PROGRAMS = frozenset(_RUNNERS) | {"script", "parallel", *_QUEUERS} | frozenset(_STARTERS)
+_RUNNER_PROGRAMS = (
+    frozenset(_RUNNERS)
+    | {"script", "parallel", "sem", *_QUEUERS}  # (1.3.13) sem
+    | frozenset(_STARTERS)
+)
 
 
 #: tee's readings (1.3.2): GNU coreutils 9.12 and BSD.
@@ -17530,7 +20141,37 @@ class ShellCommandPolicy:
             decision = _worse(decision, self._decide(inner, argument, depth + 1, budget, inner_fed))
             if decision.verdict == "deny":
                 break
+        if decision.verdict != "deny":
+            self._kept_open(readings, argument, depth, budget)
         return decision, readings
+
+    def _kept_open(
+        self, readings: list[_Walk], argument: str, depth: int, budget: list[int]
+    ) -> None:
+        """(1.3.13) Refuse a line nix-shell's ``--command`` hands an interactive shell that
+        the shell may not leave after it: one that returns from the startup file it is read
+        from, or changes what the ``exit`` added after it runs (an alias, ``enable -n``, a
+        function), so the shell goes on to read stdin as a bare ``nix-shell``'s does; one
+        after which that ``exit`` is no command of its own (:func:`_exit_runs_last`); one
+        that sources a file, runs a ``$`` value as a command or evaluates a value the line
+        does not give. Every reading of the line counts (:class:`_ShellKeptOpen`). Only the characters count
+        against ``budget``, as for :meth:`_known`: each line is part of the line's own.
+
+        Raises:
+            _Unanalyzable: The bare starter's refusal, or the nesting refusal past the
+                budget.
+        """
+        for name, line in _interactive_lines(readings):
+            budget[1] -= _length(line)
+            if depth >= _MAX_DEPTH or budget[1] < 0:
+                raise _Unanalyzable("it nests too many commands to check")
+            if (
+                not _exit_runs_last(line)
+                or _KEPT_OPEN._decide(line, argument, depth + 1, budget).verdict != "allow"
+            ):
+                raise _Unanalyzable(
+                    f"{_label(name)} with no command starts a shell that reads stdin"
+                )
 
     def _walked_unreadable_url(
         self, why: _Unanalyzable, argument: str
@@ -17562,19 +20203,24 @@ class ShellCommandPolicy:
         value (``X=$'rm'``) finds what the first does not. Only the characters count
         against ``budget``: one known command per ``$X`` is the line's own length, and the
         line is refused, never read on, past it. ``fed`` (1.3.10): whether a reading feeds
-        stdin, which each command then reads."""
+        stdin, which each command then reads. (1.3.13) So is each eval, trap and alias
+        command with the values in its words (:meth:`_Walk.evaluated_argvs`)."""
         seen: set[tuple[str, ...]] = set()
         for reading in readings:
-            for known in reading.known_argvs():
+            for argvs in (reading.known_argvs, reading.evaluated_argvs):
                 if decision.verdict == "deny":
                     return decision
-                if tuple(known) in seen:
-                    continue
-                seen.add(tuple(known))
-                budget[1] -= _length(known)
-                if depth >= _MAX_DEPTH or budget[1] < 0:
-                    raise _Unanalyzable("it nests too many commands to check")
-                decision = _worse(decision, self._decide(known, argument, depth + 1, budget, fed))
+                for known in argvs():
+                    if tuple(known) in seen:
+                        continue
+                    seen.add(tuple(known))
+                    budget[1] -= _length(known)
+                    if depth >= _MAX_DEPTH or budget[1] < 0:
+                        raise _Unanalyzable("it nests too many commands to check")
+                    found = self._decide(known, argument, depth + 1, budget, fed)
+                    decision = _worse(decision, found)
+                    if decision.verdict == "deny":
+                        return decision
         return decision
 
     def _judge(self, walk: _Walk, argument: str) -> ShellCommandDecision:
@@ -18633,6 +21279,89 @@ class ShellCommandPolicy:
         return ShellCommandDecision(verdict, argument, program, rule_text, detail)
 
 
+class _ShellKeptOpen(ShellCommandPolicy):
+    """(1.3.13) Every reading :meth:`ShellCommandPolicy.decide` makes of a line (its further
+    readings, each shell's text, the commands its ``$`` programs and eval values surely run,
+    the commands judged on their own), each refused when it holds a word of
+    :data:`_KEEPING_OPEN` or defines a function, sources a file, runs a ``$`` value as a
+    command or evaluates a value the line does not give (:func:`_keeps_open`,
+    :meth:`_Walk.evaluates_unknown`), and allowed otherwise: no rule, read or write check
+    applies. :meth:`ShellCommandPolicy._kept_open` judges with it the line
+    nix-shell's ``--command`` hands an interactive shell."""
+
+    def _judge(self, walk: _Walk, argument: str) -> ShellCommandDecision:
+        places = zip(walk.everything, walk.everything_at, strict=True)
+        if (
+            walk.functions
+            or any(_keeps_open(argv, at in walk.case_patterns) for argv, at in places)
+            or walk.evaluates_unknown()
+        ):
+            return ShellCommandDecision(
+                "deny", argument, "", "unanalyzable", "it may keep its shell open"
+            )
+        return ShellCommandDecision("allow", argument, "", "", "the command is permitted")
+
+
+_KEPT_OPEN = _ShellKeptOpen(redirect_deny=(), read_deny=())
+
+
+#: (1.3.13) Commands that run text the line does not hold: ``.`` and ``source`` read a file,
+#: ``fc`` runs the history, which ``history -r FILE`` fills from one.
+_RUNS_TEXT_ELSEWHERE = frozenset({".", "source", "fc"})
+#: (1.3.13) The characters of a command word bash may glob or brace-expand into another
+#: command (:func:`_keeps_open`; a quoted one counts too, which refuses no more than it must
+#: in the line nix-shell's ``--command`` hands a shell).
+_EXPANDING_CHARACTERS = "*?[{"
+#: (1.3.13) Command words that hold such a character and expand to nothing else: the test
+#: builtin, the ``[[`` keyword and the brace keywords.
+_NOT_EXPANDED = frozenset({"[", "[[", "{", "}"})
+
+
+def _command_word_first(argv: list[str]) -> list[str]:
+    """``argv`` from its command word (1.3.13): past builtin prefixes
+    (:func:`_past_builtin_prefixes`) and the keywords before a command (``then``, ``!``,
+    ``{``, ``time``), each as often as they come (``then builtin alias``)."""
+    words = argv
+    while True:
+        stepped = _past_builtin_prefixes(words) if words else words
+        index = 0
+        while index < len(stepped) - 1 and stepped[index] in _BEFORE_A_COMMAND:
+            index += 1
+        stepped = stepped[index:]
+        if stepped == words:
+            return words
+        words = stepped
+
+
+def _keeps_open(argv: list[str], pattern: bool = False) -> bool:
+    """(1.3.13) Whether a command of a nix-shell ``--command`` line may keep its shell open:
+    ``extdebug`` anywhere in it (with ``shopt -s extdebug``, a ``DEBUG`` trap that fails
+    skips the command after it, the ``exit`` included); as its command, past builtin
+    prefixes and keywords (:func:`_command_word_first`, 1.3.13: until then a word of
+    :data:`_KEEPING_OPEN` anywhere counted, so ``git log --grep return`` did), one of
+    :data:`_KEEPING_OPEN` or :data:`_RUNS_TEXT_ELSEWHERE` (what it runs is not on the
+    line and may ``return``), a word holding a ``$`` or a backtick, whose value is not on
+    the line, a word the shell may expand into other words (1.3.13: a glob or brace
+    character, :data:`_EXPANDING_CHARACTERS`; ``{eval,} return`` runs ``eval return`` and
+    ``eva? return`` may too) unless the word is a ``case`` pattern (``pattern``, from
+    :attr:`_Walk.case_patterns`), or a ``trap`` that names ``DEBUG`` (bash reads trap names
+    in any case)."""
+    if any(w.casefold() == "extdebug" for w in argv):
+        return True
+    words = _command_word_first(argv)
+    if not words:
+        return False
+    program = words[0]
+    if program in _KEEPING_OPEN:
+        return True  # (1.3.13) as the command only: `git log --grep return` returns nothing
+    expands = program not in _NOT_EXPANDED and any(c in program for c in _EXPANDING_CHARACTERS)
+    if expands and not pattern:
+        return True  # (1.3.13) `{return,}`, `r{e,}turn`, `{source,} /dev/stdin`, `retur?`
+    if program == "trap" and any(w.casefold() in ("debug", "sigdebug") for w in words[1:]):
+        return True
+    return program in _RUNS_TEXT_ELSEWHERE or "$" in program or "`" in program
+
+
 class _InterpreterPlace(NamedTuple):
     """(1.3.10) Where :meth:`_Walk.command` met an interpreter command, as it walks the
     commands the command runs: the depth, the input a wrapper adds (``fed``,
@@ -18730,6 +21459,11 @@ class _Walk:
     called: list[list[str]] = field(default_factory=list)
     #: Beside ``everything`` (1.3.0): where each command sits, for :meth:`known_argvs`.
     everything_at: list[tuple[int, ...] | None] = field(default_factory=list)
+    #: (1.3.13) each eval, trap and alias command from its program on, where it sits and
+    #: its words whose ``$`` the shell expands (:meth:`_note_evaluated`)
+    evaluated: list[tuple[list[str], tuple[int, ...] | None, frozenset[str]]] = field(
+        default_factory=list
+    )
     leaves: list[list[str]] = field(default_factory=list)
     expands: bool = False
     writes: list[_Write] = field(default_factory=list)
@@ -18818,6 +21552,9 @@ class _Walk:
     #: With ``lenient_vars`` a ``NAME=value`` that changes the program is dropped, not
     #: refused: ``airlock run`` lists installs that way, and its checks follow ``PATH``.
     lenient_vars: bool = False
+    #: (1.3.13) Whether a program hands the line's ``$1`` ... words it does not show
+    #: (:func:`_refuse_input_evaluated_again`): :meth:`_run_time` reads them as given.
+    handed: bool = False
     sure: dict[str, dict[tuple[int, ...], tuple[int, ...]]] = field(default_factory=dict)
     #: (1.3.4) the scope of each command that is plain apart from a here-string in its line
     #: (:attr:`_Segment.loose` in a line with no heredoc body), by its place: for the
@@ -18917,6 +21654,9 @@ class _Walk:
     keyword_values: list[tuple[str, str]] = field(default_factory=list)
     #: (1.3.4) the functions the lines the walk scanned define (:attr:`_Line.functions`)
     functions: set[str] = field(default_factory=set)
+    #: (1.3.13) where the one-word commands that are a ``case`` command's patterns sit
+    #: (:class:`_CasePatterns`), beside :attr:`everything_at`
+    case_patterns: set[tuple[int, ...]] = field(default_factory=set)
     #: (1.3.4) The variables each command has the shell evaluate again
     #: (:func:`_re_evaluated_names`), with its words' ``id`` and whether it is plain, and
     #: whether a word holds :data:`_RERUN_CODE`: read once the whole line is walked
@@ -19012,42 +21752,52 @@ class _Walk:
         self._known = found
         return found
 
-    def _usable(self, name: str) -> list[str] | None:
+    def _usable(self, name: str, written: bool = False) -> list[str] | None:
         """The values the line gives ``name``, or None when there are more than the check
-        follows or one is itself a ``$`` or a substitution (``Y=$X``)."""
+        follows or one is itself a ``$`` or a substitution (``Y=$X``). ``written``: as
+        :meth:`_values_at` reads it."""
         given = self.values.get(name, [])
-        if len(given) > _MAX_VARIANTS or any("$" in v or "`" in v for v in given):
+        if len(given) > _MAX_VARIANTS:
+            _more_values(written)
+            return None
+        if not written and any("$" in v or "`" in v for v in given):
             return None
         return given
 
-    def _values_at(self, name: str, at: tuple[int, ...] | None) -> list[str] | None:
+    def _values_at(
+        self, name: str, at: tuple[int, ...] | None, written: bool = False
+    ) -> list[str] | None:
         """What ``$name`` surely holds at ``at`` (1.3.0), or None when nothing sure: the
         value its latest sure assignment before ``at`` gave (:meth:`_latest_sure`), with
         those of any assignment between the two, which may have run. In a line with a
         heredoc body, or when that assignment gave no value the walk read (``export X``),
         every value the line gives, which can only add refusals. None, too, past
-        :data:`_MAX_VARIANTS` values or for one holding a ``$`` or a substitution."""
+        :data:`_MAX_VARIANTS` values or for one holding a ``$`` or a substitution.
+        ``written`` (1.3.13, for :meth:`evaluated_argvs`): a value holding a ``$`` or a
+        substitution is read as written, and past :data:`_MAX_VARIANTS` values the line is
+        refused."""
         latest = self._latest_sure(name, at)
         if latest is None or at is None:
             return None
         entries = self.value_places.get(name, [])
         index = bisect.bisect_left(entries, (latest,))
         if self.body_line or index >= len(entries) or entries[index][0] != latest:
-            return self._usable(name)
+            return self._usable(name, written)
         chosen: list[str] = []
         stop = index + 4 * _MAX_VARIANTS  # past it, every value: linear, and only stricter
         while index < len(entries) and entries[index][0] < at:
             if index >= stop:
-                return self._usable(name)
+                return self._usable(name, written)
             place, value = entries[index]
             index += 1
             if place != latest and at[: len(place)] == place:
                 continue  # the command's own text (`X=ls eval $X`): it runs after
-            if "$" in value or "`" in value:
+            if not written and ("$" in value or "`" in value):
                 return None
             if value not in chosen:
                 chosen.append(value)
                 if len(chosen) > _MAX_VARIANTS:
+                    _more_values(written)
                     return None
         return chosen
 
@@ -19058,46 +21808,11 @@ class _Walk:
         word holds another one. A bare name reads as :func:`_expansion_values` does:
         ``$Xm`` (``$X'm'``) may be ``X``'s value then ``m``, and each sure name that is a
         prefix of it counts; an unsure one is skipped. At most :data:`_MAX_KNOWN_FORMS`."""
-        lengths = self._name_lengths
-        if lengths is None:
-            lengths = sorted({len(name) for name in self.values})
-            self._flag("_name_lengths", lengths)
         choices: list[list[str]] = []
         position = 0
         for match in _EXPANSION.finditer(word):
             choices.append([word[position : match.start()]])
-            braced, bare = match.group(1), match.group(2)
-            given: list[str] = []
-            if bare is not None:
-                for length in lengths:
-                    if length > len(bare):
-                        break
-                    key = bare[:length]
-                    usable = self._values_at(key, at) if key in self.values else None
-                    if usable is not None:
-                        given += [value + bare[length:] for value in usable]
-            else:
-                parsed = _BRACED.fullmatch(braced)
-                if parsed is None or parsed.group(1):
-                    return []  # ${1}, ${#X}, ${!X}: not read here
-                name, rest = parsed.group(2), parsed.group(3)
-                usable = self._values_at(name, at)
-                if usable is None:
-                    return []
-                # (1.3.4) a scalar's `${X[@]}`, `${X[*]}`, `${X[0]}` is its value
-                rest = re.sub(r"^\[[^\]]*\]", "", rest, count=1)
-                operator = _GIVING.fullmatch(rest) if rest else None
-                if rest and operator is None:
-                    return []  # ${X%y}, ${X/a/b}, ${X:2}: computed
-                colon, kind, other = operator.groups() if operator else ("", "", "")
-                if "$" in other or "`" in other:
-                    return []
-                if kind in ("", "-", "=", "?"):
-                    # the value; an empty one under `:-` / `:=` gives the word instead
-                    empty = colon and kind in ("-", "=") and "" in usable
-                    given = [*usable, *([other] if empty else [])]
-                else:  # `+`: the word, when the value is set (and, with `:`, not empty)
-                    given = [other] if not colon or any(usable) else []
+            given = self._expansion_given(match, at)
             if not given:
                 return []
             choices.append(given)
@@ -19110,6 +21825,127 @@ class _Walk:
             for parts in itertools.islice(itertools.product(*choices), _MAX_KNOWN_FORMS)
         )
         return [form for form in forms if form and not _EXPANDING & set(form)]
+
+    def _expansion_given(
+        self, match: re.Match[str], at: tuple[int, ...] | None, written: bool = False
+    ) -> list[str]:
+        """What one ``$NAME`` / ``${NAME...}`` of a word (an :data:`_EXPANSION` match)
+        surely gives at ``at``, as :meth:`_known_forms` reads it; [] when nothing sure or a
+        form not read here. ``written``: values as :meth:`_values_at` reads them then, and
+        an operator's word read as :meth:`_evaluated_forms` reads one (1.3.13): it may hold
+        a ``$`` (``${X:-$X}``, ``${X+$X}``), and for a name the line does not surely give,
+        ``-``, ``=`` and ``+`` add the word's readings beside the expansion as written,
+        since the environment may hold the name (``${Y:-$X}``)."""
+        lengths = self._name_lengths
+        if lengths is None:
+            lengths = sorted({len(name) for name in self.values})
+            self._flag("_name_lengths", lengths)
+        braced, bare = match.group(1), match.group(2)
+        given: list[str] = []
+        if bare is not None:
+            for length in lengths:
+                if length > len(bare):
+                    break
+                key = bare[:length]
+                usable = self._values_at(key, at, written) if key in self.values else None
+                if usable is not None:
+                    given += [value + bare[length:] for value in usable]
+            return given
+        parsed = _BRACED.fullmatch(braced)
+        if parsed is None or parsed.group(1):
+            return []  # ${1}, ${#X}, ${!X}: not read here
+        name, rest = parsed.group(2), parsed.group(3)
+        usable = self._values_at(name, at, written)
+        if usable is None and not written:
+            return []
+        # (1.3.4) a scalar's `${X[@]}`, `${X[*]}`, `${X[0]}` is its value
+        rest = re.sub(r"^\[[^\]]*\]", "", rest, count=1)
+        operator = _GIVING.fullmatch(rest) if rest else None
+        if rest and operator is None:
+            return []  # ${X%y}, ${X/a/b}, ${X:2}: computed
+        colon, kind, other = operator.groups() if operator else ("", "", "")
+        if not written and ("$" in other or "`" in other):
+            return []
+
+        def word() -> list[str]:
+            return self._evaluated_forms(other, at) if written else [other]
+
+        if usable is None:
+            # (1.3.13) unsure: the word if the name is unset (or set, for `+`)
+            return [match.group(0), *word()] if kind in ("-", "=", "+") else []
+        if kind in ("", "-", "=", "?"):
+            # the value; an empty one under `:-` / `:=` gives the word instead
+            empty = colon and kind in ("-", "=") and "" in usable
+            return [*usable, *(word() if empty else [])]
+        # `+`: the word, when the value is set (and, with `:`, not empty)
+        return word() if not colon or any(usable) else []
+
+    def evaluated_argvs(self) -> list[list[str]]:
+        """(1.3.13) Each ``eval``, ``trap`` and ``alias`` command whose words hold a ``$``
+        value the line surely gives (:meth:`_values_at`), with each such value put in as
+        written: the shell expands the words before the builtin joins them and reads the
+        text as a line, so a ``|``, ``;`` or substitution in the value is read there
+        (``X='echo id | sh'; eval "$X"``). :meth:`ShellCommandPolicy._known` decides each
+        as a command of its own, so they only add refusals. Only a word whose ``$`` the
+        shell expands is read (:meth:`_note_evaluated`), so ``eval '$X'`` keeps its word.
+        An expansion the line does not surely give stays as written, read as before, and
+        past :data:`_MAX_VARIANTS` readings of one command the line is refused."""
+        found: list[list[str]] = []
+        for argv, at, expanded in self.evaluated:
+            words = argv[1:]
+            choices = [
+                self._evaluated_forms(word, at) if word in expanded else [word] for word in words
+            ]
+            if math.prod(len(forms) for forms in choices) > _MAX_VARIANTS:
+                raise _Unanalyzable(_MORE_VALUES)
+            for chosen in itertools.product(*choices):
+                if list(chosen) != words:
+                    found.append([argv[0], *chosen])
+        return found
+
+    def evaluates_unknown(self) -> bool:
+        """(1.3.13) Whether an ``eval``, ``trap`` or ``alias`` command's words hold a ``$``
+        expansion the line does not surely give (:meth:`_expansion_given`), or one no
+        :data:`_EXPANSION` reads (``$1``, ``$@``)."""
+        for _, at, expanded in self.evaluated:
+            for word in expanded:
+                position = 0
+                for match in _EXPANSION.finditer(word):
+                    unread = "$" in word[position : match.start()]
+                    if unread or not self._expansion_given(match, at, written=True):
+                        return True
+                    position = match.end()
+                if "$" in word[position:]:
+                    return True
+        return False
+
+    def _note_evaluated(self, argv: list[str], at: tuple[int, ...] | None) -> None:
+        """(1.3.13) Keep an eval, trap or alias command whose words hold a ``$`` the shell
+        expands, for :meth:`evaluated_argvs`: after a precommand word or keyword in the
+        further reading that drops it (``builtin eval``), as :meth:`known_argvs` reads
+        one. Read as the command is walked, before the text it runs joins :attr:`dollar`,
+        which keeps words by their text: eval's text of ``eval '$X'`` is a ``$X`` the shell
+        expands."""
+        if argv[0] in _BUILTIN_TEXT_PROGRAMS:
+            expanded = frozenset(word for word in argv[1:] if word in self.dollar)
+            if expanded:
+                self.evaluated.append((argv, at, expanded))
+
+    def _evaluated_forms(self, word: str, at: tuple[int, ...] | None) -> list[str]:
+        """``word`` with each ``$`` expansion the line surely gives at ``at`` put in, values
+        as written (:meth:`_expansion_given`), and every other one left as written."""
+        if "$" not in word:
+            return [word]
+        choices: list[list[str]] = []
+        position = 0
+        for match in _EXPANSION.finditer(word):
+            given = self._expansion_given(match, at, written=True)
+            choices += [[word[position : match.start()]], given or [match.group(0)]]
+            position = match.end()
+        choices.append([word[position:]])
+        if math.prod(len(forms) for forms in choices) > _MAX_VARIANTS:
+            raise _Unanalyzable(_MORE_VALUES)
+        return list(dict.fromkeys("".join(parts) for parts in itertools.product(*choices)))
 
     def _sort_places(self) -> None:
         if not self._places_sorted:
@@ -19183,7 +22019,11 @@ class _Walk:
         stdin_fed: bool = False,
         lenient_vars: bool = False,
         joined: int = 0,
+        marker: str | None = None,
     ) -> _Walk:
+        """Walk ``command``, a line or an argv. ``marker`` (1.3.13): the text a program that
+        runs the line puts its input in place of, as ``xargs -I`` does for the command it
+        runs (:meth:`command`); each command is then walked as handed that input."""
         if isinstance(command, bytes):
             try:
                 command = command.decode("utf-8")
@@ -19209,7 +22049,7 @@ class _Walk:
             # waives (`python3 -c 1; curl http://[::1]x/`); the first refusal is raised, and
             # a shape a reader did not expect is one
             try:
-                walk.command(segment, 0)
+                walk.command(segment, 0, marker is not None, False, marker)
             except _Unanalyzable as why:
                 first = first or walk._deferred or why
             except _READER_ERRORS:
@@ -19764,7 +22604,7 @@ class _Walk:
         names: set[str] = set()
         fed: list[tuple[str, str]] = []
         last_words: list[tuple[int, str]] = []
-        given: list[str] | None = []
+        given: list[str] | None = None if self.handed else []
         callers = {name for name in self.functions if name}
         if "" in self.functions or "argv" in self.arrays or "argv" in self.may_set():
             given = None  # an anonymous function's words, or zsh's argv set
@@ -20058,6 +22898,12 @@ class _Walk:
             if _tool_name(argv[0]) in _RC_FILE_TOOLS and _HOME_VARIABLES & self.values.keys():
                 # (1.3.1) `HOME=/tmp/e psql`: psql runs $HOME/.psqlrc, as PSQLRC= does
                 raise _Unanalyzable(f"it points {program} at startup files the policy cannot see")
+            if (
+                _tool_name(argv[0]) in _PARALLEL_PROGRAMS
+                and _PARALLEL_CONFIG_VARIABLES & self.values.keys()
+            ):
+                # (1.3.13) `PARALLEL_HOME=. parallel ...` reads ./config as its options
+                raise _Unanalyzable(f"it points {program} at option files the policy cannot see")
             if _tool_name(argv[0]) in _SHELL_PREFIX_PROGRAMS and "SHELL" in self.values:
                 raise _SetsVariable("it sets SHELL")  # (1.3.1) `export SHELL=x; split ...`
             self.lines.append(
@@ -20223,9 +23069,24 @@ class _Walk:
                 self.writes.append(_Write(program, _INPUT_TARGET, program, at, writer=True))
             self.everything.append(argv)
             self.everything_at.append(at)
+            self._note_evaluated(argv, at)
             self.extended.append(extended)
             wrapper = _wrapper(program)
             inner = wrapper(argv) if wrapper is not None else []
+            if _xargs_appends_to_text(argv, [*inner, *found.launched]):
+                # (1.3.13) `xargs tmux new`, `xargs watch`: plain xargs appends its input
+                raise _Unanalyzable(
+                    "the text a shell runs holds the input find or xargs puts in it"
+                )
+            if _xargs_names_program(argv, [*inner, *found.launched]):
+                # (1.3.13) `xargs timeout 5`, `xargs sudo -u root`
+                raise _Unanalyzable("the program xargs runs is named by its input")
+            if marker and _shell_runs_marked(argv, marker):
+                # (1.3.13) `find . -exec bash -c -e {} \;`: the shell runs the word after -c's
+                # options, which ShellCommandPolicy.decide judges on its own, as a line
+                raise _Unanalyzable(
+                    "the line its shell runs holds the input find or xargs puts in it"
+                )
             # (1.3.10) `.venv/bin/python -c 1`, `python3.13t -`, `PYTHON3 -`, `py -3 -c 1`:
             # an interpreter named by a path or another spelling of Python's name refuses
             # where its name does, and what it runs is walked beside it; it stays no wrapper:
@@ -20298,10 +23159,12 @@ class _Walk:
                 self.input_program = True
             if not inner:
                 _refuse_shell_text(argv)
-                if marker and _hands_words_to_a_shell(argv) and _marker_in_text(argv, marker):
+                if marker and _marker_in_shell_words(argv, marker):
                     raise _Unanalyzable(
                         "the text a shell runs holds the input find or xargs puts in it"
                     )
+                if marker:
+                    _refuse_input_named(argv, marker)  # (1.3.13) `find . -exec read {} +`
                 if program in (".", "source") and (
                     _reads_a_descriptor(argv)
                     or any(
