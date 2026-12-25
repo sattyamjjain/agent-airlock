@@ -2889,3 +2889,164 @@ class TestQueuersVersionStartsNothingAlone:
     def test_a_queued_line_is_refused(self, command: str) -> None:
         name = "crontab" if "crontab" in command else "at"
         _refused(command, f"{name} queues commands it reads from stdin or a file")
+
+
+class TestTheThirdReviewsReadings:
+    """The third review of the 1.3.13 readings: Getopt::Long 2.52 (Perl 5.34) reads ``._``
+    and ``._e_`` as numbers, so ``-l ._`` takes the word and the command is the one after it;
+    a command word bash may glob or brace-expand (``{eval,} return``, ``eva? return``) may be
+    one that keeps nix-shell's shell open; and bash 5.3 and 3.2 read ``NAME=(`` after a
+    redirection in the same command, or a non-ASCII ``NAME``, as a syntax error, so the
+    shell never reaches the ``exit`` nix-shell adds."""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "ls | parallel -l 5 echo",
+            "ls | parallel -l convert {} x.png",
+            "ls | parallel --max-lines convert {} x.png",
+            "ls | parallel -l ._x echo",
+        ],
+    )
+    def test_the_parallel_line_keeps_its_verdict(self, command: str) -> None:
+        _allowed(command)
+
+    @pytest.mark.parametrize("value", ["._", "._e_", "_", "+._", "-_", "._\n"])
+    @pytest.mark.parametrize("option", ["-l", "--max-lines", "--maxlines"])
+    def test_a_digitless_number_is_read_as_the_value(self, option: str, value: str) -> None:
+        line = f"parallel {option} {_bash_quoted(value)}"
+        _refused(f"{line} eval ::: 'touch m'")
+        _refused(f"{line} python3 -c ::: 'import os'")
+        decision = NO_RM.decide(f"{line} rm -rf /tmp/x ::: a")
+        assert decision.verdict == "deny", decision
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "[ -f x ] && make",
+            "[[ -f x ]] && make",
+            "{ make; }",
+            "make {a,b}",
+            "ls *.nix",
+            "a=(1) 2>&1",
+            "declare -a a=(1) 2>/dev/null",
+            "x=1 >/dev/null; a=(1)",
+            "declare a=(1); >/dev/null declare b",
+            "case x in (*) make;; esac",
+            "case $x in *.nix|[ab]*) make;; esac",
+            "case x in\n*) make;;\nesac",
+            "case x in\na) make;; esac",
+            "eval 'case x in *) make;; esac'",
+            "case x in a) case y in *) make;; esac;; *) make;; esac",
+            "case x in a) (make);; *) make;; esac",
+            "make >/dev/null\na=(1)",
+            "make 2>&1\ndeclare -a a=(1)",
+        ],
+    )
+    def test_the_nix_line_keeps_its_verdict(self, line: str) -> None:
+        _allowed(f"nix-shell --command {_bash_quoted(line)}")
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "{eval,} return",
+            "{builtin,} return",
+            "{command,} return",
+            "{eval,} enable -n exit",
+            "{trap,} return ERR; false",
+            ": >eval; eva? return",
+            "{mapfile,} -C return -c 1 <<<x",
+            "{return,}",
+            "{,return}",
+            "r{e,}turn",
+            "{alias,} exit=:",
+            "{source,} /dev/stdin",
+            "{.,} /dev/stdin",
+            "{eval,} 'alias exit=:'",
+            ": >return; retur?",
+            "builtin {return,}",
+            "re[t]urn",
+            "retur*",
+            "case x in a) make; *;; esac",
+            "case x in a) : >return; retur?;; esac",
+            "eval 'case x in a) retur?;; esac'",
+            "case x in a) retur? | cat;; esac",
+            "shopt -s lastpipe; case x in a) : | retur?;; esac",
+            "eval 'case x in a|eva? return) :;; esac'",
+        ],
+    )
+    def test_an_expanded_command_word_is_refused(self, line: str) -> None:
+        _refused(f"nix-shell --command {_bash_quoted(line)}", _BARE)
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "declare >/dev/null a=(1)",
+            "declare 2>&1 a=(1)",
+            "declare <x a=(1)",
+            "declare <<<x a=(1)",
+            "export >/dev/null a=(1)",
+            "declare a=(1) >/dev/null b=(2)",
+            "x=1 >/dev/null declare a=(1)",
+            ">/dev/null declare a=(1)",
+            ">/dev/null a=(1)",
+            "x=1 >/dev/null a=(1)",
+            "a=(1) >/dev/null b=(2)",
+            "\u00e9=(1)",
+            "declare \u00e9=(1)",
+            "x\u00e9=(1); make",
+        ],
+    )
+    def test_an_array_bash_cannot_read_is_refused(self, line: str) -> None:
+        _refused(f"nix-shell --command {_bash_quoted(line)}", _BARE)
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "case x in a b) make;; esac",
+            "case x in a|b c) make;; esac",
+            "case x in a\nb) make;; esac",
+            "case x in a|\nb) make;; esac",
+            "case x in a\n) make;; esac",
+            "case x in |a) make;; esac",
+            "case x in a|) make;; esac",
+            "case x in a||b) make;; esac",
+        ],
+    )
+    def test_a_case_pattern_bash_cannot_read_is_refused(self, line: str) -> None:
+        _refused(f"nix-shell --command {_bash_quoted(line)}", _BARE)
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "parallel -l ._ ::: 'rm /tmp/x'",
+            "parallel --maxlines .__ ::: 'rm /tmp/x'",
+            "parallel -l ._e_ ::: 'rm /tmp/x'",
+            "parallel -l ._E+_ ::: 'rm /tmp/x'",
+            "parallel -kl ._ ::: 'rm /tmp/x'",
+            "cat cmds.txt | parallel -l ._",
+            "parallel -l ._ {} ::: 'rm /tmp/x'",
+            "sem -l ._ ::: 'rm /tmp/x'",
+        ],
+    )
+    def test_a_digitless_number_leaves_the_input_as_the_command(self, command: str) -> None:
+        assert NO_RM.decide(command).verdict == "deny", command
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "local \ufb01=(1)",
+            "\ufb01=(1)",
+            "declare -a &>/dev/null a=(1)",
+            "declare -a 1>&2 a=(1)",
+            "declare -a <<EOF a=(1)\nEOF",
+            "local >/dev/null x=(1 2)",
+            "typeset <f a=(1)",
+            "declare 2>/dev/null -a arr=(a b); make",
+            "<<<x declare a=(1)",
+            "declare a=(1) && >f declare b=(2)",
+            "b=1 >f c=(2)",
+        ],
+    )
+    def test_more_arrays_bash_cannot_read_are_refused(self, line: str) -> None:
+        _refused(f"nix-shell --command {_bash_quoted(line)}", _BARE)

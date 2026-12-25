@@ -1113,7 +1113,10 @@ class _Line:
         if text.endswith("=") and name.isidentifier():
             self.arrays.add(name)
             start = index - len(text)
-            if line[start:index] == text and (start == 0 or line[start - 1] in " \t\n;&|()"):
+            plain = line[start:index] == text and (start == 0 or line[start - 1] in " \t\n;&|()")
+            if plain and name.isascii():
+                # (1.3.13) bash reads `é=(1)` as a syntax error (zsh as an array, so `arrays`
+                # still names it); nix-shell's exit reader reads only this set
                 self.plain_arrays.add(len(self.tokens) + 1)  # past the word's own token
             return
         if not self._word_globbed and _closes_at_once(line, index):
@@ -1916,6 +1919,56 @@ def _array_elements(tokens: list[tuple[str, bool]]) -> list[tuple[str, list[str]
     return found
 
 
+@dataclass
+class _CaseFrame:
+    """(1.3.13) An open ``case`` command :class:`_CasePatterns` follows: the part being read
+    (``subject``, ``in``, ``pattern``, ``body``, or ``lost`` once it cannot follow it) and
+    the parentheses open in its body."""
+
+    part: str = "subject"
+    parentheses: int = 0
+
+
+class _CasePatterns:
+    """(1.3.13) Which commands :func:`_segments` splits out of a line are a ``case``
+    command's patterns (``*`` in ``case x in a) ;; *) make;; esac``), which bash matches and
+    never runs. What it cannot follow it leaves unmarked, so a word is read as a command,
+    as before."""
+
+    def __init__(self) -> None:
+        self.frames: list[_CaseFrame] = []
+
+    def word(self, current: list[str], text: str) -> None:
+        """Follow the word ``text`` about to join the command ``current``."""
+        top = self.frames[-1] if self.frames else None
+        starting = _command_not_started(current)
+        if starting and text == "case":
+            self.frames.append(_CaseFrame())
+        elif top is not None and top.part == "subject":
+            top.part = "in"
+        elif top is not None and top.part == "in":
+            top.part = "pattern" if text == "in" else "lost"
+        elif top is not None and top.part in ("pattern", "body") and starting and text == "esac":
+            self.frames.pop()
+
+    def ends_pattern(self, text: str) -> bool:
+        """Follow the operator ``text``: whether the command it ends is a pattern."""
+        top = self.frames[-1] if self.frames else None
+        if top is None or top.part not in ("pattern", "body"):
+            return False
+        if top.part == "pattern":
+            if text == ")":
+                top.part = "body"
+            return text in (")", "|")
+        if text in (";;", ";&", ";;&") and not top.parentheses:
+            top.part = "pattern"
+        elif text == "(":
+            top.parentheses += 1
+        elif text == ")" and top.parentheses:
+            top.parentheses -= 1
+        return False
+
+
 def _segments(
     line: str,
     walk: _Walk | None = None,
@@ -1995,11 +2048,14 @@ def _segments(
     before: str | None = None
     depth = 0  # (1.3.4) parentheses open inside `((`, counted from the second
     opened_empty = False  # the last `(` closed an empty segment
+    cases = _CasePatterns()  # (1.3.13)
 
-    def close(after: str | None) -> None:
+    def close(after: str | None, pattern: bool = False) -> None:
         nonlocal compound
         segment = _Segment(current)
         segment.at = (*base, len(segments))
+        if pattern and walk is not None and len(current) == 1:
+            walk.case_patterns.add(segment.at)  # (1.3.13) a word bash matches, never runs
         segment.scope = scope
         segment.arithmetic = depth > 0
         segment.plain = (
@@ -2038,7 +2094,7 @@ def _segments(
             # (1.3.4) `do (( X ))`, `if ! (( X ))`: keywords before a command
             # (:data:`_BEFORE_A_COMMAND`) leave the command empty for the arithmetic test
             empty_command = empty or _command_not_started(current)
-            close(text)
+            close(text, cases.ends_pattern(text))
             compound = compound or text in ("(", ")")
             if text == "(":
                 # `((`, or `( (`, which the scanner cannot tell apart: read as arithmetic
@@ -2049,6 +2105,7 @@ def _segments(
                 depth -= 1
             current, writes, reads, redirect, before = [], [], [], None, text
         else:
+            cases.word(current, text)
             current.append(text)
     close(None)
     return [segment for segment in segments if segment]
@@ -11706,16 +11763,26 @@ def _has_digit(text: str) -> bool:
     return any("0" <= character <= "9" for character in text)
 
 
+#: (1.3.13) A word with no digit that some Getopt::Long's ``PAT_FLOAT`` may still take as a
+#: number: 2.52's (Perl 5.34) takes ``._`` and ``._e_`` (``(?=[0-9.])[0-9_]*(\.[0-9_]+)?``),
+#: older ones ``_`` (``[0-9_]+``), and Perl's ``$`` takes a line feed after it; a union of
+#: those shapes, so a word any of them takes is read both ways.
+_DIGITLESS_NUMBER = re.compile(r"[-+]?[0-9._]+(?:[eE][-+]?[0-9_]*)?\n?")
+
+
 def _number_step(
     found: list[tuple[str, str]], name: str, args: list[str], index: int
 ) -> list[_OptionStep]:
     """The readings of the ``numbers`` option ``name``, written last in ``args[index]``
     with no value (1.3.13): Getopt::Long takes the next word as its value only when it
     reads as a number (``l:f``; ``-l 5`` is 5, ``-l convert`` is ``-l`` alone), so a word
-    of ASCII digits is read as the value, one with no digit as the next word, and any
-    other both ways (``-5``, ``1e3`` and ``0x5`` are numbers to Getopt::Long 2.52)."""
+    of ASCII digits is read as the value, one with no digit as the next word unless a
+    Getopt::Long may read it as a number (:data:`_DIGITLESS_NUMBER`: ``-l ._ eval`` runs
+    ``eval`` under Perl 5.34), and any other both ways (``-5``, ``1e3`` and ``0x5`` are
+    numbers to Getopt::Long 2.52)."""
     alone = ([*found, (name, "")], index + 1)
-    if index + 1 >= len(args) or not _has_digit(args[index + 1]):
+    following = args[index + 1] if index + 1 < len(args) else ""
+    if not following or not (_has_digit(following) or _DIGITLESS_NUMBER.fullmatch(following)):
         return [alone]
     taken = ([*found, (name, args[index + 1])], index + 2)
     return [taken] if _ascii_digits(args[index + 1]) else [alone, taken]
@@ -12005,6 +12072,8 @@ class _ExitReader:
         self.last_word = ""
         self.assigned = False  # only assignments so far in this command
         self.declaring = False  # (1.3.13) this command's word is a declaring builtin
+        self.redirected = False  # (1.3.13) a redirection came in this command
+        self.pattern_word = False  # (1.3.13) a case pattern's word came, no `|` or `)` since
         self.word_index = -1
         self.closed = False  # a compound command or [[ test ended, no separator since
 
@@ -12026,11 +12095,17 @@ class _ExitReader:
         if self.inside:
             self._inside(index, token, is_operator)
         elif index in self.breaks:
-            self.assigned = self.closed = self.declaring = False
+            self.assigned = self.closed = self.declaring = self.redirected = False
             self._break()
         elif is_operator:
-            if token != "(" and "<" not in token and ">" not in token:
-                self.assigned = self.closed = self.declaring = False  # a redirection keeps them
+            if "<" in token or ">" in token:
+                # (1.3.13) a redirection keeps the assignments and a compound command's end,
+                # but bash 5.3 and 3.2 read `NAME=(` after one as a syntax error, among
+                # assignments (`x=1 >f a=(1)`, `a=(1) >f b=(2)`), before a declaring
+                # builtin (`x=1 >f declare a=(1)`) or among its words (`declare >f a=(1)`)
+                self.redirected = True
+            elif token != "(":
+                self.assigned = self.closed = self.declaring = self.redirected = False
             self._operator(index, token)
         else:
             self._word(index, token)
@@ -12051,6 +12126,8 @@ class _ExitReader:
         top = self.frames[-1] if self.frames else None
         if top is not None and top.kind == "loop" and top.part == "head":
             top.part = "head-end"
+        if self._in_patterns() and (top is not None and top.commands):
+            raise _Unanalyzable("it breaks a case pattern")  # (1.3.13) `a\nb)`, `a|\nb)`
         self.completed = False
         if top is None or top.kind != "case" or top.part == "body":
             self.command_position = True
@@ -12060,6 +12137,9 @@ class _ExitReader:
             self._start_command()
             self.pending = "redirect"
         elif token == "|" and self._in_patterns():
+            if not self.pattern_word:
+                raise _Unanalyzable("it reads a | with no case pattern before it")  # `|a)`
+            self.pattern_word = False
             return  # `a|b)`, a pattern's alternatives
         elif token in (";", "&", "&&", "||", "|", "|&"):
             self._separator(token)
@@ -12098,7 +12178,8 @@ class _ExitReader:
         top = self.frames[-1] if self.frames else None
         if top is not None and top.kind == "case" and top.part == "pattern" and not top.commands:
             return  # `(a)`, the optional opening of a pattern
-        if (self.assigned or self.declaring) and index in self.plain_arrays:
+        arrays = (self.assigned or self.declaring) and not self.redirected
+        if arrays and index in self.plain_arrays:
             self.inside = "array"  # `NAME=(...)`, `NAME+=(...)`, (1.3.13) `declare NAME=(`
             return
         if self.assigned:
@@ -12112,6 +12193,9 @@ class _ExitReader:
     def _close_parenthesis(self) -> None:
         top = self.frames[-1] if self.frames else None
         if top is not None and top.kind == "case" and top.part == "pattern" and top.commands:
+            if not self.pattern_word:
+                raise _Unanalyzable("it reads a ) with no case pattern before it")  # `a|)`
+            self.pattern_word = False
             top.part, top.commands = "body", 0
             self.command_position, self.completed = True, False
             return
@@ -12146,7 +12230,10 @@ class _ExitReader:
         elif top.part == "pattern" and token == "esac" and not top.commands:
             self._close()
         elif top.part == "pattern":
+            if self.pattern_word:  # (1.3.13) bash 5.3 and 3.2: `a b)` is a syntax error
+                raise _Unanalyzable("it reads two words in a case pattern")
             top.commands += 1  # a pattern word
+            self.pattern_word = True
         else:
             raise _Unanalyzable("it reads case without in")
 
@@ -21131,9 +21218,10 @@ class _ShellKeptOpen(ShellCommandPolicy):
     nix-shell's ``--command`` hands an interactive shell."""
 
     def _judge(self, walk: _Walk, argument: str) -> ShellCommandDecision:
+        places = zip(walk.everything, walk.everything_at, strict=True)
         if (
             walk.functions
-            or any(_keeps_open(argv) for argv in walk.everything)
+            or any(_keeps_open(argv, at in walk.case_patterns) for argv, at in places)
             or walk.evaluates_unknown()
         ):
             return ShellCommandDecision(
@@ -21148,6 +21236,13 @@ _KEPT_OPEN = _ShellKeptOpen(redirect_deny=(), read_deny=())
 #: (1.3.13) Commands that run text the line does not hold: ``.`` and ``source`` read a file,
 #: ``fc`` runs the history, which ``history -r FILE`` fills from one.
 _RUNS_TEXT_ELSEWHERE = frozenset({".", "source", "fc"})
+#: (1.3.13) The characters of a command word bash may glob or brace-expand into another
+#: command (:func:`_keeps_open`; a quoted one counts too, which refuses no more than it must
+#: in the line nix-shell's ``--command`` hands a shell).
+_EXPANDING_CHARACTERS = "*?[{"
+#: (1.3.13) Command words that hold such a character and expand to nothing else: the test
+#: builtin, the ``[[`` keyword and the brace keywords.
+_NOT_EXPANDED = frozenset({"[", "[[", "{", "}"})
 
 
 def _command_word_first(argv: list[str]) -> list[str]:
@@ -21166,7 +21261,7 @@ def _command_word_first(argv: list[str]) -> list[str]:
         words = stepped
 
 
-def _keeps_open(argv: list[str]) -> bool:
+def _keeps_open(argv: list[str], pattern: bool = False) -> bool:
     """(1.3.13) Whether a command of a nix-shell ``--command`` line may keep its shell open:
     ``extdebug`` anywhere in it (with ``shopt -s extdebug``, a ``DEBUG`` trap that fails
     skips the command after it, the ``exit`` included); as its command, past builtin
@@ -21174,7 +21269,11 @@ def _keeps_open(argv: list[str]) -> bool:
     :data:`_KEEPING_OPEN` anywhere counted, so ``git log --grep return`` did), one of
     :data:`_KEEPING_OPEN` or :data:`_RUNS_TEXT_ELSEWHERE` (what it runs is not on the
     line and may ``return``), a word holding a ``$`` or a backtick, whose value is not on
-    the line, or a ``trap`` that names ``DEBUG`` (bash reads trap names in any case)."""
+    the line, a word the shell may expand into other words (1.3.13: a glob or brace
+    character, :data:`_EXPANDING_CHARACTERS`; ``{eval,} return`` runs ``eval return`` and
+    ``eva? return`` may too) unless the word is a ``case`` pattern (``pattern``, from
+    :attr:`_Walk.case_patterns`), or a ``trap`` that names ``DEBUG`` (bash reads trap names
+    in any case)."""
     if any(w.casefold() == "extdebug" for w in argv):
         return True
     words = _command_word_first(argv)
@@ -21183,6 +21282,9 @@ def _keeps_open(argv: list[str]) -> bool:
     program = words[0]
     if program in _KEEPING_OPEN:
         return True  # (1.3.13) as the command only: `git log --grep return` returns nothing
+    expands = program not in _NOT_EXPANDED and any(c in program for c in _EXPANDING_CHARACTERS)
+    if expands and not pattern:
+        return True  # (1.3.13) `{return,}`, `r{e,}turn`, `{source,} /dev/stdin`, `retur?`
     if program == "trap" and any(w.casefold() in ("debug", "sigdebug") for w in words[1:]):
         return True
     return program in _RUNS_TEXT_ELSEWHERE or "$" in program or "`" in program
@@ -21480,6 +21582,9 @@ class _Walk:
     keyword_values: list[tuple[str, str]] = field(default_factory=list)
     #: (1.3.4) the functions the lines the walk scanned define (:attr:`_Line.functions`)
     functions: set[str] = field(default_factory=set)
+    #: (1.3.13) where the one-word commands that are a ``case`` command's patterns sit
+    #: (:class:`_CasePatterns`), beside :attr:`everything_at`
+    case_patterns: set[tuple[int, ...]] = field(default_factory=set)
     #: (1.3.4) The variables each command has the shell evaluate again
     #: (:func:`_re_evaluated_names`), with its words' ``id`` and whether it is plain, and
     #: whether a word holds :data:`_RERUN_CODE`: read once the whole line is walked
