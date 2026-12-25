@@ -8,7 +8,7 @@ Subcommands:
 Usage::
 
     airlock baseline init agent-buyer
-    airlock baseline diff agent-buyer --format json
+    airlock baseline --format json diff agent-buyer
     airlock baseline show agent-buyer
 """
 
@@ -97,7 +97,7 @@ def _cmd_diff(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="airlock baseline")
+    parser = argparse.ArgumentParser(prog="airlock baseline", description="airlock baseline")
     parser.add_argument("--db", help="SQLite path (default ~/.airlock/baseline.db)")
     parser.add_argument("--format", choices=["text", "json"], default="text")
     sub = parser.add_subparsers(dest="cmd", required=True)

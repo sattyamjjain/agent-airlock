@@ -204,7 +204,7 @@ def _build_app(state: ConsoleState) -> Any:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="airlock console")
+    parser = argparse.ArgumentParser(prog="airlock console", description="airlock console")
     parser.add_argument(
         "--audit-log",
         default=None,

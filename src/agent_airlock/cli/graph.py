@@ -66,7 +66,7 @@ def _cmd_dump(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="airlock graph")
+    parser = argparse.ArgumentParser(prog="airlock graph", description="airlock graph")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_serve = sub.add_parser(
