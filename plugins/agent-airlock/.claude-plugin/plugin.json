@@ -1,6 +1,6 @@
 {
   "name": "agent-airlock",
-  "version": "1.3.12",
+  "version": "1.3.13",
   "description": "A type-checker and contract layer for AI agent tool calls: strict Pydantic argument validation, ghost-argument stripping, and self-healing retries for MCP servers and agent frameworks. This plugin runs Airlock's check as a Claude Code PreToolUse hook.",
   "author": {
     "name": "Sattyam Jain",
