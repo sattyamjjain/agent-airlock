@@ -7775,7 +7775,7 @@ the lock but missing from the bundle, are each drift.</p>
 hashes.</p>
 <h2 id="commands">Commands<a class="headerlink" href="#commands" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="c1"># Emit a lockfile (defaults to policy_bundle.lock beside the manifest)</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>airlock<span class="w"> </span>pack<span class="w"> </span>lock<span class="w"> </span>path/to/manifest.yaml<span class="w"> </span><span class="o">[</span>--output<span class="w"> </span>policy_bundle.lock<span class="o">]</span><span class="w"> </span><span class="o">[</span>--format<span class="w"> </span>json<span class="o">]</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>airlock<span class="w"> </span>pack<span class="w"> </span>--format<span class="w"> </span>json<span class="w"> </span>lock<span class="w"> </span>path/to/manifest.yaml<span class="w"> </span><span class="o">[</span>--output<span class="w"> </span>policy_bundle.lock<span class="o">]</span>
 <a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>
 <a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="c1"># Verify an existing lockfile instead of regenerating it. Exit 2 on drift.</span>
 <a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>airlock<span class="w"> </span>pack<span class="w"> </span>lock<span class="w"> </span>path/to/manifest.yaml<span class="w"> </span>--output<span class="w"> </span>policy_bundle.lock<span class="w"> </span>--verify
