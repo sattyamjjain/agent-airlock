@@ -62,13 +62,15 @@ def search_database(query: str, limit: int = 10) -> list[dict]:
     return db.search(query, limit=limit)
 ```
 
-### With AgentExecutor
+### With create_agent
+
+LangChain 1.x has no `AgentExecutor` in `langchain.agents` (it moved to the
+`langchain-classic` package). Build the agent with `create_agent`:
 
 ```python
-from langchain.agents import AgentExecutor, create_openai_tools_agent
-from langchain_openai import ChatOpenAI
+from langchain.agents import create_agent
 from langchain.tools import tool
-from agent_airlock import Airlock, STRICT_POLICY
+from agent_airlock import STRICT_POLICY, Airlock, AirlockContext
 
 @tool
 @Airlock(policy=STRICT_POLICY)
@@ -76,11 +78,16 @@ def get_user_info(user_id: str) -> dict:
     """Get information about a user."""
     return {"id": user_id, "name": "John Doe"}
 
-llm = ChatOpenAI(model="gpt-4")
-tools = [get_user_info]
-agent = create_openai_tools_agent(llm, tools, prompt)
-executor = AgentExecutor(agent=agent, tools=tools)
+agent = create_agent(model, tools=[get_user_info])  # model: any LangChain chat model
+
+# STRICT_POLICY refuses a call that names no agent
+with AirlockContext(agent_id="support-agent"):
+    agent.invoke({"messages": [{"role": "user", "content": "Who is user 42?"}]})
 ```
+
+To check every tool call without decorating each tool, pass
+`middleware=[airlock_middleware(policy)]` to `create_agent` instead
+([LangGraph](integrations/langgraph.md)).
 
 ### References
 - [LangChain Tools Documentation](https://docs.langchain.com/oss/python/langchain/tools)

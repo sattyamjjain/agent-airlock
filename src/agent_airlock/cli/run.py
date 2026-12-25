@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import contextvars
 import dataclasses
 import os
 import shutil
@@ -43,7 +44,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from .._log import structlog
+from .._log import escaped_for_terminal, structlog
 
 logger = structlog.get_logger("agent-airlock.cli.run")
 
@@ -285,16 +286,20 @@ def _package_refusal(args: argparse.Namespace, policy: Any, command: list[str]) 
         else:
             guards = _package_guards(policy, installs[0].kind)
     except Exception as exc:  # noqa: BLE001 - a check that cannot run refuses the launch
-        return f"the server command is refused (package_check_error): {type(exc).__name__}: {exc}"
+        return _printable(
+            f"the server command is refused (package_check_error): {type(exc).__name__}: {exc}"
+        )
     if installs:
         refusal = _decided(
             guards, lambda guard: guard.evaluate({"command": command}), releases=True
         )
     if refusal is None and unreadable is not None:
-        return (
+        return _printable(
             "the server command is refused (package_check_error): "
             f"the check cannot follow what it runs: {unreadable}"
         )
+    # Every refusal is escaped where it is made, so a line break in it is one Airlock put
+    # there, between the refusal and its advice (``_too_new_hint``).
     return refusal
 
 
@@ -337,7 +342,7 @@ def _decided(guards: list[tuple[Any, bool, str]], judge: Any, *, releases: bool)
     """The first enforcing guard's refusal, logging partial checks, notes and shadow
     refusals; a guard that raises refuses the launch. ``releases`` says whether the release
     age applies (an installed package has none to check)."""
-    refusals: list[str] = []
+    refusals: list[tuple[str, Any, Any]] = []
     for guard, shadowed, name in guards:
         partial = getattr(guard, "_malware_lookup", None) is None or (
             releases and not guard._checks_releases
@@ -352,7 +357,7 @@ def _decided(guards: list[tuple[Any, bool, str]], judge: Any, *, releases: bool)
         try:
             decision = judge(guard)
         except Exception as exc:  # noqa: BLE001 - a check that cannot run refuses the launch
-            return (
+            return _printable(
                 f"the server command is refused (package_check_error): {type(exc).__name__}: {exc}"
             )
         for note in decision.notes:
@@ -363,8 +368,100 @@ def _decided(guards: list[tuple[Any, bool, str]], judge: Any, *, releases: bool)
         if shadowed:
             logger.warning("run_package_check_shadow", guard=name, refusal=reason)
             continue
-        refusals.append(reason)
-    return refusals[0] if refusals else None
+        refusals.append((_printable(reason), guard, decision))
+    if not refusals:
+        return None
+    reason, guard, decision = refusals[0]
+    return reason + _too_new_hint(guard, decision)
+
+
+#: How long a release-age refusal waits for the release it suggests, beyond the request the
+#: check made: the suggestion is left out past it, and the refusal is printed.
+_HINT_SECONDS = 5.0
+
+_DOCS_PAGE = "https://sattyamjjain.github.io/agent-airlock/cli/run/"
+
+
+def _printable(text: str) -> str:
+    """``text`` as a refusal prints it: a detail quotes registry text, so a packument could
+    otherwise clear the line or start one that reads like Airlock's own
+    (``_log.escaped_for_terminal``)."""
+    return escaped_for_terminal(text)
+
+
+def _too_new_hint(guard: Any, decision: Any) -> str:
+    """After a release-age refusal, the lines that say what to do instead: the
+    newest stable release old enough, when the guard's registry lookup can name one in time,
+    and the ways to run the newer one. Advice only: the refusal stands, and nothing here
+    raises."""
+    from ..mcp_spec.oidc_publish_window_guard import OIDCPublishWindowVerdict, _span
+
+    if decision.verdict is not OIDCPublishWindowVerdict.DENY_RELEASE_TOO_NEW:
+        return ""
+    lines = []
+    try:
+        minimum = guard._min_release_age
+        found = _newest_release(guard, decision.matched_ecosystem, decision.matched_package)
+        if found is not None:
+            name, version = decision.matched_package, found.version
+            pin = (
+                f"{name}@{version}" if decision.matched_ecosystem == "npm" else f"{name} {version}"
+            )
+            stamp = found.published.strftime("%Y-%m-%dT%H:%M:%SZ")
+            lines.append(
+                f"the newest release older than {_span(minimum, compact=True)} is {pin} "
+                f"(published {stamp}): pin that version in the server command, and it is "
+                "checked as usual"
+            )
+    except Exception as error:  # noqa: BLE001 - a suggestion that cannot be made is left out
+        logger.info("run_release_age_hint_unmade", error=type(error).__name__)
+    lines.append(
+        "to run the newer release anyway, list the package in the release_age_allow of a "
+        f"guard the policy binds ({_DOCS_PAGE}), or pass --no-package-check, which skips "
+        "every package check, the malware lists and lookups included"
+    )
+    return "".join(f"\n{line}" for line in lines)
+
+
+def _newest_release(guard: Any, kind: object, name: object) -> Any:
+    """The newest stable release the guard's ``RegistryLookup`` names as old enough, asked
+    in a daemon thread for at most ``_HINT_SECONDS``; None past it, for another lookup,
+    under an airgap, after an interrupt, or for anything else. The guard's own clock is read
+    once more, after its check."""
+    from ..mcp_spec.release_age import RegistryLookup
+    from ..network import _get_current_policy
+
+    lookup = guard._release_time_lookup
+    if not isinstance(lookup, RegistryLookup) or not isinstance(name, str):
+        return None
+    if not isinstance(kind, str):
+        return None
+    if _get_current_policy() is not None:
+        # The request could outlast the wait, and the caller's airgap with it: once the
+        # last airgap in the process closes, a connect is no longer checked.
+        return None
+    before = guard._now() - guard._min_release_age
+    answer: list[Any] = []
+
+    def ask() -> None:
+        try:
+            answer.append(lookup.newest_before(kind, name, before))
+        except BaseException:  # noqa: BLE001 - nothing a suggestion raises may reach the run
+            return
+
+    # The caller's context goes with the request, as it did on the caller's thread: a
+    # ContextVar set around the check (a known secret, a base directory) applies to it too.
+    context = contextvars.copy_context()
+    thread = threading.Thread(
+        target=context.run, args=(ask,), name="airlock-run-release-hint", daemon=True
+    )
+    thread.start()
+    try:
+        thread.join(_HINT_SECONDS)
+    except KeyboardInterrupt:
+        # The refusal is decided: an interrupt while it waits drops only the suggestion.
+        return None
+    return answer[0] if answer else None
 
 
 def _checked_argv(args: argparse.Namespace, policy: Any) -> list[str]:
@@ -409,8 +506,12 @@ def main(argv: list[str] | None = None) -> int:
 
     logs_to_stderr()
 
-    def fail(message: str) -> int:
-        print(f"airlock run: {message}", file=sys.stderr, flush=True)
+    def fail(message: str, *, lines: bool = False) -> int:
+        # One line, escaped whole, so a line break in a path, a command or an error is
+        # printed as \x0a. Only a package refusal (``lines=True``) prints one line per
+        # break: it is escaped where it is made, and its breaks are Airlock's own.
+        for line in message.split("\n") if lines else [message]:
+            print(f"airlock run: {_printable(line)}", file=sys.stderr, flush=True)
         return 2
 
     if not args.policy:
@@ -421,7 +522,7 @@ def main(argv: list[str] | None = None) -> int:
         server_argv = _checked_argv(args, current)
         refusal = _package_refusal(args, current, _server_command(args))
         if refusal is not None:
-            return fail(refusal)
+            return fail(refusal, lines=True)
         pin_file = None
         if args.pins == "tofu":
             pin_file = PinFile(

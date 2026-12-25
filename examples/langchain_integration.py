@@ -17,6 +17,8 @@ References:
     - LangChain Agents: https://docs.langchain.com/oss/python/langgraph/quickstart
 """
 
+from typing import Any
+
 from pydantic import BaseModel, Field
 
 from agent_airlock import (
@@ -232,41 +234,50 @@ def execute_python_code(code: str) -> str:
 
 
 # =============================================================================
-# Example 8: Using with LangChain AgentExecutor
+# Example 8: A LangChain agent (create_agent) with secured tools
 # =============================================================================
+#
+# LangChain 1.x has no AgentExecutor in langchain.agents (it moved to the
+# langchain-classic package); create_agent builds the agent instead.
 
 
-def create_secure_langchain_agent():
+def create_secure_langchain_agent(model: Any = None) -> Any:
     """Create a LangChain agent with secured tools.
 
     This example shows how to build a complete agent with:
     - Multiple secured tools
-    - OpenAI function calling
-    - Automatic error handling
+    - Any LangChain chat model (ChatOpenAI when none is given)
+
+    Args:
+        model: A LangChain chat model. When None, ChatOpenAI from langchain-openai.
+
+    Returns:
+        The compiled agent, or None when LangChain 1.x or langchain-openai is missing.
     """
     try:
-        from langchain.agents import AgentExecutor, create_openai_tools_agent
-        from langchain_core.prompts import ChatPromptTemplate
-        from langchain_openai import ChatOpenAI
+        from langchain.agents import create_agent
     except ImportError:
-        print("LangChain OpenAI not available. Skipping agent example.")
+        print("LangChain 1.x is required for create_agent. Skipping agent example.")
         return None
+    if model is None:
+        try:
+            from langchain_openai import ChatOpenAI
+        except ImportError:
+            print("LangChain OpenAI not available. Skipping agent example.")
+            return None
+        model = ChatOpenAI(model="gpt-4", temperature=0)
 
     # Define secured tools
     @tool
     @Airlock(config=strict_config)
-    def calculator(expression: str) -> str:
-        """Evaluate a mathematical expression.
+    def add(a: int, b: int) -> str:
+        """Add two whole numbers.
 
         Args:
-            expression: A mathematical expression like '2 + 2' or '10 * 5'
+            a: The first number
+            b: The second number
         """
-        try:
-            # Safe eval for math only
-            result = eval(expression, {"__builtins__": {}}, {})  # noqa: S307 - arithmetic only, with no builtins
-            return str(result)
-        except Exception as e:
-            return f"Error: {e}"
+        return str(a + b)
 
     @tool
     @Airlock(policy=READ_ONLY_POLICY)
@@ -279,19 +290,11 @@ def create_secure_langchain_agent():
         return f"Weather in {city}: 72°F, Sunny"
 
     # Create the agent
-    llm = ChatOpenAI(model="gpt-4", temperature=0)
-    tools = [calculator, get_weather]
-
-    prompt = ChatPromptTemplate.from_messages(
-        [
-            ("system", "You are a helpful assistant with access to tools."),
-            ("human", "{input}"),
-            ("placeholder", "{agent_scratchpad}"),
-        ]
+    return create_agent(
+        model,
+        tools=[add, get_weather],
+        system_prompt="You are a helpful assistant with access to tools.",
     )
-
-    agent = create_openai_tools_agent(llm, tools, prompt)
-    return AgentExecutor(agent=agent, tools=tools, verbose=True)
 
 
 # =============================================================================

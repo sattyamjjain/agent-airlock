@@ -34,6 +34,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from .._log import TerminalFormatter, escaped_for_terminal, indented_lines
 from .._nesting import MAX_ENCODE_DEPTH, encode_problem, nesting_exceeds
 from ..exceptions import AirlockError
 from ..policy import SecurityPolicy
@@ -520,23 +521,115 @@ def stateful_features(policy: SecurityPolicy) -> list[str]:
     return found
 
 
+_TRACEBACK_KEYS = frozenset({"exception", "stack"})
+
+#: Keys ConsoleRenderer writes with ``str()``, every other value with ``repr()``.
+_STR_KEYS = frozenset({"event", "logger", "logger_name"})
+
+
+class _Shown:
+    """A value as ConsoleRenderer would write it, already escaped: the renderer calls
+    ``repr()`` (or ``str()``) on it, and gets that text back."""
+
+    __slots__ = ("_text",)
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+
+    def __repr__(self) -> str:
+        return self._text
+
+    __str__ = __repr__
+
+
+def _text_of(value: object, *, as_str: bool) -> str:
+    """``str()`` or ``repr()`` of ``value``, or ``<TypeName>`` when that raises: a log line
+    must never raise out of the call that writes it."""
+    try:
+        return str(value) if as_str else repr(value)
+    except Exception:  # noqa: BLE001 - an object that cannot show itself is named by its type
+        return f"<{type(value).__name__}>"
+
+
+def _escaped_fields(_logger: Any, _method: str, event_dict: dict[str, Any]) -> dict[str, Any]:
+    """A structlog processor run before ``ConsoleRenderer``: every key, and every value as
+    the renderer would write it, through ``_log.escaped_for_terminal``, so text read from a
+    registry or a command (ESC, a bidirectional override, U+2028) never reaches the terminal
+    or log file as it was. A string value is escaped as it is; the event and the logger names
+    are written by ``str()``, and any other value by ``repr()``, here, so an object whose
+    ``__repr__`` returns raw text is escaped too. A traceback (``exception``, ``stack``) keeps
+    its line breaks, with each line escaped and indented (``_log.indented_lines``), so a line
+    break in an exception's message starts no line at the left margin."""
+    escaped: dict[str, Any] = {}
+    for key, value in event_dict.items():
+        name = escaped_for_terminal(key if isinstance(key, str) else _text_of(key, as_str=True))
+        if key in _TRACEBACK_KEYS and value is not None:
+            escaped[name] = indented_lines(
+                value if isinstance(value, str) else _text_of(value, as_str=True)
+            )
+        elif isinstance(value, str):
+            escaped[name] = escaped_for_terminal(value)
+        elif key in _STR_KEYS:
+            escaped[name] = escaped_for_terminal(_text_of(value, as_str=True))
+        else:
+            escaped[name] = _Shown(escaped_for_terminal(_text_of(value, as_str=False)))
+    return escaped
+
+
+def _console_processors() -> list[Any]:
+    from .._log import structlog
+
+    # The traceback is made text before the escaping, and the renderer then writes that
+    # text. plain_traceback is named where it exists (structlog 21.2 and later), so structlog
+    # does not warn that format_exc_info is there; an older structlog, which another package
+    # may have installed, has neither the name nor the warning.
+    plain = getattr(structlog.dev, "plain_traceback", None)
+    renderer = (
+        structlog.dev.ConsoleRenderer(colors=False, exception_formatter=plain)
+        if plain is not None
+        else structlog.dev.ConsoleRenderer(colors=False)
+    )
+    return [
+        structlog.processors.add_log_level,
+        structlog.processors.TimeStamper(fmt="iso"),
+        structlog.processors.format_exc_info,
+        _escaped_fields,
+        renderer,
+    ]
+
+
+class _StderrNow(logging.Handler):
+    """A handler writing to whatever ``sys.stderr`` is when a record comes, as
+    ``logging.lastResort`` does, so a stream replaced later is followed."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            stream = sys.stderr
+            stream.write(self.format(record) + "\n")
+            stream.flush()
+        except Exception:  # noqa: BLE001 - logging must not raise; Handler reports it
+            self.handleError(record)
+
+
 def logs_to_stderr(level: int = logging.WARNING) -> None:
     """Send every log line to stderr at ``level`` and above: a door's stdout carries only
-    its verdict, which the host parses. (Without structlog the stdlib shim already writes
-    to stderr.)"""
+    its verdict, which the host parses. (Without structlog the stdlib shim logs through
+    stdlib logging, to the handler set here.)"""
     from .._log import structlog
 
     structlog.configure(
-        processors=[
-            structlog.processors.add_log_level,
-            structlog.processors.TimeStamper(fmt="iso"),
-            structlog.dev.ConsoleRenderer(colors=False),
-        ],
+        processors=_console_processors(),
         logger_factory=structlog.PrintLoggerFactory(file=sys.stderr),
         wrapper_class=structlog.make_filtering_bound_logger(level),
         cache_logger_on_first_use=False,
     )
-    logging.getLogger("agent-airlock").setLevel(level)
+    # A record logged through stdlib logging (the stdlib fallback's, or a traceback one
+    # carries) is written escaped as well, where logging.lastResort wrote it raw.
+    stdlib = logging.getLogger("agent-airlock")
+    handler = _StderrNow()
+    handler.setFormatter(TerminalFormatter())
+    stdlib.handlers = [*(h for h in stdlib.handlers if not isinstance(h, _StderrNow)), handler]
+    stdlib.setLevel(level)
 
 
 def logs_to_file(path: Path, level: int = logging.INFO) -> None:
@@ -549,16 +642,13 @@ def logs_to_file(path: Path, level: int = logging.INFO) -> None:
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
     handle = os.fdopen(os.open(path, flags, 0o600), "a", encoding="utf-8")
     structlog.configure(
-        processors=[
-            structlog.processors.add_log_level,
-            structlog.processors.TimeStamper(fmt="iso"),
-            structlog.dev.ConsoleRenderer(colors=False),
-        ],
+        processors=_console_processors(),
         logger_factory=structlog.PrintLoggerFactory(file=handle),
         wrapper_class=structlog.make_filtering_bound_logger(level),
         cache_logger_on_first_use=False,
     )
     file_handler = logging.StreamHandler(handle)
+    file_handler.setFormatter(TerminalFormatter())
     for name in ("agent-airlock", "py.warnings"):
         stdlib = logging.getLogger(name)
         stdlib.handlers = [file_handler]
