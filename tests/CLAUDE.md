@@ -213,7 +213,11 @@ CI's `test` job installs `.[dev,redis,mcp,crypto]`, plus `duckdb` (no extra; 0.1
 (`agent_airlock/schemas/`) with it, and the core never imports it. That install is needed
 because the redis-backed,
 FastMCP-backed, Ed25519-identity and attested-admission modules skip without them
-(`pytest.importorskip`). `[crypto]` joined in 0.10.26: `cryptography` had arrived only
+(`pytest.importorskip`), and some fail outright without `[mcp]`: the `airlock run`
+end-to-end tests (`tests/fixtures/mcp_run/stdio_server.py` imports `fastmcp`) and three in
+`tests/test_argument_role_path_segment_1_3_0.py`. `tests/test_contributor_install.py` holds
+every contributor install line (README, AGENTS, CONTRIBUTING, root CLAUDE.md, the
+installation page) to the extras this job installs. `[crypto]` joined in 0.10.26: `cryptography` had arrived only
 transitively, through `mcp`'s `pyjwt[crypto]` and FastMCP's `authlib`. `[mcp]` resolves to
 the newest FastMCP the pin allows (`<5.0`), so a FastMCP release inside the pin that breaks
 the integration fails CI rather than a user; one past the pin, installed directly, is outside

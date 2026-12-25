@@ -33,7 +33,7 @@ CI jobs, the release checklist. `benchmarks/` and, hand-written to extend it,
 ## Build & Development Commands
 
 ```bash
-pip install -e ".[dev]"            # editable install with dev deps
+pip install -e ".[dev,redis,mcp,crypto]"  # editable install, CI's test-job extras
 # Optional extras — install only what you need. Full set:
 #   logging otel bench sandbox modal mcp claude-agent model-armor console
 #   redis crypto attested pydantic-ai openai-agents crewai google-adk strands

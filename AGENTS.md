@@ -14,8 +14,9 @@ repo treats as load-bearing.
 ## Build & Test
 
 ```bash
-# Install in editable mode with dev deps
-pip install -e ".[dev]"
+# Install in editable mode with the extras CI's test job installs: without [mcp] the
+# FastMCP-backed tests fail, without [redis] and [crypto] theirs are skipped
+pip install -e ".[dev,redis,mcp,crypto]"
 
 # Optional extras (install only what you need)
 pip install -e ".[sandbox]"        # E2B Firecracker
