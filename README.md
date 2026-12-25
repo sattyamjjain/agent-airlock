@@ -232,7 +232,7 @@ FastMCP (`agent_airlock/mcp/`).
 
 | Framework | Path | Surface |
 |-----------|------|---------|
-| LangChain | [example](./examples/langchain_integration.py) | @tool, AgentExecutor |
+| LangChain | [example](./examples/langchain_integration.py) | @tool, create_agent |
 | LangGraph | [example](./examples/langgraph_integration.py) | StateGraph, ToolNode |
 | OpenAI Agents | [example](./examples/openai_agents_sdk_integration.py) | Handoffs, manager pattern |
 | Anthropic API | [example](./examples/anthropic_integration.py) | Messages API |

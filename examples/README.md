@@ -74,7 +74,7 @@ Agent-Airlock preserves `__signature__` and `__annotations__` so frameworks can 
 
 | File | Framework | Key Features |
 |------|-----------|--------------|
-| [`langchain_integration.py`](langchain_integration.py) | LangChain | @tool decorator, AgentExecutor, Pydantic schemas |
+| [`langchain_integration.py`](langchain_integration.py) | LangChain | @tool decorator, create_agent, Pydantic schemas |
 | [`langgraph_integration.py`](langgraph_integration.py) | LangGraph | StateGraph, ToolNode, multi-agent routing |
 | [`crewai_integration.py`](crewai_integration.py) | CrewAI | Multi-agent crews, role-based access |
 | [`openai_agents_sdk_integration.py`](openai_agents_sdk_integration.py) | OpenAI Agents SDK | @function_tool, handoffs, manager pattern |
