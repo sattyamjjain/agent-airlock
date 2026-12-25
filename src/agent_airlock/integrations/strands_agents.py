@@ -77,7 +77,7 @@ _APPROVER = "strands-interrupt"
 #: Keys of a tool result that frame it rather than carry what the tool returned.
 _RESULT_FRAME_KEYS = frozenset({"toolUseId", "status"})
 
-SUPPORTED_STRANDS_VERSIONS: tuple[str, ...] = ("1.65.0",)
+SUPPORTED_STRANDS_VERSIONS: tuple[str, ...] = ("1.65.0", "1.71.0")
 """strands-agents versions this adapter has been verified against, by real agent runs
 (``tests/integrations/real_sdk/test_strands_agents.py``). Another version warns once."""
 
