@@ -330,9 +330,11 @@ preset, and
   `ReleaseTimeUnavailableError` with reason `DOCUMENT_TOO_LARGE`; the guard carries a
   lookup's reason into the unknown-age detail and the notes (`_unread_reason`, cut to
   `_REASON_CHARS`). `RegistryLookup.newest_before` (the version a `deny_release_too_new` refusal of
-  `airlock run` names to pin, `cli/run.py` `_too_new_hint`) asks once more after the refusal;
-  it is advice no check reads, never raises, and names only a version `_SHOWN_VERSION` spells,
-  so a mirror cannot print a control sequence.
+  `airlock run` names to pin, `cli/run.py` `_too_new_hint`) asks once more after the refusal,
+  for at most `_HINT_SECONDS` in a daemon thread, and only for the refusal `airlock run`
+  prints; it reads the guard's clock once more, after the check. It is advice no check reads,
+  never raises, is asked only of a `RegistryLookup`, and names only a version
+  `_SHOWN_VERSION` spells; `cli/run.py` `_printable` escapes every refusal line it prints.
 - **The malware lookup runs between the lists and the age check** (0.19.0, MAL-2026-21078).
   `evaluate` collects `_AgeQuery`s, then `_malware_decision` judges the version each resolves
   to (an unpinned spec through `RegistryLookup.release()`, the same `_Answers` entry the age

@@ -740,6 +740,31 @@ class TestTheNewestReleaseOldEnough:
         found = self._newest("npm", "young-mcp", body, datetime(2026, 5, 1, tzinfo=UTC))
         assert found is not None and found.version == "1.1.0"
 
+    def test_a_pre_release_latest_is_still_the_ceiling(self) -> None:
+        # npm installs the pre-release a bare name's latest tag names; a higher stable
+        # release sits on another tag and is not the line the server follows.
+        body = _packument(
+            {
+                "2.0.0": "2026-01-01T00:00:00Z",
+                "4.0.0": "2026-02-01T00:00:00Z",
+                "3.0.0-rc.1": "2026-04-30T00:00:00Z",
+            },
+            latest="3.0.0-rc.1",
+        )
+        found = self._newest("npm", "young-mcp", body, datetime(2026, 5, 1, tzinfo=UTC))
+        assert found is not None and found.version == "2.0.0"
+
+    def test_pypi_orders_by_pep_440_epochs_included(self) -> None:
+        body = {
+            "releases": {
+                "3.0": _pypi_files(("2026-01-01T00:00:00Z", False)),
+                "1!0.1": _pypi_files(("2026-01-02T00:00:00Z", False)),
+                "2.9.9": _pypi_files(("2026-01-03T00:00:00Z", False)),
+            }
+        }
+        found = self._newest("pypi", "young-py", body, datetime(2026, 5, 1, tzinfo=UTC))
+        assert found is not None and found.version == "1!0.1"
+
     @pytest.mark.parametrize(
         "version", ["9.0.0\u001b[31m", " 9.0.0", "9.0.0\n", "v9.0.0;rm", "9" * 70, "latest"]
     )

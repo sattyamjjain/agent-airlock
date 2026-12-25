@@ -358,11 +358,21 @@ def _stable_key(version: object, kind: str) -> tuple[Any, ...] | None:
     return key if key[2] == (2,) and key[4] == (1,) else None
 
 
+def _latest_key(latest: object) -> tuple[Any, ...] | None:
+    """The sort key of npm's ``latest``, a pre-release included, or None when unreadable."""
+    if not isinstance(latest, str) or not _SHOWN_VERSION.fullmatch(latest):
+        return None
+    from .malware_lookup import _version_key
+
+    return _version_key(latest, "npm")
+
+
 def _npm_newest_before(
     fetch: RegistryOpener, timeout: float, name: str, before: datetime
 ) -> RegistryRelease | None:
     """The highest stable npm release published by ``before``: not deprecated, and not above
-    ``dist-tags.latest`` (a higher one is on another tag, not what a bare name installs)."""
+    ``dist-tags.latest``, a pre-release ``latest`` included (a higher one is on another tag,
+    not what a bare name installs)."""
     if not _NPM_NAME.fullmatch(name):
         return None
     document = _document(fetch(_npm_url(name), timeout))
@@ -374,7 +384,7 @@ def _npm_newest_before(
     if not isinstance(times, dict) or not isinstance(versions, dict):
         return None
     latest = tags.get("latest") if isinstance(tags, dict) else None
-    ceiling = _stable_key(latest, "npm")
+    ceiling = _latest_key(latest)
     best: tuple[tuple[Any, ...], str, datetime] | None = None
     for version, manifest in versions.items():
         if not isinstance(manifest, dict) or manifest.get("deprecated"):

@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -333,6 +334,13 @@ class TestATooNewReleaseSaysWhatToDo:
                 "urls": pypi_files["1.5.0"],
                 "releases": pypi_files,
             },
+            **{
+                f"https://pypi.org/pypi/young-py-server/{version}/json": {
+                    "info": {"version": version},
+                    "urls": files,
+                }
+                for version, files in pypi_files.items()
+            },
         }
         seen: list[str] = []
 
@@ -373,7 +381,9 @@ class TestATooNewReleaseSaysWhatToDo:
         )
         assert said[0].endswith("the policy requires 7 d")
         assert "is young-mcp-server@1.1.0 (published " in said[1]
-        assert said[1].endswith("name it in the server command, and it is checked as usual")
+        assert said[1].endswith(
+            "pin that version in the server command, and it is checked as usual"
+        )
         assert "release_age_allow" in said[2] and "--no-package-check" in said[2]
         assert len(said) == 3
 
@@ -383,12 +393,18 @@ class TestATooNewReleaseSaysWhatToDo:
         said = self._refused(tmp_path, monkeypatch, capsys, "npx", "-y", "young-mcp-server@2.0.0")
         assert "young-mcp-server@1.1.0" in said[1]
 
-    def test_a_pypi_launch_is_pinned_with_double_equals(
+    def test_a_pypi_launch_names_the_version_whatever_the_launcher(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
     ) -> None:
         said = self._refused(tmp_path, monkeypatch, capsys, "uvx", "young-py-server")
         assert "(deny_release_too_new)" in said[0]
-        assert "is young-py-server==1.4.0 (published " in said[1]
+        # uvx spells a pin name@version and pipx name==version: the line names both parts.
+        assert "is young-py-server 1.4.0 (published " in said[1]
+
+    @pytest.mark.parametrize("spec", ["young-py-server==1.4.0", "young-py-server@1.4.0"])
+    def test_the_named_pypi_release_starts_once_pinned(self, spec: str) -> None:
+        args = _args("--", "uvx", spec)
+        assert run_cli._package_refusal(args, None, run_cli._server_command(args)) is None
 
     def test_the_named_release_starts_once_pinned(self, tmp_path: Path) -> None:
         args = _args("--", "npx", "-y", "young-mcp-server@1.1.0")
@@ -421,6 +437,113 @@ class TestATooNewReleaseSaysWhatToDo:
         said = self._refused(tmp_path, monkeypatch, capsys, "npx", "-y", "young-mcp-server")
         assert "(deny_release_too_new)" in said[0]
         assert "--no-package-check" in said[1] and len(said) == 2
+
+    def _two_guards(self, first: dict[str, Any]) -> Any:
+        from agent_airlock.guards import GuardBinding
+        from agent_airlock.policy import SecurityPolicy
+        from agent_airlock.policy_presets import npm_oidc_publish_window_guard_defaults
+
+        def bound(binding_id: str, **kwargs: Any) -> GuardBinding:
+            guard = npm_oidc_publish_window_guard_defaults(installs_from="npm", **kwargs)
+            return GuardBinding(guard.to_guards()[0].guard, id=binding_id)
+
+        return SecurityPolicy(guards=(bound("first", **first), bound("second")))
+
+    def _counted(self, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+        asked: list[str] = []
+        original = release_age.RegistryLookup.newest_before
+
+        def counting(self: Any, kind: str, name: str, before: datetime) -> Any:
+            asked.append(name)
+            return original(self, kind, name, before)
+
+        monkeypatch.setattr(release_age.RegistryLookup, "newest_before", counting)
+        return asked
+
+    def test_two_refusing_guards_ask_for_one_suggestion(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        asked = self._counted(monkeypatch)
+        args = _args("--", "npx", "-y", "young-mcp-server")
+        refusal = run_cli._package_refusal(
+            args, self._two_guards({}), run_cli._server_command(args)
+        )
+        assert refusal is not None and refusal.count("young-mcp-server@1.1.0") == 1
+        assert asked == ["young-mcp-server"]
+
+    def test_a_first_refusal_of_another_kind_asks_for_none(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        asked = self._counted(monkeypatch)
+        policy = self._two_guards({"blast_list": frozenset({("npm", "young-mcp-server", "2.0.0")})})
+        args = _args("--", "npx", "-y", "young-mcp-server")
+        refusal = run_cli._package_refusal(args, policy, run_cli._server_command(args))
+        assert refusal is not None and "(deny_release_too_new)" not in refusal
+        assert "\n" not in refusal and asked == []
+
+    @pytest.mark.timing
+    def test_a_slow_registry_leaves_the_suggestion_out_in_time(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+    ) -> None:
+        def stalled(self: Any, *args: Any) -> Any:
+            time.sleep(5)
+            return None
+
+        monkeypatch.setattr(release_age.RegistryLookup, "newest_before", stalled)
+        monkeypatch.setattr(run_cli, "_HINT_SECONDS", 0.2)
+        started = time.monotonic()
+        said = self._refused(tmp_path, monkeypatch, capsys, "npx", "-y", "young-mcp-server")
+        assert time.monotonic() - started < 3
+        assert "(deny_release_too_new)" in said[0]
+        assert "--no-package-check" in said[1] and len(said) == 2
+
+    def test_registry_text_in_a_refusal_prints_escaped(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+    ) -> None:
+        # A dependency spec is quoted in its refusal; a packument chooses it.
+        spoof = "git+https://h.test/x\n\x1b[2K\rairlock run: the server command is allowed"
+        bodies = {
+            "dist-tags": {"latest": "1.0.0"},
+            "time": {"1.0.0": _days_ago(30)},
+            "versions": {"1.0.0": {"version": "1.0.0", "dependencies": {"x": spoof}}},
+        }
+
+        def opener(url: str, timeout: float) -> bytes:
+            return json.dumps(bodies).encode()
+
+        monkeypatch.setattr(
+            release_age,
+            "registry_release_time_lookup",
+            lambda **kwargs: release_age.RegistryLookup(opener, 3.0),
+        )
+        started: list[Any] = []
+        monkeypatch.setattr(run_cli.subprocess, "Popen", lambda *a, **k: started.append(a))
+        assert _run(tmp_path, monkeypatch, "--", "npx", "-y", "spoof-deps") == 2
+        assert started == []
+        err = capsys.readouterr().err
+        said = [line for line in err.splitlines() if line.startswith("airlock run: ")]
+        assert len(said) == 1, said
+        assert "\x1b" not in err and "\r" not in err
+        assert "\\x0a\\x1b[2K\\x0dairlock run: the server command is allowed" in said[0]
+
+    @pytest.mark.parametrize(
+        ("text", "shown"),
+        [
+            (
+                "plain text, unchanged: @scope/name 1.2.3",
+                "plain text, unchanged: @scope/name 1.2.3",
+            ),
+            ("a\x1b[31mb", "a\\x1b[31mb"),
+            ("a\r\nb\x7f\x85", "a\\x0d\\x0ab\\x7f\\x85"),
+            ("\u202eevil", "\\u202eevil"),
+            ("\u2028\u2029", "\\u2028\\u2029"),
+            ("\udc80", "\\udc80"),
+            ("\U000e0001", "\\U000e0001"),
+        ],
+    )
+    def test_printable_escapes_what_a_terminal_would_act_on(self, text: str, shown: str) -> None:
+        assert run_cli._printable(text) == shown
+        assert run_cli._printable(shown) == shown
 
     def test_another_refusal_carries_no_advice(self) -> None:
         args = _args("--", "npx", "-y", "gate-local-mcp@1.19.2")

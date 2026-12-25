@@ -40,6 +40,7 @@ import signal
 import subprocess  # nosec B404 - starting the MCP server is this command's purpose
 import sys
 import threading
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -337,7 +338,7 @@ def _decided(guards: list[tuple[Any, bool, str]], judge: Any, *, releases: bool)
     """The first enforcing guard's refusal, logging partial checks, notes and shadow
     refusals; a guard that raises refuses the launch. ``releases`` says whether the release
     age applies (an installed package has none to check)."""
-    refusals: list[str] = []
+    refusals: list[tuple[str, Any, Any]] = []
     for guard, shadowed, name in guards:
         partial = getattr(guard, "_malware_lookup", None) is None or (
             releases and not guard._checks_releases
@@ -352,7 +353,7 @@ def _decided(guards: list[tuple[Any, bool, str]], judge: Any, *, releases: bool)
         try:
             decision = judge(guard)
         except Exception as exc:  # noqa: BLE001 - a check that cannot run refuses the launch
-            return (
+            return _printable(
                 f"the server command is refused (package_check_error): {type(exc).__name__}: {exc}"
             )
         for note in decision.notes:
@@ -363,42 +364,98 @@ def _decided(guards: list[tuple[Any, bool, str]], judge: Any, *, releases: bool)
         if shadowed:
             logger.warning("run_package_check_shadow", guard=name, refusal=reason)
             continue
-        refusals.append(reason + _too_new_hint(guard, decision))
-    return refusals[0] if refusals else None
+        refusals.append((_printable(reason), guard, decision))
+    if not refusals:
+        return None
+    reason, guard, decision = refusals[0]
+    return reason + _too_new_hint(guard, decision)
+
+
+#: Characters a refusal never prints as they are: controls (ESC, CR, LF, ...), format
+#: characters (bidirectional overrides), line and paragraph separators, and lone surrogates,
+#: which a strict UTF-8 stream cannot write. A detail quotes registry text, so a packument
+#: could otherwise clear the line or start one that reads like Airlock's own.
+_UNPRINTED = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+
+#: How long a release-age refusal waits for the release it suggests, beyond the request the
+#: check made: the suggestion is left out past it, and the refusal is printed.
+_HINT_SECONDS = 5.0
+
+_DOCS_PAGE = "https://sattyamjjain.github.io/agent-airlock/cli/run/"
+
+
+def _printable(text: str) -> str:
+    """``text`` with every character in ``_UNPRINTED`` written as a Python escape."""
+    return "".join(
+        char
+        if unicodedata.category(char) not in _UNPRINTED
+        else f"\\x{ord(char):02x}"
+        if ord(char) < 0x100
+        else f"\\u{ord(char):04x}"
+        if ord(char) < 0x10000
+        else f"\\U{ord(char):08x}"
+        for char in text
+    )
 
 
 def _too_new_hint(guard: Any, decision: Any) -> str:
     """After a release-age refusal, the lines that say what to do instead: the
-    newest stable release old enough, when the guard's lookup can name one, and the flag
-    that skips the check. Advice only: the refusal stands, and nothing here can raise."""
+    newest stable release old enough, when the guard's registry lookup can name one in time,
+    and the ways to run the newer one. Advice only: the refusal stands, and nothing here
+    raises."""
     from ..mcp_spec.oidc_publish_window_guard import OIDCPublishWindowVerdict, _span
 
     if decision.verdict is not OIDCPublishWindowVerdict.DENY_RELEASE_TOO_NEW:
         return ""
     lines = []
-    with contextlib.suppress(Exception):
+    try:
         minimum = guard._min_release_age
-        now = guard._now()
-        kind, name = decision.matched_ecosystem, decision.matched_package
-        newest_before = getattr(guard._release_time_lookup, "newest_before", None)
-        found = (
-            newest_before(kind, name, now - minimum)
-            if callable(newest_before) and now is not None and isinstance(name, str)
-            else None
-        )
+        found = _newest_release(guard, decision.matched_ecosystem, decision.matched_package)
         if found is not None:
-            pin = f"{name}=={found.version}" if kind == "pypi" else f"{name}@{found.version}"
+            name, version = decision.matched_package, found.version
+            pin = (
+                f"{name}@{version}" if decision.matched_ecosystem == "npm" else f"{name} {version}"
+            )
             stamp = found.published.strftime("%Y-%m-%dT%H:%M:%SZ")
             lines.append(
                 f"the newest release older than {_span(minimum, compact=True)} is {pin} "
-                f"(published {stamp}): name it in the server command, and it is checked as usual"
+                f"(published {stamp}): pin that version in the server command, and it is "
+                "checked as usual"
             )
+    except Exception as error:  # noqa: BLE001 - a suggestion that cannot be made is left out
+        logger.info("run_release_age_hint_unmade", error=type(error).__name__)
     lines.append(
-        "to run the newer release anyway, list the package in the guard's release_age_allow "
-        "(docs/cli/run.md), or pass --no-package-check, which skips every package check, "
-        "the malware lists and lookups included"
+        "to run the newer release anyway, list the package in the release_age_allow of a "
+        f"guard the policy binds ({_DOCS_PAGE}), or pass --no-package-check, which skips "
+        "every package check, the malware lists and lookups included"
     )
     return "".join(f"\n{line}" for line in lines)
+
+
+def _newest_release(guard: Any, kind: object, name: object) -> Any:
+    """The newest stable release the guard's ``RegistryLookup`` names as old enough, asked
+    in a daemon thread for at most ``_HINT_SECONDS``; None past it, for another lookup, or
+    for anything else. The guard's own clock is read once more, after its check."""
+    from ..mcp_spec.release_age import RegistryLookup
+
+    lookup = guard._release_time_lookup
+    if not isinstance(lookup, RegistryLookup) or not isinstance(name, str):
+        return None
+    if not isinstance(kind, str):
+        return None
+    before = guard._now() - guard._min_release_age
+    answer: list[Any] = []
+
+    def ask() -> None:
+        try:
+            answer.append(lookup.newest_before(kind, name, before))
+        except BaseException:  # noqa: BLE001 - nothing a suggestion raises may reach the run
+            return
+
+    thread = threading.Thread(target=ask, name="airlock-run-release-hint", daemon=True)
+    thread.start()
+    thread.join(_HINT_SECONDS)
+    return answer[0] if answer else None
 
 
 def _checked_argv(args: argparse.Namespace, policy: Any) -> list[str]:
@@ -444,8 +501,10 @@ def main(argv: list[str] | None = None) -> int:
     logs_to_stderr()
 
     def fail(message: str) -> int:
+        # A package refusal is escaped before its advice lines join it, so each line here
+        # is one Airlock wrote; escaping again changes nothing (a backslash is printed).
         for line in message.split("\n"):
-            print(f"airlock run: {line}", file=sys.stderr, flush=True)
+            print(f"airlock run: {_printable(line)}", file=sys.stderr, flush=True)
         return 2
 
     if not args.policy:
