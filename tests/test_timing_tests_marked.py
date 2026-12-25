@@ -12,7 +12,9 @@ The finder reads source, never runs it: a test function (or a helper in the same
 class that it calls) calls a clock (``time.perf_counter`` and its kin, ``time.time``,
 ``timeit``) and the test asserts a ``<`` / ``<=`` comparison, or calls a helper that reads a
 clock and asserts one itself (the shell suite's ``_assert_linear``, whose ratio check failed
-under parallel workers on main on 2026-12-20).
+under parallel workers on main on 2026-12-20). A helper reads a clock when it calls one or
+calls another helper that does, however deep: ``_grows_linearly`` asserts its ratio but reads
+the clock through ``_best``, and its tests ran among the workers until one failed on #815.
 """
 
 from __future__ import annotations
@@ -76,6 +78,20 @@ def _calls_one_of(node: ast.AST, names: set[str]) -> bool:
     return False
 
 
+def _clock_readers(helpers: list[ast.FunctionDef | ast.AsyncFunctionDef]) -> set[str]:
+    """Names of the helpers that read a clock, themselves or through other helpers here."""
+    reading = {node.name for node in helpers if _reads_a_clock(node)}
+    while True:
+        more = {
+            node.name
+            for node in helpers
+            if node.name not in reading and _calls_one_of(node, reading)
+        }
+        if not more:
+            return reading
+        reading |= more
+
+
 def _marked_timing(decorators: list[ast.expr]) -> bool:
     return any("mark.timing" in ast.unparse(decorator) for decorator in decorators)
 
@@ -96,14 +112,7 @@ def unmarked_timing_tests(root: Path = TESTS) -> list[str]:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         if _module_marked(tree):
             continue
-        helpers = {
-            node.name for node in tree.body if isinstance(node, _Function) and _reads_a_clock(node)
-        }
-        asserting = {
-            node.name
-            for node in tree.body
-            if isinstance(node, _Function) and _reads_a_clock(node) and _asserts_less_than(node)
-        }
+        module_helpers = [node for node in tree.body if isinstance(node, _Function)]
         scopes: list[tuple[str, list[ast.stmt], bool]] = [("", tree.body, False)]
         scopes += [
             (f"{node.name}::", node.body, _marked_timing(node.decorator_list))
@@ -111,20 +120,14 @@ def unmarked_timing_tests(root: Path = TESTS) -> list[str]:
             if isinstance(node, ast.ClassDef)
         ]
         for prefix, body, class_marked in scopes:
-            local = helpers | {
-                node.name
+            helpers = module_helpers + [
+                node
                 for node in body
-                if isinstance(node, _Function)
-                and not node.name.startswith("test")
-                and _reads_a_clock(node)
-            }
-            local_asserting = asserting | {
-                node.name
-                for node in body
-                if isinstance(node, _Function)
-                and not node.name.startswith("test")
-                and _reads_a_clock(node)
-                and _asserts_less_than(node)
+                if isinstance(node, _Function) and not node.name.startswith("test")
+            ]
+            local = _clock_readers(helpers)
+            local_asserting = {
+                node.name for node in helpers if node.name in local and _asserts_less_than(node)
             }
             for node in body:
                 if not isinstance(node, _Function) or not node.name.startswith("test"):
@@ -186,6 +189,31 @@ class TestTimingTestsAreMarked:
         assert [entry.split("::", 1)[1] for entry in found] == [
             "TestA::test_module_helper",
             "TestA::test_class_helper",
+        ]
+
+    def test_the_finder_follows_a_helper_of_a_helper(self, tmp_path: Path) -> None:
+        # `_grows_linearly` in tests/test_host_client_readings_1_3_8.py asserts the ratio but
+        # reads the clock through `_best`: the test ran among the parallel workers and failed
+        # on #815's 3.11 run (0.27 s against 2.23 s, a ceiling of 8x).
+        (tmp_path / "test_fake.py").write_text(
+            "import time\n\n"
+            "def _best(fn):\n"
+            "    start = time.perf_counter()\n    fn()\n    return time.perf_counter() - start\n\n"
+            "def _grows(fn):\n    assert _best(fn) < 8 * _best(fn)\n\n"
+            "def _ping(n):\n    return _pong(n - 1) if n else 0\n\n"
+            "def _pong(n):\n    return _ping(n - 1) if n else 0\n\n"
+            "class TestA:\n"
+            "    def _twice(self, fn):\n        return _best(fn) + _best(fn)\n"
+            "    def test_ratio(self):\n        _grows(print)\n"
+            "    def test_bounded_here(self):\n        assert self._twice(print) < 1\n"
+            "    def test_clock_without_a_bound(self):\n        assert self._twice(print) > 0\n"
+            "    def test_helpers_with_no_clock(self):\n        assert _ping(3) < 1\n",
+            encoding="utf-8",
+        )
+        found = unmarked_timing_tests(tmp_path)
+        assert [entry.split("::", 1)[1] for entry in found] == [
+            "TestA::test_ratio",
+            "TestA::test_bounded_here",
         ]
 
     def test_a_mark_on_the_test_or_its_class_counts(self, tmp_path: Path) -> None:

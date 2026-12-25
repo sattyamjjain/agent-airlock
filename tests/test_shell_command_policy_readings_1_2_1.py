@@ -449,6 +449,7 @@ class TestTheFailOpenReview:
         assert policy.decide("printf x | sg wheel bash").verdict == "deny"
         assert policy.decide("sg wheel 'ls -la'").verdict == "allow"
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         ("make", "rules"),
         [
@@ -647,6 +648,7 @@ class TestTheSecondRound:
     def test_eval_s_own_quoted_text_is_walked_not_reset(self) -> None:
         assert OPEN.decide("F=/tmp/x; eval 'cat \"$F\"'").verdict == "allow"
 
+    @pytest.mark.timing
     def test_resets_after_many_assignments_stay_linear(self) -> None:
         """Quadratic on d8fc2e10 (3.6 s at 40,000; main 0.44 s)."""
         policy = ShellCommandPolicy(default="allow", deny=("rm *",))
@@ -727,6 +729,7 @@ class TestTheThirdRound:
     def test_an_abbreviated_command_option(self, line: str) -> None:
         assert self.NO_READS.decide(line).rule == "unanalyzable", self.NO_READS.decide(line)
 
+    @pytest.mark.timing
     def test_shell_words_behind_a_runner_stay_linear(self) -> None:
         """Quadratic on 7474d1b7 (9.8 s at 8,000)."""
         policy = ShellCommandPolicy(default="allow", deny=("rm *",))
