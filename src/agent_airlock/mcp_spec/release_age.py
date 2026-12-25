@@ -342,6 +342,11 @@ def _pypi_release(
 _SHOWN_VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+!_-]{0,63}", re.ASCII)
 
 
+#: The npm versions a suggestion may name: ``MAJOR.MINOR.PATCH`` alone. npm reads
+#: ``pkg@1.5`` as a range, and a build or a fourth part is no version it publishes.
+_NPM_PLAIN_VERSION = re.compile(r"(?:0|[1-9][0-9]{0,15})(?:\.(?:0|[1-9][0-9]{0,15})){2}", re.ASCII)
+
+
 def _stable_key(version: object, kind: str) -> tuple[Any, ...] | None:
     """The sort key of a stable release, one with no pre-release or dev part, or None."""
     if not isinstance(version, str) or not _SHOWN_VERSION.fullmatch(version):
@@ -370,10 +375,11 @@ def _latest_key(latest: object) -> tuple[Any, ...] | None:
 def _npm_newest_before(
     fetch: RegistryOpener, timeout: float, name: str, before: datetime
 ) -> RegistryRelease | None:
-    """The highest stable npm release published by ``before``: not deprecated, and not above
-    ``dist-tags.latest``, a pre-release ``latest`` included (a higher one is on another tag,
-    not what a bare name installs). None when ``latest`` is missing or unreadable: with no
-    ceiling, a version on another tag could be named."""
+    """The highest stable npm release, spelled ``MAJOR.MINOR.PATCH``, published by
+    ``before``: not deprecated, and not above ``dist-tags.latest``, a pre-release ``latest``
+    included (a higher one is on another tag, not what a bare name installs). None when
+    ``latest`` is missing, unreadable or names no listed version: with no ceiling, a version
+    on another tag could be named."""
     if not _NPM_NAME.fullmatch(name):
         return None
     document = _document(fetch(_npm_url(name), timeout))
@@ -386,13 +392,14 @@ def _npm_newest_before(
         return None
     latest = tags.get("latest") if isinstance(tags, dict) else None
     ceiling = _latest_key(latest)
-    if ceiling is None:
+    if ceiling is None or latest not in versions:
         return None
     best: tuple[tuple[Any, ...], str, datetime] | None = None
     for version, manifest in versions.items():
         if not isinstance(manifest, dict) or manifest.get("deprecated"):
             continue
-        key = _stable_key(version, "npm")
+        plain = isinstance(version, str) and _NPM_PLAIN_VERSION.fullmatch(version)
+        key = _stable_key(version, "npm") if plain else None
         published = parse_release_time(times.get(version))
         if key is None or published is None or published > before:
             continue

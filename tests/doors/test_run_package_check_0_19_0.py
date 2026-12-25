@@ -17,6 +17,7 @@ import argparse
 import contextvars
 import json
 import os
+import threading
 import time
 import unicodedata
 from datetime import UTC, datetime, timedelta
@@ -606,7 +607,7 @@ class TestATooNewReleaseSaysWhatToDo:
     def test_the_suggestion_is_asked_in_the_callers_context(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registry: list[str]
     ) -> None:
-        # The request leaves the check's thread; an airgap set around it must still apply.
+        # The request leaves the check's thread; a ContextVar set around it still applies.
         seen: list[object] = []
         real = release_age.RegistryLookup.newest_before
 
@@ -622,6 +623,49 @@ class TestATooNewReleaseSaysWhatToDo:
         finally:
             _CALLER.reset(token)
         assert seen == ["the caller's"]
+
+    def test_an_interrupt_while_it_waits_keeps_the_refusal(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+    ) -> None:
+        # A ^C (or a host's SIGINT) during the wait for the suggestion printed a traceback
+        # and no reason (the third review). The refusal is decided; only the pin is lost.
+        class Interrupted(threading.Thread):
+            def join(self, timeout: float | None = None) -> None:
+                raise KeyboardInterrupt
+
+        class Threading:
+            Thread = Interrupted
+
+            def __getattr__(self, name: str) -> Any:
+                return getattr(threading, name)
+
+        monkeypatch.setattr(run_cli, "threading", Threading())
+        try:
+            said = self._refused(tmp_path, monkeypatch, capsys, "npx", "-y", "young-mcp-server")
+        except KeyboardInterrupt:
+            pytest.fail("the interrupt reached the run, and no refusal was printed")
+        assert "(deny_release_too_new)" in said[0]
+        assert "--no-package-check" in said[-1]
+        assert len(said) == 2
+
+    def test_no_suggestion_is_asked_under_an_airgap(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+    ) -> None:
+        # Past the wait the request outlived the caller's airgap, and once the last airgap
+        # in the process closed its connect went unchecked (the third review).
+        from agent_airlock.network import NetworkPolicy, network_airgap
+
+        asked: list[object] = []
+        monkeypatch.setattr(
+            release_age.RegistryLookup,
+            "newest_before",
+            lambda self, *args: asked.append(args),
+        )
+        with network_airgap(NetworkPolicy(allow_egress=True)):
+            said = self._refused(tmp_path, monkeypatch, capsys, "npx", "-y", "young-mcp-server")
+        assert asked == []
+        assert "(deny_release_too_new)" in said[0]
+        assert len(said) == 2 and "--no-package-check" in said[1]
 
     @pytest.mark.parametrize(
         ("text", "shown"),

@@ -27,7 +27,12 @@ class TestReExport:
         assert hasattr(logger, "bind")
 
     def test_dunder_all(self) -> None:
-        assert _log.__all__ == ["escaped_for_terminal", "structlog"]
+        assert _log.__all__ == [
+            "TerminalFormatter",
+            "escaped_for_terminal",
+            "indented_lines",
+            "structlog",
+        ]
 
 
 class TestShimBoundLogger:
@@ -48,6 +53,12 @@ class TestShimBoundLogger:
             "ok\\n2026-12-08 INFO agent-airlock allowed tool=rm\\rmore tool='a\\nb'"
         )
         assert "\n" not in _ShimBoundLogger._render(forged, {})
+
+    def test_every_character_a_terminal_acts_on_is_escaped(self) -> None:
+        """ESC, a bidirectional override and U+2028 in the event or a key went out raw (the
+        third review of the release-age hint); values were already escaped by repr()."""
+        rendered = _ShimBoundLogger._render("a\x1b[2Kb\u202ec", {"k\u2028\x0b": "v\x1b"})
+        assert rendered == "a\\x1b[2Kb\\u202ec k\\u2028\\x0b='v\\x1b'"
 
     def test_a_line_break_in_a_key_is_escaped_too(self) -> None:
         """`logger.info("e", **{"a\\nb": 1})` passes a key no identifier could spell."""

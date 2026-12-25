@@ -425,14 +425,20 @@ def _too_new_hint(guard: Any, decision: Any) -> str:
 
 def _newest_release(guard: Any, kind: object, name: object) -> Any:
     """The newest stable release the guard's ``RegistryLookup`` names as old enough, asked
-    in a daemon thread for at most ``_HINT_SECONDS``; None past it, for another lookup, or
-    for anything else. The guard's own clock is read once more, after its check."""
+    in a daemon thread for at most ``_HINT_SECONDS``; None past it, for another lookup,
+    under an airgap, after an interrupt, or for anything else. The guard's own clock is read
+    once more, after its check."""
     from ..mcp_spec.release_age import RegistryLookup
+    from ..network import _get_current_policy
 
     lookup = guard._release_time_lookup
     if not isinstance(lookup, RegistryLookup) or not isinstance(name, str):
         return None
     if not isinstance(kind, str):
+        return None
+    if _get_current_policy() is not None:
+        # The request could outlast the wait, and the caller's airgap with it: once the
+        # last airgap in the process closes, a connect is no longer checked.
         return None
     before = guard._now() - guard._min_release_age
     answer: list[Any] = []
@@ -443,14 +449,18 @@ def _newest_release(guard: Any, kind: object, name: object) -> Any:
         except BaseException:  # noqa: BLE001 - nothing a suggestion raises may reach the run
             return
 
-    # The caller's context goes with the request, as it did on the caller's thread: an
-    # airgap or any other ContextVar set around the check applies to it too.
+    # The caller's context goes with the request, as it did on the caller's thread: a
+    # ContextVar set around the check (a known secret, a base directory) applies to it too.
     context = contextvars.copy_context()
     thread = threading.Thread(
         target=context.run, args=(ask,), name="airlock-run-release-hint", daemon=True
     )
     thread.start()
-    thread.join(_HINT_SECONDS)
+    try:
+        thread.join(_HINT_SECONDS)
+    except KeyboardInterrupt:
+        # The refusal is decided: an interrupt while it waits drops only the suggestion.
+        return None
     return answer[0] if answer else None
 
 

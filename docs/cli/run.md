@@ -87,10 +87,15 @@ airlock run: the server command is refused (deny_known_malicious_version): gate-
   line `airlock run` writes itself has its control and format characters escaped (`\x1b`,
   `\u202e`, a line break as `\x0a`), the refusal and the log lines the checks write
   (structured logging or the stdlib fallback) alike, so a packument or a server command
-  cannot add a line of its own to its output. The server's own stderr passes through as
-  the server writes it. A traceback in a log line keeps its line
-  breaks; the rest of each line is escaped. When the registry's `latest` tag is missing or
-  unreadable, no version is suggested: without it a release on another tag could be named.
+  cannot add a line of its own to its output. A traceback or a warning in a log line keeps
+  its line breaks, with each line escaped and indented by two spaces, so none starts at the
+  left margin where `airlock run:` lines start. The server's own stderr passes through as
+  the server writes it. The suggestion names an npm release only as `MAJOR.MINOR.PATCH`,
+  never one above the registry's `latest` tag, and none when that tag is missing,
+  unreadable or names no listed version: without it a release on another tag could be
+  named. None is asked for under a network airgap (an embedder's `network_airgap`), since
+  the request could outlast the airgap, and an interrupt during the wait drops only the
+  suggestion: the refusal still prints and the exit status is still 2.
 - A check that cannot run refuses the launch (`package_check_error`). A command that fetches
   nothing is checked by what it runs (next section).
 - Since 1.2.1 a server command the check cannot follow (a substitution in a shell line, a

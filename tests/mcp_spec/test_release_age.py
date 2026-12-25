@@ -764,6 +764,30 @@ class TestTheNewestReleaseOldEnough:
         body["dist-tags"] = {"next": "9.0.0"} | ({} if latest is None else {"latest": latest})
         assert self._newest("npm", "young-mcp", body, datetime(2026, 5, 1, tzinfo=UTC)) is None
 
+    def test_a_latest_that_names_no_listed_version_names_nothing(self) -> None:
+        # A `latest` absent from `versions` still set the ceiling, so a release on another
+        # tag below it (a `next` 1.5.0) was named (the third review).
+        body = _packument(
+            {"1.0.0": "2026-01-01T00:00:00Z", "1.5.0": "2026-02-01T00:00:00Z"}, latest="1.0.0"
+        )
+        body["dist-tags"] = {"latest": "9.9.9", "next": "1.5.0"}
+        assert self._newest("npm", "young-mcp", body, datetime(2026, 5, 1, tzinfo=UTC)) is None
+
+    @pytest.mark.parametrize("spelling", ["1.2.3.4", "1.5", "v1.5.0", "1.5.0+build.7", "01.5.0"])
+    def test_only_a_plain_npm_version_is_named(self, spelling: str) -> None:
+        # npm reads `pkg@1.5` as a range; a build part or a fourth number is no release a
+        # pin should name (the third review).
+        body = _packument(
+            {
+                "1.0.0": "2026-01-01T00:00:00Z",
+                spelling: "2026-02-01T00:00:00Z",
+                "9.0.0": "2026-04-30T00:00:00Z",
+            },
+            latest="9.0.0",
+        )
+        found = self._newest("npm", "young-mcp", body, datetime(2026, 3, 1, tzinfo=UTC))
+        assert found is not None and found.version == "1.0.0"
+
     def test_no_dist_tags_names_nothing(self) -> None:
         body = _packument({"1.0.0": "2026-01-01T00:00:00Z"}, latest="1.0.0")
         del body["dist-tags"]
@@ -784,11 +808,16 @@ class TestTheNewestReleaseOldEnough:
         "version", ["9.0.0\u001b[31m", " 9.0.0", "9.0.0\n", "v9.0.0;rm", "9" * 70, "latest"]
     )
     def test_a_version_it_could_not_print_safely_is_never_named(self, version: str) -> None:
+        # A listed, readable latest above both (too new to name), so only the screen keeps
+        # the bad spelling out.
         body = _packument(
-            {"1.0.0": "2026-01-01T00:00:00Z", version: "2026-02-01T00:00:00Z"}, latest="1.0.0"
+            {
+                "1.0.0": "2026-01-01T00:00:00Z",
+                version: "2026-02-01T00:00:00Z",
+                "99.0.0": "2026-06-01T00:00:00Z",
+            },
+            latest="99.0.0",
         )
-        # A readable latest above both, so only the screen keeps the bad spelling out.
-        body["dist-tags"]["latest"] = "99.0.0"
         found = self._newest("npm", "young-mcp", body, datetime(2026, 5, 1, tzinfo=UTC))
         assert found is not None and found.version == "1.0.0"
 

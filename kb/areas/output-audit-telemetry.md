@@ -262,14 +262,20 @@ the docs were corrected for that in 0.15.0.
 
 The library leaves logging configuration to the application; structlog prints to stdout
 by default. The stdlib shim escapes CR and LF in the whole line
-([why](../decisions/2026-12-08-log-shim-escapes-whole-line.md)). The doors configure
-structlog themselves (`doors/wire._console_processors`): `_escaped_fields` runs
-`_log.escaped_for_terminal` over the event, keys and string values before
-`ConsoleRenderer`, which quotes only a value holding a space, `=`, a quote or CR / LF and
-otherwise prints ESC, bidirectional overrides and U+2028 raw. A traceback keeps its line
-breaks. A processor name a door config uses must also exist on the shim's `processors` or
-`dev` namespace, or a bare install breaks. `_log.py` sits outside every area's path globs,
-so this page is its home.
+([why](../decisions/2026-12-08-log-shim-escapes-whole-line.md)), and then every other
+character `_log.escaped_for_terminal` escapes (ESC, bidirectional overrides, U+2028). The
+doors configure structlog themselves (`doors/wire._console_processors`): `_escaped_fields`
+escapes every key and every value as `ConsoleRenderer` would write it (`str()` for the
+event and logger names, `repr()` for a value that is no string, `<TypeName>` when that
+raises), since the renderer prints a string with no space, `=`, quote or line break as it
+is, ESC and U+2028 included (and structlog 24 prints every string as it is). A traceback
+keeps its line breaks, each line escaped and indented two spaces (`_log.indented_lines`).
+A record that goes through stdlib logging (the shim's, a warning in `hook.log`) gets
+`_log.TerminalFormatter`, on the file handler and on the stderr handler `logs_to_stderr`
+installs. `plain_traceback` is named only where structlog has it (21.2 and later). A
+processor name a door config uses must also exist on the shim's `processors` or `dev`
+namespace, or a bare install breaks. `_log.py` sits outside every area's path globs, so
+this page is its home.
 
 ## If you are changing this
 

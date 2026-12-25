@@ -334,14 +334,18 @@ preset, and
   for at most `_HINT_SECONDS` in a daemon thread, and only for the refusal `airlock run`
   prints; it reads the guard's clock once more, after the check. It is advice no check reads,
   never raises, is asked only of a `RegistryLookup`, names only a version
-  `_SHOWN_VERSION` spells, and names nothing for an npm package whose `latest` is missing or
-  unreadable (the ceiling). Its thread runs in the caller's `contextvars` context (the
-  airgap). `cli/run.py` `_printable` (`_log.escaped_for_terminal`) escapes every refusal at
-  the place it is made and every other line `fail` prints whole; only a package refusal's
-  own line breaks start lines. The doors' structlog config (`doors/wire._console_processors`)
-  escapes the event, keys and string values the same way before `ConsoleRenderer`, which
-  quotes only a value holding a space, `=`, a quote or CR / LF, so a guard's warning about a
-  packument's text cannot reach the terminal raw.
+  `_SHOWN_VERSION` spells (for npm only `_NPM_PLAIN_VERSION`, `MAJOR.MINOR.PATCH`), and
+  names nothing for an npm package whose `latest` is missing, unreadable or not a listed
+  version (the ceiling). Its thread runs in the caller's `contextvars` context, and it is
+  not asked under an airgap (`network._get_current_policy()`): past the wait the request
+  would outlive the caller's airgap. A `KeyboardInterrupt` during the join drops only the
+  suggestion. `cli/run.py` `_printable` (`_log.escaped_for_terminal`) escapes every refusal
+  at the place it is made and every other line `fail` prints whole; only a package
+  refusal's own line breaks start lines. The doors' structlog config
+  (`doors/wire._console_processors`) escapes every key and every value as the renderer
+  writes it (`str()` for the event and logger names, `repr()` for a value that is no
+  string) before `ConsoleRenderer`, and indents each traceback line, so a guard's warning
+  about a packument's text cannot reach the terminal raw.
 - **The malware lookup runs between the lists and the age check** (0.19.0, MAL-2026-21078).
   `evaluate` collects `_AgeQuery`s, then `_malware_decision` judges the version each resolves
   to (an unpinned spec through `RegistryLookup.release()`, the same `_Answers` entry the age
