@@ -191,7 +191,8 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
   to the worktree's `src` for tests and the badge script. `python -I` ignores `PYTHONPATH` and
   imports whatever the editable install points at, which may be another checkout.
 - Timing tests fail under `-n 8` or high load; re-run serially before suspecting the code.
-  A test that reads a clock and asserts `<` or `<=` carries `@pytest.mark.timing`: CI's `test`
+  A test that reads a clock and asserts `<` or `<=`, itself or through helpers however deep
+  (`_grows_linearly` reads it through `_best`), carries `@pytest.mark.timing`: CI's `test`
   job runs the rest with `-n auto` and these one at a time, still under coverage (a ceiling
   that widens under coverage is tight only for a local run), and
   `tests/test_timing_tests_marked.py` fails on one left unmarked (it reads the source).
@@ -205,7 +206,7 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
   and `docs/distribution/listing.json` state it together (`test_coverage_floor_is_consistent`).
 - A job pending for hours while the rest finished: read its `started_at` with `gh api` before
   calling it a stalled runner. #467's five-hour hang was the `_patch_lock` deadlock fixed in #536.
-  The `test` job has `timeout-minutes: 30` and `faulthandler_timeout` is 300.
+  The `test` job has `timeout-minutes: 40` and `faulthandler_timeout` is 300.
 - `caplog` does not see Airlock's log messages; record the module logger. macOS `/var` and `/tmp`
   are symlinks into `/private`: resolve temp paths in path tests. `filterwarnings` splits on `:`
   (use `.` in the regex). Compare ISO times parsed, not as strings.

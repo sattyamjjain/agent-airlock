@@ -49,9 +49,10 @@ pip install "agent-airlock[google-adk]"
 ```
 
 The extra pins `google-adk>=2.0,<3.0`. The adapter was introspected
-against **2.9.0** (published 2026-09-10) — see
-`SUPPORTED_GOOGLE_ADK_VERSIONS`. A different version emits a
-`UserWarning` at `wrap_agent` time and no hard failure.
+against **2.9.0** (published 2026-09-10), and its real-ADK tests pass on
+2.15.0, 2.16.1 and 2.17.1; `SUPPORTED_GOOGLE_ADK_VERSIONS` lists all four.
+A different version emits a `UserWarning` at `wrap_agent` time and no hard
+failure.
 
 ## Quickstart
 
@@ -221,7 +222,7 @@ a model that answers from a script): a valid call runs inside the
 invocation's run, a wrong-typed argument is refused, a ghost argument is
 dropped by ADK, and each invocation gets its own run budget. CI's
 `integrations` job runs both files against the newest `google-adk` the extra
-allows (2.16.1 on 2026-12-12) and fails on a skip.
+allows (2.17.1 on 2026-12-25) and fails on a skip.
 
 ## Primary sources
 

@@ -252,6 +252,7 @@ class TestTheShellReadingIsLinear:
     """Each shape grows linearly (decision 2026-11-07): ``http:\\\\a`` repeated read each
     authority to the word's end, and each colon part was spelled out one by one."""
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         ("make", "n"),
         [
@@ -902,6 +903,7 @@ class TestRequestItemsAreData:
         httpie, xh = module._HTTPIE_OPTIONS, module._XH_OPTIONS
         assert all(httpie[name] == xh[name] for name in httpie.keys() & xh.keys())
 
+    @pytest.mark.timing
     def test_many_items_are_read_in_linear_time(self) -> None:
         def run(n: int) -> None:
             items = " ".join(f"f{i}=a{i}@localhost h{i}:v q{i}==x" for i in range(n))
@@ -939,6 +941,7 @@ class TestCurlsRefererIsData:
     def test_a_host_outside_a_field_is_still_read(self, line: str) -> None:
         assert CLIENTS.decide(line).verdict == "deny"
 
+    @pytest.mark.timing
     def test_a_long_cluster_is_read_in_linear_time(self) -> None:
         def run(n: int) -> None:
             words = " ".join(f"-sSe'u{i}=x@localhost'" for i in range(n))
@@ -1124,6 +1127,7 @@ class TestAValueThatConnectsNowhere:
             else:
                 assert option[1] in scp._WGET_TABLE.values, option
 
+    @pytest.mark.timing
     def test_many_options_are_read_in_linear_time(self) -> None:
         def run(n: int) -> None:
             words = " ".join(f"-H 'h{i}=x@localhost' -sSb'c{i}=x@localhost'" for i in range(n))
@@ -1228,6 +1232,7 @@ class TestARequestOptionThatConnectsNowhere:
             for option in options:
                 assert scp._REQUEST_ITEM_CLIENTS[program][option] is True, (program, option)
 
+    @pytest.mark.timing
     def test_many_options_are_read_in_linear_time(self) -> None:
         def run(n: int) -> None:
             words = " ".join(f"-a 'a{i}=x@localhost' -vo'o{i}=x@localhost'" for i in range(n))
@@ -1524,6 +1529,7 @@ class TestAnEndpointValueThatRaises:
 
 
 class TestManyFileURLsInOneWord:
+    @pytest.mark.timing
     def test_the_reading_is_linear(self) -> None:
         policy = ShellCommandPolicy(allow=("curl *",), default="deny")
 
@@ -1533,6 +1539,7 @@ class TestManyFileURLsInOneWord:
         assert run(2000).verdict == "deny"
         _grows_linearly(run, 300)
 
+    @pytest.mark.timing
     @pytest.mark.parametrize("unit", ["file:?", "file://?/x"])
     def test_paths_cut_at_a_query_are_read_in_linear_time(self, unit: str) -> None:
         policy = ShellCommandPolicy(allow=("curl *",), default="deny")
