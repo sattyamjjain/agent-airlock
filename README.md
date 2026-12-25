@@ -351,7 +351,7 @@ Per-command pages: [`docs/cli/`](docs/cli/).
 Read [`AGENTS.md`](AGENTS.md) first, then [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ```bash
-pip install -e ".[dev]"
+pip install -e ".[dev,redis,mcp,crypto]"
 make test lint
 ```
 
