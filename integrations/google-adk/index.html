@@ -7793,9 +7793,10 @@ model cannot reach stop breaking it.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"agent-airlock[google-adk]"</span>
 </code></pre></div>
 <p>The extra pins <code>google-adk&gt;=2.0,&lt;3.0</code>. The adapter was introspected
-against <strong>2.9.0</strong> (published 2026-09-10) — see
-<code>SUPPORTED_GOOGLE_ADK_VERSIONS</code>. A different version emits a
-<code>UserWarning</code> at <code>wrap_agent</code> time and no hard failure.</p>
+against <strong>2.9.0</strong> (published 2026-09-10), and its real-ADK tests pass on
+2.15.0, 2.16.1 and 2.17.1; <code>SUPPORTED_GOOGLE_ADK_VERSIONS</code> lists all four.
+A different version emits a <code>UserWarning</code> at <code>wrap_agent</code> time and no hard
+failure.</p>
 <h2 id="quickstart">Quickstart<a class="headerlink" href="#quickstart" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">google.adk.agents</span><span class="w"> </span><span class="kn">import</span> <span class="n">Agent</span>
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.integrations.google_adk</span><span class="w"> </span><span class="kn">import</span> <span class="n">wrap_agent</span>
@@ -7983,7 +7984,7 @@ a model that answers from a script): a valid call runs inside the
 invocation's run, a wrong-typed argument is refused, a ghost argument is
 dropped by ADK, and each invocation gets its own run budget. CI's
 <code>integrations</code> job runs both files against the newest <code>google-adk</code> the extra
-allows (2.16.1 on 2026-12-12) and fails on a skip.</p>
+allows (2.17.1 on 2026-12-25) and fails on a skip.</p>
 <h2 id="primary-sources">Primary sources<a class="headerlink" href="#primary-sources" title="Permanent link">&para;</a></h2>
 <ul>
 <li><a href="https://google.github.io/adk-docs/">ADK documentation</a></li>
