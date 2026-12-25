@@ -363,8 +363,42 @@ def _decided(guards: list[tuple[Any, bool, str]], judge: Any, *, releases: bool)
         if shadowed:
             logger.warning("run_package_check_shadow", guard=name, refusal=reason)
             continue
-        refusals.append(reason)
+        refusals.append(reason + _too_new_hint(guard, decision))
     return refusals[0] if refusals else None
+
+
+def _too_new_hint(guard: Any, decision: Any) -> str:
+    """After a release-age refusal, the lines that say what to do instead: the
+    newest stable release old enough, when the guard's lookup can name one, and the flag
+    that skips the check. Advice only: the refusal stands, and nothing here can raise."""
+    from ..mcp_spec.oidc_publish_window_guard import OIDCPublishWindowVerdict, _span
+
+    if decision.verdict is not OIDCPublishWindowVerdict.DENY_RELEASE_TOO_NEW:
+        return ""
+    lines = []
+    with contextlib.suppress(Exception):
+        minimum = guard._min_release_age
+        now = guard._now()
+        kind, name = decision.matched_ecosystem, decision.matched_package
+        newest_before = getattr(guard._release_time_lookup, "newest_before", None)
+        found = (
+            newest_before(kind, name, now - minimum)
+            if callable(newest_before) and now is not None and isinstance(name, str)
+            else None
+        )
+        if found is not None:
+            pin = f"{name}=={found.version}" if kind == "pypi" else f"{name}@{found.version}"
+            stamp = found.published.strftime("%Y-%m-%dT%H:%M:%SZ")
+            lines.append(
+                f"the newest release older than {_span(minimum, compact=True)} is {pin} "
+                f"(published {stamp}): name it in the server command, and it is checked as usual"
+            )
+    lines.append(
+        "to run the newer release anyway, list the package in the guard's release_age_allow "
+        "(docs/cli/run.md), or pass --no-package-check, which skips every package check, "
+        "the malware lists and lookups included"
+    )
+    return "".join(f"\n{line}" for line in lines)
 
 
 def _checked_argv(args: argparse.Namespace, policy: Any) -> list[str]:
@@ -410,7 +444,8 @@ def main(argv: list[str] | None = None) -> int:
     logs_to_stderr()
 
     def fail(message: str) -> int:
-        print(f"airlock run: {message}", file=sys.stderr, flush=True)
+        for line in message.split("\n"):
+            print(f"airlock run: {line}", file=sys.stderr, flush=True)
         return 2
 
     if not args.policy:

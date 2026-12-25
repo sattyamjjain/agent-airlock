@@ -58,7 +58,21 @@ airlock run: the server command is refused (deny_known_malicious_version): gate-
 - It makes HTTPS requests to `registry.npmjs.org` or `pypi.org` and to `api.osv.dev`. With
   no route to them every package's age is unknown and the launch is refused.
 - A package published in the last seven days is refused: pin an older version, list the
-  package in the binding's `release_age_allow`, or pass `--no-package-check`.
+  package in the binding's `release_age_allow`, or pass `--no-package-check`. The refusal
+  names the newest stable release old enough (not a pre-release, not deprecated, not above
+  npm's `latest`, not yanked on PyPI) and the flag:
+
+  ```text
+  $ airlock run --policy policy.toml -- npx -y @modelcontextprotocol/server-filesystem ~/notes
+  airlock run: the server command is refused (deny_release_too_new): @modelcontextprotocol/server-filesystem (the version the registry installs by default) was published 2026-12-18T07:22:37Z, 6 d 20 h before this call; the policy requires 7 d
+  airlock run: the newest release older than 7 d is @modelcontextprotocol/server-filesystem@2.4.3 (published 2026-12-11T08:14:05Z): name it in the server command, and it is checked as usual
+  airlock run: to run the newer release anyway, list the package in the guard's release_age_allow (docs/cli/run.md), or pass --no-package-check, which skips every package check, the malware lists and lookups included
+  ```
+
+  The suggestion takes one more registry request, made only after the refusal, and is left
+  out when the registry cannot answer or the policy's guard uses a lookup of its own.
+  `--no-package-check` skips every package check, so pinning the named release is the way
+  that keeps them.
 - A check that cannot run refuses the launch (`package_check_error`). A command that fetches
   nothing is checked by what it runs (next section).
 - Since 1.2.1 a server command the check cannot follow (a substitution in a shell line, a

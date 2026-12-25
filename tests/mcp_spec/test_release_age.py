@@ -652,3 +652,163 @@ class TestRegistryReleaseTimeLookup:
     )
     def test_parse_release_time(self, text: Any, expected: datetime | None) -> None:
         assert parse_release_time(text) == expected
+
+
+FILESYSTEM = json.loads(
+    (
+        Path(__file__).resolve().parent.parent
+        / "fixtures"
+        / "release_age"
+        / "server_filesystem_packument_2026_12_25.json"
+    ).read_text(encoding="utf-8")
+)
+FS_NAME = "@modelcontextprotocol/server-filesystem"
+FS_URL = "https://registry.npmjs.org/@modelcontextprotocol%2fserver-filesystem"
+# When `airlock run` refused 2.5.0 on 2026-12-25 (6 d 20 h old, 7 d required).
+FS_REFUSED_AT = datetime(2026, 12, 25, 3, 42, 4, tzinfo=UTC)
+
+
+def _packument(times: dict[str, str], latest: str, **manifests: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "dist-tags": {"latest": latest},
+        "time": {"created": "2020-01-01T00:00:00Z", **times},
+        "versions": {v: {"version": v, **manifests.get(v, {})} for v in times},
+    }
+
+
+def _pypi_files(*files: tuple[str, bool]) -> list[dict[str, Any]]:
+    return [{"upload_time_iso_8601": when, "yanked": yanked} for when, yanked in files]
+
+
+class TestTheNewestReleaseOldEnough:
+    """What a release-age refusal names to pin instead: the highest stable release published
+    by the time the policy allows. A suggestion: no check reads it, and it never raises."""
+
+    def _newest(self, kind: str, name: str, body: Any, before: datetime) -> Any:
+        url = (
+            FS_URL
+            if name == FS_NAME
+            else (
+                f"https://registry.npmjs.org/{name}"
+                if kind == "npm"
+                else f"https://pypi.org/pypi/{name}/json"
+            )
+        )
+        opener, _ = _opener({url: body})
+        return registry_release_time_lookup(opener=opener).newest_before(kind, name, before)
+
+    def test_the_filesystem_server_refusal_names_2_4_3(self) -> None:
+        found = self._newest("npm", FS_NAME, FILESYSTEM, FS_REFUSED_AT - SEVEN_DAYS)
+        assert found is not None
+        assert found.version == "2.4.3"
+        assert found.published == parse_release_time(FILESYSTEM["time"]["2.4.3"])
+
+    def test_a_release_published_at_the_limit_counts(self) -> None:
+        exactly = parse_release_time(FILESYSTEM["time"]["2.5.0"])
+        assert exactly is not None
+        assert self._newest("npm", FS_NAME, FILESYSTEM, exactly).version == "2.5.0"
+        assert (
+            self._newest("npm", FS_NAME, FILESYSTEM, exactly - timedelta(milliseconds=1)).version
+            == "2.4.3"
+        )
+
+    def test_none_when_every_release_is_too_new(self) -> None:
+        assert self._newest("npm", FS_NAME, FILESYSTEM, datetime(2026, 1, 1, tzinfo=UTC)) is None
+
+    def test_the_guard_admits_what_it_names(self) -> None:
+        opener, _ = _opener({FS_URL: FILESYSTEM})
+        lookup = registry_release_time_lookup(opener=opener)
+        found = lookup.newest_before("npm", FS_NAME, FS_REFUSED_AT - SEVEN_DAYS)
+        assert found is not None
+        guard = _guard(FS_REFUSED_AT, lookup=lookup)
+        assert guard.evaluate({"package": FS_NAME}).verdict == V.DENY_RELEASE_TOO_NEW
+        assert guard.evaluate({"package": f"{FS_NAME}@{found.version}"}).allowed
+
+    def test_npm_skips_pre_releases_deprecated_versions_and_any_above_latest(self) -> None:
+        body = _packument(
+            {
+                "1.0.0": "2026-01-01T00:00:00Z",
+                "1.1.0": "2026-02-01T00:00:00Z",
+                "1.2.0-beta.1": "2026-03-01T00:00:00Z",
+                "1.1.5": "2026-03-02T00:00:00Z",
+                "3.0.0": "2026-03-03T00:00:00Z",
+                "2.0.0": "2026-06-01T00:00:00Z",
+            },
+            latest="2.0.0",
+            **{"1.1.5": {"deprecated": "broken"}},
+        )
+        found = self._newest("npm", "young-mcp", body, datetime(2026, 5, 1, tzinfo=UTC))
+        assert found is not None and found.version == "1.1.0"
+
+    @pytest.mark.parametrize(
+        "version", ["9.0.0\u001b[31m", " 9.0.0", "9.0.0\n", "v9.0.0;rm", "9" * 70, "latest"]
+    )
+    def test_a_version_it_could_not_print_safely_is_never_named(self, version: str) -> None:
+        body = _packument(
+            {"1.0.0": "2026-01-01T00:00:00Z", version: "2026-02-01T00:00:00Z"}, latest="1.0.0"
+        )
+        body["dist-tags"]["latest"] = version
+        found = self._newest("npm", "young-mcp", body, datetime(2026, 5, 1, tzinfo=UTC))
+        assert found is not None and found.version == "1.0.0"
+
+    def test_a_version_with_no_readable_time_is_skipped(self) -> None:
+        body = _packument({"1.0.0": "2026-01-01T00:00:00Z", "1.5.0": "not a time"}, latest="1.5.0")
+        found = self._newest("npm", "young-mcp", body, datetime(2026, 5, 1, tzinfo=UTC))
+        assert found is not None and found.version == "1.0.0"
+
+    def test_pypi_skips_pre_dev_and_yanked_releases(self) -> None:
+        body = {
+            "releases": {
+                "1.0": _pypi_files(("2026-01-01T00:00:00Z", False)),
+                "1.0.post1": _pypi_files(("2026-01-05T00:00:00Z", False)),
+                "1.1rc1": _pypi_files(("2026-02-01T00:00:00Z", False)),
+                "1.1.dev3": _pypi_files(("2026-02-02T00:00:00Z", False)),
+                "1.0.post2.dev1": _pypi_files(("2026-02-02T00:00:00Z", False)),
+                "1.2": _pypi_files(("2026-02-03T00:00:00Z", True)),
+                "2.0": _pypi_files(("2026-06-01T00:00:00Z", False)),
+                "0.9": [],
+            }
+        }
+        found = self._newest("pypi", "young-py", body, datetime(2026, 5, 1, tzinfo=UTC))
+        assert found is not None and found.version == "1.0.post1"
+
+    def test_pypi_reads_the_first_file_not_yanked(self) -> None:
+        body = {
+            "releases": {
+                "1.0": _pypi_files(("2026-01-01T00:00:00Z", False)),
+                "1.3": _pypi_files(("2026-02-01T00:00:00Z", True), ("2026-04-20T00:00:00Z", False)),
+            }
+        }
+        before = datetime(2026, 4, 1, tzinfo=UTC)
+        assert self._newest("pypi", "young-py", body, before).version == "1.0"
+        later = datetime(2026, 4, 21, tzinfo=UTC)
+        assert self._newest("pypi", "young-py", body, later).version == "1.3"
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            urllib.error.URLError("down"),
+            TimeoutError(),
+            None,  # a 404
+            ["not", "an", "object"],
+            {"time": "no map", "versions": {}},
+            {"time": {}, "versions": []},
+        ],
+    )
+    def test_an_answer_it_cannot_read_names_nothing_and_raises_nothing(self, answer: Any) -> None:
+        assert self._newest("npm", "young-mcp", answer, datetime(2026, 5, 1, tzinfo=UTC)) is None
+        assert self._newest("pypi", "young-py", answer, datetime(2026, 5, 1, tzinfo=UTC)) is None
+
+    def test_a_name_it_would_not_ask_about_is_never_requested(self) -> None:
+        opener, seen = _opener({})
+        lookup = registry_release_time_lookup(opener=opener)
+        before = datetime(2026, 5, 1, tzinfo=UTC)
+        for name in ("../../-/whoami", "a?b", ""):
+            assert lookup.newest_before("npm", name, before) is None
+            assert lookup.newest_before("pypi", name, before) is None
+        assert lookup.newest_before("cargo", "serde", before) is None
+        assert seen == []
+
+    def test_a_bad_limit_names_nothing_and_raises_nothing(self) -> None:
+        body = _packument({"1.0.0": "2026-01-01T00:00:00Z"}, latest="1.0.0")
+        assert self._newest("npm", "young-mcp", body, "not a time") is None  # type: ignore[arg-type]

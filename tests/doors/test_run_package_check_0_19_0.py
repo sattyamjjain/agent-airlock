@@ -16,7 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -285,3 +285,154 @@ class TestEveryBoundGuardDecides:
         assert run_cli._package_refusal(args, policy, run_cli._server_command(args)) is None
         partial = [f for e, f in seen if e == "run_package_check_partial"]
         assert partial and partial[0]["malware_lookup"] is False
+
+
+def _days_ago(days: float) -> str:
+    return (datetime.now(UTC) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+class TestATooNewReleaseSaysWhatToDo:
+    """A release-age refusal names the newest stable release old enough to pin, and the flag
+    that skips the check. ``@modelcontextprotocol/server-filesystem`` 2.5.0 was refused on
+    2026-12-25 at 6 d 20 h old with only "the policy requires 7 d" to go on.
+
+    The registry is a real ``RegistryLookup`` over a stub opener whose times are relative to
+    now, so the test does not age; OSV answers that it lists nothing.
+    """
+
+    NPM = "https://registry.npmjs.org/young-mcp-server"
+    PYPI = "https://pypi.org/pypi/young-py-server/json"
+
+    @pytest.fixture(autouse=True)
+    def registry(self, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+        versions = {
+            "1.0.0": 30,
+            "1.1.0": 10,
+            "1.2.0-beta.1": 9,
+            "1.1.5": 8,
+            "2.0.0": 1,
+        }
+        npm = {
+            "dist-tags": {"latest": "2.0.0"},
+            "time": {v: _days_ago(d) for v, d in versions.items()},
+            "versions": {
+                v: {"name": "young-mcp-server", "version": v}
+                | ({"deprecated": "broken"} if v == "1.1.5" else {})
+                for v in versions
+            },
+        }
+        pypi_files = {
+            "1.4.0": [{"upload_time_iso_8601": _days_ago(12), "yanked": False}],
+            "1.5.0rc1": [{"upload_time_iso_8601": _days_ago(11), "yanked": False}],
+            "1.5.0": [{"upload_time_iso_8601": _days_ago(2), "yanked": False}],
+        }
+        bodies = {
+            self.NPM: npm,
+            self.PYPI: {
+                "info": {"version": "1.5.0"},
+                "urls": pypi_files["1.5.0"],
+                "releases": pypi_files,
+            },
+        }
+        seen: list[str] = []
+
+        def opener(url: str, timeout: float) -> bytes:
+            seen.append(url)
+            return json.dumps(bodies[url]).encode()
+
+        monkeypatch.setattr(
+            release_age,
+            "registry_release_time_lookup",
+            lambda **kwargs: release_age.RegistryLookup(opener, 3.0),
+        )
+        monkeypatch.setattr(
+            malware_lookup,
+            "osv_malware_lookup",
+            lambda **kwargs: _REAL_OSV(opener=lambda url, body, timeout: b"{}"),
+        )
+        return seen
+
+    def _refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any, *command: str
+    ) -> list[str]:
+        started: list[Any] = []
+        monkeypatch.setattr(run_cli.subprocess, "Popen", lambda *a, **k: started.append(a))
+        assert _run(tmp_path, monkeypatch, "--", *command) == 2
+        assert started == []
+        lines = capsys.readouterr().err.splitlines()
+        said = [line for line in lines if line.startswith("airlock run: ")]
+        assert said, lines
+        return said
+
+    def test_it_names_the_newest_release_old_enough_and_the_flag(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+    ) -> None:
+        said = self._refused(tmp_path, monkeypatch, capsys, "npx", "-y", "young-mcp-server")
+        assert said[0].startswith(
+            "airlock run: the server command is refused (deny_release_too_new): young-mcp-server"
+        )
+        assert said[0].endswith("the policy requires 7 d")
+        assert "is young-mcp-server@1.1.0 (published " in said[1]
+        assert said[1].endswith("name it in the server command, and it is checked as usual")
+        assert "release_age_allow" in said[2] and "--no-package-check" in said[2]
+        assert len(said) == 3
+
+    def test_an_exact_young_version_gets_the_same_advice(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+    ) -> None:
+        said = self._refused(tmp_path, monkeypatch, capsys, "npx", "-y", "young-mcp-server@2.0.0")
+        assert "young-mcp-server@1.1.0" in said[1]
+
+    def test_a_pypi_launch_is_pinned_with_double_equals(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+    ) -> None:
+        said = self._refused(tmp_path, monkeypatch, capsys, "uvx", "young-py-server")
+        assert "(deny_release_too_new)" in said[0]
+        assert "is young-py-server==1.4.0 (published " in said[1]
+
+    def test_the_named_release_starts_once_pinned(self, tmp_path: Path) -> None:
+        args = _args("--", "npx", "-y", "young-mcp-server@1.1.0")
+        assert run_cli._package_refusal(args, None, run_cli._server_command(args)) is None
+
+    def test_a_lookup_that_cannot_name_one_still_names_the_flag(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+    ) -> None:
+        class _NoSuggestion(_StubRegistry):
+            RELEASES = {
+                ("npm", "young-mcp-server"): RegistryRelease(
+                    "2.0.0", datetime.now(UTC) - timedelta(days=1)
+                )
+            }
+
+        monkeypatch.setattr(
+            release_age, "registry_release_time_lookup", lambda **kwargs: _NoSuggestion()
+        )
+        said = self._refused(tmp_path, monkeypatch, capsys, "npx", "-y", "young-mcp-server")
+        assert "(deny_release_too_new)" in said[0]
+        assert "--no-package-check" in said[1] and len(said) == 2
+
+    def test_a_suggestion_that_raises_leaves_the_refusal_as_it_was(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+    ) -> None:
+        def broken(self: Any, *args: Any) -> Any:
+            raise RuntimeError("no")
+
+        monkeypatch.setattr(release_age.RegistryLookup, "newest_before", broken)
+        said = self._refused(tmp_path, monkeypatch, capsys, "npx", "-y", "young-mcp-server")
+        assert "(deny_release_too_new)" in said[0]
+        assert "--no-package-check" in said[1] and len(said) == 2
+
+    def test_another_refusal_carries_no_advice(self) -> None:
+        args = _args("--", "npx", "-y", "gate-local-mcp@1.19.2")
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setattr(
+                release_age, "registry_release_time_lookup", lambda **kwargs: _StubRegistry()
+            )
+            patched.setattr(
+                malware_lookup,
+                "osv_malware_lookup",
+                lambda **kwargs: _REAL_OSV(opener=_recorded_osv),
+            )
+            refusal = run_cli._package_refusal(args, None, run_cli._server_command(args))
+        assert refusal is not None and "MAL-2026-21078" in refusal
+        assert "\n" not in refusal and "--no-package-check" not in refusal

@@ -329,7 +329,10 @@ preset, and
   1.1.0: vite's packument was 39 MB) in `RegistryLookup._read`, and an answer over it is
   `ReleaseTimeUnavailableError` with reason `DOCUMENT_TOO_LARGE`; the guard carries a
   lookup's reason into the unknown-age detail and the notes (`_unread_reason`, cut to
-  `_REASON_CHARS`).
+  `_REASON_CHARS`). `RegistryLookup.newest_before` (the version a `deny_release_too_new` refusal of
+  `airlock run` names to pin, `cli/run.py` `_too_new_hint`) asks once more after the refusal;
+  it is advice no check reads, never raises, and names only a version `_SHOWN_VERSION` spells,
+  so a mirror cannot print a control sequence.
 - **The malware lookup runs between the lists and the age check** (0.19.0, MAL-2026-21078).
   `evaluate` collects `_AgeQuery`s, then `_malware_decision` judges the version each resolves
   to (an unpinned spec through `RegistryLookup.release()`, the same `_Answers` entry the age
