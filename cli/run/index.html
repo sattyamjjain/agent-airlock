@@ -7729,10 +7729,42 @@ dependency from one, refused. Since 0.19.3 the same OSV answer's other advisorie
 <li>It makes HTTPS requests to <code>registry.npmjs.org</code> or <code>pypi.org</code> and to <code>api.osv.dev</code>. With
   no route to them every package's age is unknown and the launch is refused.</li>
 <li>A package published in the last seven days is refused: pin an older version, list the
-  package in the binding's <code>release_age_allow</code>, or pass <code>--no-package-check</code>.</li>
-<li>A check that cannot run refuses the launch (<code>package_check_error</code>). A command that fetches
-  nothing is checked by what it runs (next section).</li>
-<li>Since 1.2.1 a server command the check cannot follow (a substitution in a shell line, a
+  package in a binding's <code>release_age_allow</code>, or pass <code>--no-package-check</code>. The refusal
+  names the newest stable release old enough (not a pre-release, not deprecated, not above
+  npm's <code>latest</code>, not yanked on PyPI) and both ways to run the newer one:</li>
+</ul>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>$ airlock run --policy policy.toml -- npx -y @modelcontextprotocol/server-filesystem ~/notes
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>airlock run: the server command is refused (deny_release_too_new): @modelcontextprotocol/server-filesystem (the version the registry installs by default) was published 2026-12-18T07:22:37Z, 6 d 20 h before this call; the policy requires 7 d
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>airlock run: the newest release older than 7 d is @modelcontextprotocol/server-filesystem@2.4.3 (published 2026-12-11T08:14:05Z): pin that version in the server command, and it is checked as usual
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>airlock run: to run the newer release anyway, list the package in the release_age_allow of a guard the policy binds (https://sattyamjjain.github.io/agent-airlock/cli/run/), or pass --no-package-check, which skips every package check, the malware lists and lookups included
+</code></pre></div>
+<p>The suggestion takes one more registry request, made only after the refusal and given 5 s;
+  it is left out when the registry cannot answer in that time, or when the guard's lookup is
+  not the registry lookup the preset builds. A PyPI release is named as <code>name version</code>,
+  since uvx pins with <code>name@version</code> and pipx with <code>name==version</code>. The version is the
+  newest old enough of all the package's releases, whatever version the command asked for.
+  <code>--no-package-check</code> skips every package check, so pinning the named release is the way
+  that keeps them. To exempt one package, bind the guard with its registry:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="k">[[guards]]</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="n">preset</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"npm_oidc_publish_window_guard_defaults"</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="n">args</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">installs_from</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"npm"</span><span class="p">,</span><span class="w"> </span><span class="n">release_age_allow</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"@modelcontextprotocol/server-filesystem"</span><span class="p">]</span><span class="w"> </span><span class="p">}</span>
+</code></pre></div>
+<p>A binding without <code>installs_from</code> builds no guard, and the policy file is refused. Every
+  line <code>airlock run</code> writes itself has its control and format characters escaped (<code>\x1b</code>,
+  <code>\u202e</code>, a line break as <code>\x0a</code>), the refusal and the log lines the checks write
+  (structured logging or the stdlib fallback) alike, so a packument or a server command
+  cannot add a line of its own to its output. A traceback or a warning in a log line keeps
+  its line breaks, with each line escaped and indented by two spaces, so none starts at the
+  left margin where <code>airlock run:</code> lines start. The server's own stderr passes through as
+  the server writes it. The suggestion names an npm release only as <code>MAJOR.MINOR.PATCH</code>,
+  never one above the registry's <code>latest</code> tag, and none when that tag is missing,
+  unreadable or names no listed version: without it a release on another tag could be
+  named. None is asked for under a network airgap (an embedder's <code>network_airgap</code>), since
+  the request could outlast the airgap, and an interrupt during the wait drops only the
+  suggestion: the refusal still prints and the exit status is still 2.
+- A check that cannot run refuses the launch (<code>package_check_error</code>). A command that fetches
+  nothing is checked by what it runs (next section).
+- Since 1.2.1 a server command the check cannot follow (a substitution in a shell line, a
   shell fed its commands from a pipe, an option a wrapper does not know) is refused after
   what it can read passes (<code>package_check_error</code>, "the check cannot follow what it runs"):
   until then it was read as one argv, so <code>sh -c 'npx pkg@1 $(x)'</code> fetched a package nobody
@@ -7746,8 +7778,7 @@ dependency from one, refused. Since 0.19.3 the same OSV answer's other advisorie
   there (<code>LD_PRELOAD</code>, <code>NODE_OPTIONS</code>), or such an assignment anywhere else (<code>time env
   PATH=...</code>, inside a shell line or <code>watch</code>), refuses the launch, and so does a program
   <code>xargs</code> or <code>find</code> names from its input (<code>xargs -a names.txt -I{} {} serve</code>). Behind a wrapper it does not know (<code>time</code>, <code>xargs</code>), the
-  installed-command check still walks an <code>env</code>, <code>sudo</code>, <code>nice</code> or <code>timeout</code> it finds.</li>
-</ul>
+  installed-command check still walks an <code>env</code>, <code>sudo</code>, <code>nice</code> or <code>timeout</code> it finds.</p>
 <h2 id="installed-commands">Installed commands<a class="headerlink" href="#installed-commands" title="Permanent link">&para;</a></h2>
 <p>Since 0.19.3 a command that fetches nothing is checked by the installed package it runs.
 <code>zotero-mcp-server</code> 0.18.1 was a compromised PyPI release whose payload ran on <code>zotero-mcp
@@ -7768,8 +7799,8 @@ the <code>package.json</code> of every package from the outermost <code>node_mod
 owner it finds is judged, and the launch is refused if any is refused; when a distribution's
 metadata names it differently from its folder, both names are judged. It reads files only:
 it imports nothing, starts nothing and asks no registry.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>$ airlock run --policy policy.toml --allow-binary zotero-mcp -- zotero-mcp serve
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>airlock run: the server command is refused (deny_known_malicious_version): zotero-mcp-server==0.18.1 (installed at /home/me/.local/share/pipx/venvs/zotero-mcp-server/bin/zotero-mcp) is listed as malware (MAL-2026-21771)
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>$ airlock run --policy policy.toml --allow-binary zotero-mcp -- zotero-mcp serve
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>airlock run: the server command is refused (deny_known_malicious_version): zotero-mcp-server==0.18.1 (installed at /home/me/.local/share/pipx/venvs/zotero-mcp-server/bin/zotero-mcp) is listed as malware (MAL-2026-21771)
 </code></pre></div>
 <ul>
 <li>The version is checked against the same malware lists and OSV malware lookup as a fetched
