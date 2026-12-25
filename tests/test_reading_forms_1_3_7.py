@@ -461,6 +461,7 @@ class TestRootedComponents:
         error = _refused(SafePathValidator(), "/".join(["a"] * 257))
         assert str(error) == "Path has more than 256 components"
 
+    @pytest.mark.timing
     def test_a_rooted_path_is_read_in_linear_time(self, tmp_path: Path) -> None:
         root = tmp_path.resolve()
         validator = SafePathValidator(root_dir=root, deny_patterns=[])
@@ -635,6 +636,7 @@ class TestShellReadsEscapedBytesAsBytes:
         assert _ansi_c_text("a\\0\\xc5", raw=True) == "a"
         assert _ansi_c_text("\\xff\\x41", raw=True) == "\udcffA"
 
+    @pytest.mark.timing
     def test_escaped_bytes_are_read_in_linear_time(self) -> None:
         policy = ShellCommandPolicy(default="allow")
         _linear(lambda n: "cat $'" + "\\xc5\\xbf" * n + "'", policy.decide, 1500)
@@ -1099,6 +1101,7 @@ class TestUnreadableInputComesFirst:
 
 
 class TestSqlReadingTime:
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         ("key", "make"),
         [
@@ -1350,6 +1353,7 @@ class TestInputThatRaisesIsRefused:
 
 
 class TestConditionReadingTime:
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         ("make", "check"),
         [
@@ -1548,6 +1552,7 @@ class TestLinearReadingsMatchTheRegex:
 
 
 class TestBridgeReadingTime:
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         "unit",
         [
@@ -1576,6 +1581,7 @@ class TestBridgeReadingTime:
             4000,
         )
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         ("unit", "tail"),
         [
@@ -1788,6 +1794,7 @@ class TestBridgeInputThatCannotBeRead:
 
 
 class TestWideReadingTime:
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         "unit",
         [
@@ -1822,6 +1829,7 @@ class TestWideReadingTime:
             4000,
         )
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         "make",
         [
@@ -2185,12 +2193,14 @@ class TestValidatePathPastTheResolutionLimit:
 
 
 class TestKernelPrefixReadingTime:
+    @pytest.mark.timing
     @pytest.mark.parametrize("unit", ["/.nofollow", "/.resolve/1", "//./.nofollow", "/.resolve/"])
     def test_four_times_the_prefixes_is_about_four_times_the_work(self, unit: str) -> None:
         from agent_airlock.filesystem import _unaliased
 
         _linear(lambda n: unit * (n // len(unit)) + "x/etc/passwd", _unaliased, 20000)
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         "make",
         [
@@ -2445,6 +2455,7 @@ class TestPythonLiteralsReadWhereverALiteralIs:
     def test_other_literals_pass(self, code: str) -> None:
         assert BRIDGE.evaluate({"code": code}).allowed is True
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         ("make", "unit"),
         [
@@ -2517,6 +2528,7 @@ class TestPrintedOctalEscapes:
         decision = shell.evaluate({"command": line})
         assert decision is None or decision.verdict == "allow"
 
+    @pytest.mark.timing
     def test_reading_time(self) -> None:
         shell = ShellCommandPolicy(default="allow")
         _linear(

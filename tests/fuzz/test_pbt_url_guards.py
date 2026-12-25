@@ -548,11 +548,13 @@ SHAPES: dict[str, Callable[[int], str]] = {
 
 
 class TestLinearTime:
+    @pytest.mark.timing
     @pytest.mark.parametrize("shape", sorted(SHAPES))
     def test_worst_shapes_stay_linear(self, shape: str) -> None:
         for run in RUNNERS:
             assert_linear(run, SHAPES[shape])
 
+    @pytest.mark.timing
     @settings(max_examples=3)
     @given(unit=st.text(min_size=1, max_size=3))
     def test_a_drawn_unit_repeated_stays_linear(self, unit: str) -> None:
