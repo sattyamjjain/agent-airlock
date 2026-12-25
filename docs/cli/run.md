@@ -58,7 +58,44 @@ airlock run: the server command is refused (deny_known_malicious_version): gate-
 - It makes HTTPS requests to `registry.npmjs.org` or `pypi.org` and to `api.osv.dev`. With
   no route to them every package's age is unknown and the launch is refused.
 - A package published in the last seven days is refused: pin an older version, list the
-  package in the binding's `release_age_allow`, or pass `--no-package-check`.
+  package in a binding's `release_age_allow`, or pass `--no-package-check`. The refusal
+  names the newest stable release old enough (not a pre-release, not deprecated, not above
+  npm's `latest`, not yanked on PyPI) and both ways to run the newer one:
+
+  ```text
+  $ airlock run --policy policy.toml -- npx -y @modelcontextprotocol/server-filesystem ~/notes
+  airlock run: the server command is refused (deny_release_too_new): @modelcontextprotocol/server-filesystem (the version the registry installs by default) was published 2026-12-18T07:22:37Z, 6 d 20 h before this call; the policy requires 7 d
+  airlock run: the newest release older than 7 d is @modelcontextprotocol/server-filesystem@2.4.3 (published 2026-12-11T08:14:05Z): pin that version in the server command, and it is checked as usual
+  airlock run: to run the newer release anyway, list the package in the release_age_allow of a guard the policy binds (https://sattyamjjain.github.io/agent-airlock/cli/run/), or pass --no-package-check, which skips every package check, the malware lists and lookups included
+  ```
+
+  The suggestion takes one more registry request, made only after the refusal and given 5 s;
+  it is left out when the registry cannot answer in that time, or when the guard's lookup is
+  not the registry lookup the preset builds. A PyPI release is named as `name version`,
+  since uvx pins with `name@version` and pipx with `name==version`. The version is the
+  newest old enough of all the package's releases, whatever version the command asked for.
+  `--no-package-check` skips every package check, so pinning the named release is the way
+  that keeps them. To exempt one package, bind the guard with its registry:
+
+  ```toml
+  [[guards]]
+  preset = "npm_oidc_publish_window_guard_defaults"
+  args = { installs_from = "npm", release_age_allow = ["@modelcontextprotocol/server-filesystem"] }
+  ```
+
+  A binding without `installs_from` builds no guard, and the policy file is refused. Every
+  line `airlock run` writes itself has its control and format characters escaped (`\x1b`,
+  `\u202e`, a line break as `\x0a`), the refusal and the log lines the checks write
+  (structured logging or the stdlib fallback) alike, so a packument or a server command
+  cannot add a line of its own to its output. A traceback or a warning in a log line keeps
+  its line breaks, with each line escaped and indented by two spaces, so none starts at the
+  left margin where `airlock run:` lines start. The server's own stderr passes through as
+  the server writes it. The suggestion names an npm release only as `MAJOR.MINOR.PATCH`,
+  never one above the registry's `latest` tag, and none when that tag is missing,
+  unreadable or names no listed version: without it a release on another tag could be
+  named. None is asked for under a network airgap (an embedder's `network_airgap`), since
+  the request could outlast the airgap, and an interrupt during the wait drops only the
+  suggestion: the refusal still prints and the exit status is still 2.
 - A check that cannot run refuses the launch (`package_check_error`). A command that fetches
   nothing is checked by what it runs (next section).
 - Since 1.2.1 a server command the check cannot follow (a substitution in a shell line, a

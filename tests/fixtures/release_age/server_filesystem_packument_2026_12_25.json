@@ -1,0 +1,38 @@
+{
+  "_recorded": "GET https://registry.npmjs.org/@modelcontextprotocol%2fserver-filesystem at 2026-12-25T03:41Z, cut to the five newest versions: their time entries and each manifest's name and version",
+  "name": "@modelcontextprotocol/server-filesystem",
+  "dist-tags": {
+    "latest": "2.5.0"
+  },
+  "time": {
+    "created": "2024-11-21T19:14:54.330Z",
+    "modified": "2026-12-18T07:22:38.097Z",
+    "2.5.0": "2026-12-18T07:22:37.743Z",
+    "2.4.3": "2026-12-11T08:14:05.823Z",
+    "2.4.2": "2026-12-05T09:12:24.385Z",
+    "2.4.1": "2026-11-27T09:55:29.240Z",
+    "2.4.0": "2026-11-18T09:19:39.880Z"
+  },
+  "versions": {
+    "2.5.0": {
+      "name": "@modelcontextprotocol/server-filesystem",
+      "version": "2.5.0"
+    },
+    "2.4.3": {
+      "name": "@modelcontextprotocol/server-filesystem",
+      "version": "2.4.3"
+    },
+    "2.4.2": {
+      "name": "@modelcontextprotocol/server-filesystem",
+      "version": "2.4.2"
+    },
+    "2.4.1": {
+      "name": "@modelcontextprotocol/server-filesystem",
+      "version": "2.4.1"
+    },
+    "2.4.0": {
+      "name": "@modelcontextprotocol/server-filesystem",
+      "version": "2.4.0"
+    }
+  }
+}

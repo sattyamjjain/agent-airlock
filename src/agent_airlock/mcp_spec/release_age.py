@@ -277,13 +277,17 @@ def _npm_listed_sources(document: dict[str, Any]) -> tuple[tuple[str, str, str],
     return tuple((version, name, spec) for (name, spec), version in found.items())
 
 
+def _npm_url(name: str) -> str:
+    """The packument URL of a checked npm name (``/`` in a scoped name escaped as ``%2f``)."""
+    return _NPM_REGISTRY + quote(name, safe="@").replace("%2F", "%2f")
+
+
 def _npm_release(
     fetch: RegistryOpener, timeout: float, name: str, version: str | None
 ) -> RegistryRelease | None:
     if not _NPM_NAME.fullmatch(name):
         return None
-    url = _NPM_REGISTRY + quote(name, safe="@").replace("%2F", "%2f")
-    document = _document(fetch(url, timeout))
+    document = _document(fetch(_npm_url(name), timeout))
     times = document.get("time")
     if not isinstance(times, dict):
         raise ValueError("package document has no time map")
@@ -331,6 +335,109 @@ def _pypi_release(
         if not isinstance(version, str) or not version:
             raise ValueError("release document names no version")
     return RegistryRelease(version, min(found))
+
+
+#: A version a refusal may print as a suggestion: the characters semver and PEP 440
+#: spell versions with, so a registry or mirror cannot put a control sequence on a terminal.
+_SHOWN_VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+!_-]{0,63}", re.ASCII)
+
+
+#: The npm versions a suggestion may name: ``MAJOR.MINOR.PATCH`` alone. npm reads
+#: ``pkg@1.5`` as a range, and a build or a fourth part is no version it publishes.
+_NPM_PLAIN_VERSION = re.compile(r"(?:0|[1-9][0-9]{0,15})(?:\.(?:0|[1-9][0-9]{0,15})){2}", re.ASCII)
+
+
+def _stable_key(version: object, kind: str) -> tuple[Any, ...] | None:
+    """The sort key of a stable release, one with no pre-release or dev part, or None."""
+    if not isinstance(version, str) or not _SHOWN_VERSION.fullmatch(version):
+        return None
+    # Imported here: the guard module imports both, and this keeps the two leaves apart.
+    from .malware_lookup import _version_key
+
+    key = _version_key(version, kind)
+    if key is None:
+        return None
+    if kind == "npm":
+        return key if key[1] == (1,) else None
+    # PEP 440: (epoch, release, pre, post, dev); (2,) is no pre-release, (1,) no dev part.
+    return key if key[2] == (2,) and key[4] == (1,) else None
+
+
+def _latest_key(latest: object) -> tuple[Any, ...] | None:
+    """The sort key of npm's ``latest``, a pre-release included, or None when unreadable."""
+    if not isinstance(latest, str) or not _SHOWN_VERSION.fullmatch(latest):
+        return None
+    from .malware_lookup import _version_key
+
+    return _version_key(latest, "npm")
+
+
+def _npm_newest_before(
+    fetch: RegistryOpener, timeout: float, name: str, before: datetime
+) -> RegistryRelease | None:
+    """The highest stable npm release, spelled ``MAJOR.MINOR.PATCH``, published by
+    ``before``: not deprecated, and not above ``dist-tags.latest``, a pre-release ``latest``
+    included (a higher one is on another tag, not what a bare name installs). None when
+    ``latest`` is missing, unreadable or names no listed version: with no ceiling, a version
+    on another tag could be named."""
+    if not _NPM_NAME.fullmatch(name):
+        return None
+    document = _document(fetch(_npm_url(name), timeout))
+    times, versions, tags = (
+        document.get("time"),
+        document.get("versions"),
+        document.get("dist-tags"),
+    )
+    if not isinstance(times, dict) or not isinstance(versions, dict):
+        return None
+    latest = tags.get("latest") if isinstance(tags, dict) else None
+    ceiling = _latest_key(latest)
+    if ceiling is None or latest not in versions:
+        return None
+    best: tuple[tuple[Any, ...], str, datetime] | None = None
+    for version, manifest in versions.items():
+        if not isinstance(manifest, dict) or manifest.get("deprecated"):
+            continue
+        plain = isinstance(version, str) and _NPM_PLAIN_VERSION.fullmatch(version)
+        key = _stable_key(version, "npm") if plain else None
+        published = parse_release_time(times.get(version))
+        if key is None or published is None or published > before:
+            continue
+        if key > ceiling:
+            continue
+        if best is None or key > best[0]:
+            best = (key, version, published)
+    return None if best is None else RegistryRelease(best[1], best[2])
+
+
+def _pypi_newest_before(
+    fetch: RegistryOpener, timeout: float, name: str, before: datetime
+) -> RegistryRelease | None:
+    """The highest stable PyPI release whose first file not yanked was uploaded by
+    ``before``. That time is never earlier than the earliest of all its files, the one the
+    release-age check reads, so a release named here is old enough there too."""
+    if not _PYPI_NAME.fullmatch(name):
+        return None
+    document = _document(fetch(f"{_PYPI_JSON_API}{name}/json", timeout))
+    releases = document.get("releases")
+    if not isinstance(releases, dict):
+        return None
+    best: tuple[tuple[Any, ...], str, datetime] | None = None
+    for version, files in releases.items():
+        key = _stable_key(version, "pypi")
+        if key is None or not isinstance(files, list):
+            continue
+        uploaded = [
+            parse_release_time(item.get("upload_time_iso_8601"))
+            for item in files
+            if isinstance(item, dict) and not item.get("yanked")
+        ]
+        found = [time for time in uploaded if time is not None]
+        if not found or min(found) > before:
+            continue
+        if best is None or key > best[0]:
+            best = (key, version, min(found))
+    return None if best is None else RegistryRelease(best[1], best[2])
 
 
 class RegistryLookup:
@@ -399,6 +506,28 @@ class RegistryLookup:
         if version is not None and found is not None:
             self._recent.put((kind, name, version), found)
         return found
+
+    def newest_before(self, kind: str, name: str, before: datetime) -> RegistryRelease | None:
+        """The highest stable release of ``name`` published by ``before``, which a
+        release-age refusal names as the version to pin.
+
+        A suggestion only: no check reads it, and it never raises. It asks the registry once
+        more, uncached. Stable means no pre-release or dev part. npm skips deprecated versions
+        and any above ``dist-tags.latest``; PyPI skips a release whose every file is yanked.
+
+        Returns:
+            None when there is no such release, or the registry's answer cannot be read.
+        """
+        try:
+            if kind == "npm":
+                return _npm_newest_before(self._read, self._timeout, name, before)
+            if kind == "pypi":
+                return _pypi_newest_before(self._read, self._timeout, name, before)
+        except Exception as error:  # noqa: BLE001 - a suggestion that cannot be read is left out
+            logger.info(
+                "release_newest_before_unread", kind=kind, package=name, error=type(error).__name__
+            )
+        return None
 
 
 def registry_release_time_lookup(

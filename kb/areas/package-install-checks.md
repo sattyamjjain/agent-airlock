@@ -253,6 +253,23 @@ code a call gets.
 - The #671 review found two launches that started unchecked: a `PATH` set through `env`, and
   pip's Windows `.exe` launcher. Wrappers that change what a command finds must be walked.
 - `--no-package-check` skips both checks (an offline host, a local package path).
+- A release-age refusal from `airlock run` names the newest stable release old enough to
+  pin (`RegistryLookup.newest_before`) and both overrides (`release_age_allow`,
+  `--no-package-check`). The suggestion is advice no check reads: one more registry request
+  after the refusal, at most 5 s, in a thread that carries the caller's `contextvars`
+  context. None is asked for under an airgap: the request could outlast the wait, and the
+  airgap closes with the caller (once the last one closes, connects go unchecked). An
+  interrupt during the wait drops only the suggestion. It names an npm release only as
+  `MAJOR.MINOR.PATCH`, never above npm's `latest`, and none when `latest` is missing,
+  unreadable or names no listed version, since a release on another tag could then be
+  named. Only the first refusal gets a suggestion. The 7-day default stays
+  ([decision](../decisions/2026-12-25-release-age-refusal-names-what-passes.md)).
+- Everything `airlock run` writes itself is escaped through `_log.escaped_for_terminal`:
+  each refusal where it is made, any other message whole, and the checks' log lines through
+  the doors' structlog processors or, without structlog, `_log.TerminalFormatter`. A
+  registry or a server command chooses text in these lines, so a raw control or format
+  character, or a line break in a traceback, could forge an `airlock run:` line; a
+  traceback's lines are indented for that reason.
 - Trap: a policy binding holds a `DecisionAdapter` around the guard, not the guard itself.
 
 ## Network and offline hosts
