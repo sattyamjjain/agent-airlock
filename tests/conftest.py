@@ -17,6 +17,7 @@ from agent_airlock.audit import AuditLogger
 from agent_airlock.mcp_spec import oidc_publish_window_guard
 from agent_airlock.mcp_spec.malware_advisory_feed import _newest_snapshot_name
 from agent_airlock.runtime import startup_hooks
+from tests._leftovers import make_removable
 
 # A tool decorated with the default config writes its audit log to airlock_audit.json in
 # the working directory, which for a test run is the checkout: it had grown past 75MB there.
@@ -35,6 +36,17 @@ def pytest_configure(config: pytest.Config) -> None:
     # Before collection, so tools decorated at import time get the redirected logger too.
     _redirect_default_audit_log()
     _hide_host_startup_hooks()
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    # Before pytest's own, which removes a passed run's base folder and would stop at a
+    # folder left with no permissions. What pytest keeps (a failed test's folder, a run cut
+    # short) holds no FIFO, socket or over-long path for the Finder to stall on.
+    factory = getattr(session.config, "_tmp_path_factory", None)
+    base = getattr(factory, "_basetemp", None)
+    if base is not None:
+        make_removable(Path(base))
 
 
 @pytest.fixture(autouse=True)
