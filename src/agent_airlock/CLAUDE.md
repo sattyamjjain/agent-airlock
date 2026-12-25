@@ -907,7 +907,13 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      body's first line break; a delimiter they cannot end is `_UNREAD_DELIMITER`), each made
      only where it differs; `_STARTERS` (`_Starter`) walks the command a package or
      environment runner starts beside it, refused past `_MAX_STARTS` places or past one
-     `_start_budget` per decision; `_FOLLOWED_ENV_VARS` holds each tool's own pager, editor
+     `_start_budget` per decision. Since 1.3.13 `at`, `batch`, `crontab`, the nix-shell
+     family and GNU `parallel` / `sem` are read with their own option tables, the input
+     `xargs`, `find`, `parallel` and `sem` hand on is marked through every wrapper to the
+     program that runs it (`_shell_runs_marked`), and each command is judged past its
+     builtin prefixes too (`_past_precommands`); `_may_rename_builtins` keeps the plain
+     refusal where `export` may not be the builtin (kb/areas/argument-value-gates.md has
+     the rules). `_FOLLOWED_ENV_VARS` holds each tool's own pager, editor
      and browser variables, `_FOLLOWED_PROGRAM_VARS` the password commands, and
      `_NPM_LINE_SETTINGS` and `SHELL=` before a `_SHELL_PREFIX_PROGRAMS` name are refused. An
      interpreter's script or preload matching `_STDIN_FILE` is refused; `_python_module`
