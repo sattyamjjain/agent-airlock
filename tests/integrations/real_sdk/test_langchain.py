@@ -11,6 +11,8 @@ installs them and fails on a skip.
 from __future__ import annotations
 
 import asyncio
+import importlib.util
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -18,6 +20,7 @@ import pytest
 pytest.importorskip("langchain_core.tools")
 pytest.importorskip("langgraph.prebuilt")
 
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 from langgraph.graph import END, START, MessagesState, StateGraph
@@ -214,3 +217,41 @@ class TestDeclarations:
         (message,) = [m for m in state["messages"] if isinstance(m, ToolMessage)]
         assert str(message.content).startswith("AIRLOCK_BLOCK")
         assert RAN == []
+
+
+_EXAMPLE = Path(__file__).resolve().parents[3] / "examples" / "langchain_integration.py"
+
+
+class _Scripted(GenericFakeChatModel):  # type: ignore[misc,unused-ignore]
+    """The model: each turn is the next scripted message; ``bind_tools`` changes nothing."""
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+        return self
+
+
+class TestTheExampleAgent:
+    """Example 8 of ``examples/langchain_integration.py`` builds a ``create_agent`` agent.
+
+    It imported ``AgentExecutor`` from ``langchain.agents``, which LangChain 1.x does not
+    have, so it returned None on every install. Measured on langchain 1.7.1,
+    langchain-core 1.9.6 and langgraph 1.3.6.
+    """
+
+    def test_it_builds_an_agent_that_runs_its_guarded_tools(self) -> None:
+        pytest.importorskip("langchain.agents")
+        spec = importlib.util.spec_from_file_location("langchain_integration_example", _EXAMPLE)
+        assert spec is not None and spec.loader is not None
+        example = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(example)
+        calls = [
+            {"name": "add", "args": {"a": 2, "b": 3}, "id": "c1"},
+            {"name": "get_weather", "args": {"city": "Paris"}, "id": "c2"},
+        ]
+        model = _Scripted(
+            messages=iter([AIMessage(content="", tool_calls=calls), AIMessage(content="done")])
+        )
+        agent = example.create_secure_langchain_agent(model=model)
+        assert agent is not None
+        results = _results(agent.invoke({"messages": [{"role": "user", "content": "go"}]}))
+        assert results["c1"].content == "5"
+        assert results["c2"].content == "Weather in Paris: 72°F, Sunny"
