@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import subprocess
 from pathlib import Path
@@ -99,6 +100,11 @@ class TestTheHookFiles:
         data = _json(manifest)
         assert data["version"] == agent_airlock.__version__
         assert data["name"] == manifest.parent.name
+
+    def test_the_copilot_readme_pins_the_package_version(self) -> None:
+        """The hook runs whichever ``airlock`` is on PATH, so the README's install line pins it."""
+        text = (PLUGINS / "agent-airlock-copilot" / "README.md").read_text(encoding="utf-8")
+        assert re.findall(r"agent-airlock==([0-9][^\"\s]*)", text) == [agent_airlock.__version__]
 
     def test_the_marketplaces_point_at_plugins_that_exist(self) -> None:
         codex = _json(ROOT / ".agents" / "plugins" / "marketplace.json")
