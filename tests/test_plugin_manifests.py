@@ -96,6 +96,15 @@ class TestThePluginManifest:
         """A CLAUDE.md at a plugin root is not loaded and fails ``validate --strict``."""
         assert not (PLUGIN_DIR / "CLAUDE.md").exists()
 
+    def test_its_icon_is_the_directory_editions(self) -> None:
+        """Without ``.claude-plugin/icon.png`` the directory profile warns ICON_MISSING.
+
+        ``tests/test_claude_directory_edition.py`` checks that icon's size and format.
+        """
+        icon = PLUGIN_DIR / ".claude-plugin" / "icon.png"
+        edition = REPO_ROOT / "plugins" / "agent-airlock-skill" / ".claude-plugin" / "icon.png"
+        assert icon.read_bytes() == edition.read_bytes()
+
 
 class TestTheSkill:
     def test_every_skill_has_name_and_description_frontmatter(self) -> None:
