@@ -2831,6 +2831,7 @@ class TestParallelStringsAreFoundInLinearTime:
             runs.append(time.perf_counter() - start)
         return min(runs)
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         ("options", "unit"),
         [("--plus", "{:-x"), ("--plus", "{seq"), ("", "{1:%"), ("-I @@ --plus", "{:-x")],
