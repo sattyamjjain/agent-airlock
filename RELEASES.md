@@ -142,17 +142,24 @@ newest release:
 
 ## Cadence
 
+- **One patch release a week, on Friday (UTC).** Every fix ready by then ships in it; a
+  week with nothing ready ships nothing.
+- **Outside that release** ships only a fix for a high or critical security issue, or for
+  one that is already public or exploited. A medium or low one waits for the Friday
+  release, and its advisory is published with it.
 - **At most one minor release per calendar month.**
 - **A patch release ships only for** a fix to a privately reported security issue, a
   correctness bug, or a CVE regression fixture that changes no default. No feature ships in
   a patch release.
-- **Security fixes ship as soon as they are ready**, whatever the date.
+- The TypeScript, Go, Java, .NET and Rust clients move with a release, and Homebrew and
+  conda-forge a day after it reaches PyPI.
 - Every benchmark row in the README must have been re-run within 30 days of a release
   (`scripts/check_benchmark_freshness.py --release` refuses to publish otherwise). A row is
   re-run, never re-dated, so a release can wait on a row.
 
-This cadence holds from 19 December 2026. Before it there was no fixed calendar, and 1.0.0
-and three minor releases shipped in the same week.
+The weekly release holds from 25 December 2026. From 19 December security fixes shipped as
+soon as they were ready, and five patch releases went out in about 20 hours. Before that
+there was no fixed calendar, and 1.0.0 and three minor releases shipped in the same week.
 
 ## Upgrading
 

@@ -10,7 +10,7 @@ the agent's `@tool` functions, MCP tools and community tools alike.
 pip install "agent-airlock[strands]"
 ```
 
-Verified on strands-agents 1.65.0 by real agent runs in CI
+Verified on strands-agents 1.65.0 and 1.71.0 by real agent runs in CI
 (`tests/integrations/real_sdk/test_strands_agents.py`); another version gets a one-time
 `UserWarning`.
 

@@ -43,12 +43,16 @@ and the traps.
 
 ## What goes in a release
 
-- **Cadence.** At most one minor release per calendar month. A patch ships only for a
-  private advisory fix, a correctness bug, or a CVE fixture that changes no default; no
-  feature rides a patch. Advisory fixes ship as soon as they are ready. A release blocked
-  on a benchmark row that needs Sattyam's quota is parked for him, never unblocked by
-  re-dating ([why](../decisions/2026-12-19-release-cadence.md)). Do not cut a release to
-  mark progress.
+- **Cadence.** One patch release a week, on Friday (UTC), carrying every fix ready by then
+  ([why](../decisions/2026-12-25-weekly-patch-release.md)). Only a high or critical
+  advisory, or one already public or exploited, ships outside it; a medium or low one waits
+  for Friday and its GHSA is published with that release. At most one minor release per
+  calendar month. A patch ships only for a private advisory fix, a correctness bug, or a
+  CVE fixture that changes no default; no feature rides a patch. The clients move with each
+  release, Homebrew and conda-forge a day after PyPI. A release blocked on a benchmark row
+  that needs Sattyam's quota is parked for him, never unblocked by re-dating
+  ([why](../decisions/2026-12-19-release-cadence.md)). Do not cut a release to mark
+  progress.
 - **Patch or minor.** A patch fixes bugs and security issues. New public API, a new default
   network call, a new verdict or a new default refusal in a preset makes a minor
   ([why](../decisions/2026-12-11-patch-vs-minor-rule.md)). `RELEASES.md` states the policy.
@@ -59,7 +63,9 @@ and the traps.
   ([why](../decisions/2026-12-21-patch-from-a-release-branch.md)). A patch carrying a
   private fix opens no PR: its release commit is pushed to the branch and tagged, and the
   `chore(release)` PR into `main`, the advisories and their docs follow once PyPI serves it
-  ([why](../decisions/2026-12-22-private-patch-on-the-release-branch.md)). Once an advisory
+  ([why](../decisions/2026-12-22-private-patch-on-the-release-branch.md)). With no PR, that
+  push is the first CI run the private fix gets: run the `security` job's steps (bandit with
+  `-c pyproject.toml`, pip-audit) locally first, as the tests and lint are. Once an advisory
   is published, the `docs` job's `check_security_advisories.py` fails every PR until
   `SECURITY.md` lists it, so its row and `vex/` file go in the release PR or one before it.
 - **One PR and one release per completeness phase**; a phase too large to review splits
