@@ -157,7 +157,7 @@ absolute-link rule is an authoring rule.
   `pyproject.toml` + `__version__`, `plugins/agent-airlock/.claude-plugin/plugin.json`,
   (0.18.3) `plugins/agent-airlock-skill/.claude-plugin/plugin.json`
   and (0.14.0) `plugins/agent-airlock-codex/plugin.json`,
-  `plugins/agent-airlock-copilot/plugin.json` and
+  `plugins/agent-airlock-copilot/plugin.json` (and its `README.md` install pin) and
   `plugins/agent-airlock-gemini/gemini-extension.json`, (0.16.0) `clients/typescript/package.json`
   and its `package-lock.json` (`npm install --package-lock-only`), (0.18.0)
   `clients/java/pom.xml` `<version>`, `clients/dotnet/src/AgentAirlock.Client/AgentAirlock.Client.csproj`
