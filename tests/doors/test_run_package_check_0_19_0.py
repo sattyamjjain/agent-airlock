@@ -14,9 +14,11 @@ with a stub release lookup and OSV's recorded answers, and nothing is started.
 from __future__ import annotations
 
 import argparse
+import contextvars
 import json
 import os
 import time
+import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -36,6 +38,12 @@ FIXTURE: dict[str, Any] = json.loads(
     ).read_text(encoding="utf-8")
 )
 _REAL_OSV = malware_lookup.osv_malware_lookup
+
+#: What a terminal acts on rather than shows (``_log.UNPRINTED_CATEGORIES``).
+_ACTED_ON = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+
+#: Set around a launch to see where the release suggestion is asked.
+_CALLER: contextvars.ContextVar[str] = contextvars.ContextVar("_CALLER", default="none")
 
 
 def _published(text: str) -> datetime:
@@ -497,11 +505,31 @@ class TestATooNewReleaseSaysWhatToDo:
         assert "(deny_release_too_new)" in said[0]
         assert "--no-package-check" in said[1] and len(said) == 2
 
+    @pytest.mark.parametrize(
+        ("spoof", "shown"),
+        [
+            (
+                "git+https://h.test/x\n\x1b[2K\rairlock run: the server command is allowed",
+                "\\x0a\\x1b[2K\\x0dairlock run: the server command is allowed",
+            ),
+            # No space, quote, '=' or line break: structlog's console renderer printed this
+            # one as it was in the guard's own warning (the second review of 0f03bb16).
+            (
+                "git+https://h.test/x\x1b[2K\x1bEairlock\x1b[Crun:\x1b[Callowed\x0b\u2028\u202e",
+                "\\x1b[2K\\x1bEairlock\\x1b[Crun:\\x1b[Callowed\\x0b\\u2028\\u202e",
+            ),
+        ],
+    )
     def test_registry_text_in_a_refusal_prints_escaped(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+        self,
+        spoof: str,
+        shown: str,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: Any,
     ) -> None:
-        # A dependency spec is quoted in its refusal; a packument chooses it.
-        spoof = "git+https://h.test/x\n\x1b[2K\rairlock run: the server command is allowed"
+        # A dependency spec is quoted in its refusal and in the guard's warning log; a
+        # packument chooses it.
         bodies = {
             "dist-tags": {"latest": "1.0.0"},
             "time": {"1.0.0": _days_ago(30)},
@@ -521,10 +549,79 @@ class TestATooNewReleaseSaysWhatToDo:
         assert _run(tmp_path, monkeypatch, "--", "npx", "-y", "spoof-deps") == 2
         assert started == []
         err = capsys.readouterr().err
-        said = [line for line in err.splitlines() if line.startswith("airlock run: ")]
+        said = [line for line in err.split("\n") if line.startswith("airlock run: ")]
         assert len(said) == 1, said
-        assert "\x1b" not in err and "\r" not in err
-        assert "\\x0a\\x1b[2K\\x0dairlock run: the server command is allowed" in said[0]
+        assert shown in said[0]
+        # Nothing on stderr, the log lines included, is a character a terminal acts on.
+        acted_on = {
+            char for char in err if char != "\n" and unicodedata.category(char) in _ACTED_ON
+        }
+        assert acted_on == set(), acted_on
+        assert any(shown in line for line in err.split("\n") if "dependency" in line), err
+
+    def test_a_line_break_in_the_command_prints_on_one_line(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+    ) -> None:
+        # The stdio guard quotes the program it refuses; the second review of 0f03bb16 had
+        # that line break start a line of its own.
+        started: list[Any] = []
+        monkeypatch.setattr(run_cli.subprocess, "Popen", lambda *a, **k: started.append(a))
+        forged = "/nonexistent/prog\nairlock run: the server command is allowed"
+        assert _run(tmp_path, monkeypatch, "--", forged) == 2
+        assert started == []
+        said = [line for line in capsys.readouterr().err.split("\n") if "airlock run: " in line]
+        assert len(said) == 1, said
+        assert said[0].startswith("airlock run: ") and "\\x0aairlock run: " in said[0]
+
+    @pytest.mark.parametrize("where", ["_installs", "_package_guards"])
+    def test_a_package_check_error_is_escaped_where_it_is_made(
+        self, where: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Its line breaks are the ones main() prints as lines.
+        from agent_airlock.shell_command_policy import _Unanalyzable
+
+        error = (_Unanalyzable if where == "_installs" else ValueError)(
+            "x\nairlock run: the server command is allowed\x1b[2K"
+        )
+
+        def raising(*args: Any) -> Any:
+            raise error
+
+        if where == "_installs":
+            monkeypatch.setattr(run_cli, "_installs", raising)
+        else:
+            monkeypatch.setattr(run_cli, "_package_guards", raising)
+        # The guards are built for a command that installs a package; an unreadable line
+        # refuses after the installed check, here of a program no package owns.
+        command = (
+            [str(Path("/nonexistent") / "young-mcp-server")]
+            if where == "_installs"
+            else ["npx", "-y", "young-mcp-server"]
+        )
+        refusal = run_cli._package_refusal(_args(*command), None, command)
+        assert refusal is not None and "(package_check_error)" in refusal
+        assert "\n" not in refusal and "\x1b" not in refusal
+        assert "x\\x0aairlock run: the server command is allowed\\x1b[2K" in refusal
+
+    def test_the_suggestion_is_asked_in_the_callers_context(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registry: list[str]
+    ) -> None:
+        # The request leaves the check's thread; an airgap set around it must still apply.
+        seen: list[object] = []
+        real = release_age.RegistryLookup.newest_before
+
+        def newest_before(self: Any, kind: str, name: str, before: Any) -> Any:
+            seen.append(_CALLER.get())
+            return real(self, kind, name, before)
+
+        monkeypatch.setattr(release_age.RegistryLookup, "newest_before", newest_before)
+        monkeypatch.setattr(run_cli.subprocess, "Popen", lambda *a, **k: None)
+        token = _CALLER.set("the caller's")
+        try:
+            assert _run(tmp_path, monkeypatch, "--", "npx", "-y", "young-mcp-server") == 2
+        finally:
+            _CALLER.reset(token)
+        assert seen == ["the caller's"]
 
     @pytest.mark.parametrize(
         ("text", "shown"),

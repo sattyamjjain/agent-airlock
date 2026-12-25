@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import contextvars
 import dataclasses
 import os
 import shutil
@@ -40,11 +41,10 @@ import signal
 import subprocess  # nosec B404 - starting the MCP server is this command's purpose
 import sys
 import threading
-import unicodedata
 from pathlib import Path
 from typing import Any
 
-from .._log import structlog
+from .._log import escaped_for_terminal, structlog
 
 logger = structlog.get_logger("agent-airlock.cli.run")
 
@@ -286,16 +286,20 @@ def _package_refusal(args: argparse.Namespace, policy: Any, command: list[str]) 
         else:
             guards = _package_guards(policy, installs[0].kind)
     except Exception as exc:  # noqa: BLE001 - a check that cannot run refuses the launch
-        return f"the server command is refused (package_check_error): {type(exc).__name__}: {exc}"
+        return _printable(
+            f"the server command is refused (package_check_error): {type(exc).__name__}: {exc}"
+        )
     if installs:
         refusal = _decided(
             guards, lambda guard: guard.evaluate({"command": command}), releases=True
         )
     if refusal is None and unreadable is not None:
-        return (
+        return _printable(
             "the server command is refused (package_check_error): "
             f"the check cannot follow what it runs: {unreadable}"
         )
+    # Every refusal is escaped where it is made, so a line break in it is one Airlock put
+    # there, between the refusal and its advice (``_too_new_hint``).
     return refusal
 
 
@@ -371,12 +375,6 @@ def _decided(guards: list[tuple[Any, bool, str]], judge: Any, *, releases: bool)
     return reason + _too_new_hint(guard, decision)
 
 
-#: Characters a refusal never prints as they are: controls (ESC, CR, LF, ...), format
-#: characters (bidirectional overrides), line and paragraph separators, and lone surrogates,
-#: which a strict UTF-8 stream cannot write. A detail quotes registry text, so a packument
-#: could otherwise clear the line or start one that reads like Airlock's own.
-_UNPRINTED = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
-
 #: How long a release-age refusal waits for the release it suggests, beyond the request the
 #: check made: the suggestion is left out past it, and the refusal is printed.
 _HINT_SECONDS = 5.0
@@ -385,17 +383,10 @@ _DOCS_PAGE = "https://sattyamjjain.github.io/agent-airlock/cli/run/"
 
 
 def _printable(text: str) -> str:
-    """``text`` with every character in ``_UNPRINTED`` written as a Python escape."""
-    return "".join(
-        char
-        if unicodedata.category(char) not in _UNPRINTED
-        else f"\\x{ord(char):02x}"
-        if ord(char) < 0x100
-        else f"\\u{ord(char):04x}"
-        if ord(char) < 0x10000
-        else f"\\U{ord(char):08x}"
-        for char in text
-    )
+    """``text`` as a refusal prints it: a detail quotes registry text, so a packument could
+    otherwise clear the line or start one that reads like Airlock's own
+    (``_log.escaped_for_terminal``)."""
+    return escaped_for_terminal(text)
 
 
 def _too_new_hint(guard: Any, decision: Any) -> str:
@@ -452,7 +443,12 @@ def _newest_release(guard: Any, kind: object, name: object) -> Any:
         except BaseException:  # noqa: BLE001 - nothing a suggestion raises may reach the run
             return
 
-    thread = threading.Thread(target=ask, name="airlock-run-release-hint", daemon=True)
+    # The caller's context goes with the request, as it did on the caller's thread: an
+    # airgap or any other ContextVar set around the check applies to it too.
+    context = contextvars.copy_context()
+    thread = threading.Thread(
+        target=context.run, args=(ask,), name="airlock-run-release-hint", daemon=True
+    )
     thread.start()
     thread.join(_HINT_SECONDS)
     return answer[0] if answer else None
@@ -500,10 +496,11 @@ def main(argv: list[str] | None = None) -> int:
 
     logs_to_stderr()
 
-    def fail(message: str) -> int:
-        # A package refusal is escaped before its advice lines join it, so each line here
-        # is one Airlock wrote; escaping again changes nothing (a backslash is printed).
-        for line in message.split("\n"):
+    def fail(message: str, *, lines: bool = False) -> int:
+        # One line, escaped whole, so a line break in a path, a command or an error is
+        # printed as \x0a. Only a package refusal (``lines=True``) prints one line per
+        # break: it is escaped where it is made, and its breaks are Airlock's own.
+        for line in message.split("\n") if lines else [message]:
             print(f"airlock run: {_printable(line)}", file=sys.stderr, flush=True)
         return 2
 
@@ -515,7 +512,7 @@ def main(argv: list[str] | None = None) -> int:
         server_argv = _checked_argv(args, current)
         refusal = _package_refusal(args, current, _server_command(args))
         if refusal is not None:
-            return fail(refusal)
+            return fail(refusal, lines=True)
         pin_file = None
         if args.pins == "tofu":
             pin_file = PinFile(

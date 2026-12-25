@@ -27,7 +27,7 @@ class TestReExport:
         assert hasattr(logger, "bind")
 
     def test_dunder_all(self) -> None:
-        assert _log.__all__ == ["structlog"]
+        assert _log.__all__ == ["escaped_for_terminal", "structlog"]
 
 
 class TestShimBoundLogger:

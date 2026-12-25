@@ -372,7 +372,8 @@ def _npm_newest_before(
 ) -> RegistryRelease | None:
     """The highest stable npm release published by ``before``: not deprecated, and not above
     ``dist-tags.latest``, a pre-release ``latest`` included (a higher one is on another tag,
-    not what a bare name installs)."""
+    not what a bare name installs). None when ``latest`` is missing or unreadable: with no
+    ceiling, a version on another tag could be named."""
     if not _NPM_NAME.fullmatch(name):
         return None
     document = _document(fetch(_npm_url(name), timeout))
@@ -385,6 +386,8 @@ def _npm_newest_before(
         return None
     latest = tags.get("latest") if isinstance(tags, dict) else None
     ceiling = _latest_key(latest)
+    if ceiling is None:
+        return None
     best: tuple[tuple[Any, ...], str, datetime] | None = None
     for version, manifest in versions.items():
         if not isinstance(manifest, dict) or manifest.get("deprecated"):
@@ -393,7 +396,7 @@ def _npm_newest_before(
         published = parse_release_time(times.get(version))
         if key is None or published is None or published > before:
             continue
-        if ceiling is not None and key > ceiling:
+        if key > ceiling:
             continue
         if best is None or key > best[0]:
             best = (key, version, published)

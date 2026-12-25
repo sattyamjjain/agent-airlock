@@ -754,6 +754,21 @@ class TestTheNewestReleaseOldEnough:
         found = self._newest("npm", "young-mcp", body, datetime(2026, 5, 1, tzinfo=UTC))
         assert found is not None and found.version == "2.0.0"
 
+    @pytest.mark.parametrize("latest", [None, "9" * 70, "1.0.0\x1b[2K", 3, ""])
+    def test_no_readable_latest_names_nothing(self, latest: object) -> None:
+        # With no ceiling, the newest old-enough release on any tag (a `next` 9.0.0) was
+        # named (the second review of 0f03bb16).
+        body = _packument(
+            {"1.0.0": "2026-01-01T00:00:00Z", "9.0.0": "2026-02-01T00:00:00Z"}, latest="1.0.0"
+        )
+        body["dist-tags"] = {"next": "9.0.0"} | ({} if latest is None else {"latest": latest})
+        assert self._newest("npm", "young-mcp", body, datetime(2026, 5, 1, tzinfo=UTC)) is None
+
+    def test_no_dist_tags_names_nothing(self) -> None:
+        body = _packument({"1.0.0": "2026-01-01T00:00:00Z"}, latest="1.0.0")
+        del body["dist-tags"]
+        assert self._newest("npm", "young-mcp", body, datetime(2026, 5, 1, tzinfo=UTC)) is None
+
     def test_pypi_orders_by_pep_440_epochs_included(self) -> None:
         body = {
             "releases": {
@@ -772,7 +787,8 @@ class TestTheNewestReleaseOldEnough:
         body = _packument(
             {"1.0.0": "2026-01-01T00:00:00Z", version: "2026-02-01T00:00:00Z"}, latest="1.0.0"
         )
-        body["dist-tags"]["latest"] = version
+        # A readable latest above both, so only the screen keeps the bad spelling out.
+        body["dist-tags"]["latest"] = "99.0.0"
         found = self._newest("npm", "young-mcp", body, datetime(2026, 5, 1, tzinfo=UTC))
         assert found is not None and found.version == "1.0.0"
 

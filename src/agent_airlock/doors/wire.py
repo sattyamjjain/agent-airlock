@@ -34,6 +34,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from .._log import escaped_for_terminal
 from .._nesting import MAX_ENCODE_DEPTH, encode_problem, nesting_exceeds
 from ..exceptions import AirlockError
 from ..policy import SecurityPolicy
@@ -520,6 +521,45 @@ def stateful_features(policy: SecurityPolicy) -> list[str]:
     return found
 
 
+_TRACEBACK_KEYS = frozenset({"exception", "stack"})
+
+
+def _escaped_fields(_logger: Any, _method: str, event_dict: dict[str, Any]) -> dict[str, Any]:
+    """A structlog processor run before ``ConsoleRenderer``: the event, each key and each
+    string value with ``_log.escaped_for_terminal``. The renderer quotes a string only when
+    it holds a space, ``=``, a quote, CR or LF, so a value read from a registry or a
+    command (ESC, a bidirectional override, U+2028) reached the terminal or log file as it
+    was. A traceback keeps its line breaks and has the rest of each line escaped. Other
+    values are left to the renderer, which writes their ``repr()``."""
+    escaped: dict[str, Any] = {}
+    for key, value in event_dict.items():
+        name = escaped_for_terminal(key) if isinstance(key, str) else key
+        if isinstance(value, str):
+            value = (
+                "\n".join(escaped_for_terminal(line) for line in value.split("\n"))
+                if key in _TRACEBACK_KEYS
+                else escaped_for_terminal(value)
+            )
+        escaped[name] = value
+    return escaped
+
+
+def _console_processors() -> list[Any]:
+    from .._log import structlog
+
+    # The traceback is made text before the escaping, and the renderer then writes that text:
+    # with plain_traceback named, structlog 24 does not warn that format_exc_info is there.
+    return [
+        structlog.processors.add_log_level,
+        structlog.processors.TimeStamper(fmt="iso"),
+        structlog.processors.format_exc_info,
+        _escaped_fields,
+        structlog.dev.ConsoleRenderer(
+            colors=False, exception_formatter=structlog.dev.plain_traceback
+        ),
+    ]
+
+
 def logs_to_stderr(level: int = logging.WARNING) -> None:
     """Send every log line to stderr at ``level`` and above: a door's stdout carries only
     its verdict, which the host parses. (Without structlog the stdlib shim already writes
@@ -527,11 +567,7 @@ def logs_to_stderr(level: int = logging.WARNING) -> None:
     from .._log import structlog
 
     structlog.configure(
-        processors=[
-            structlog.processors.add_log_level,
-            structlog.processors.TimeStamper(fmt="iso"),
-            structlog.dev.ConsoleRenderer(colors=False),
-        ],
+        processors=_console_processors(),
         logger_factory=structlog.PrintLoggerFactory(file=sys.stderr),
         wrapper_class=structlog.make_filtering_bound_logger(level),
         cache_logger_on_first_use=False,
@@ -549,11 +585,7 @@ def logs_to_file(path: Path, level: int = logging.INFO) -> None:
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
     handle = os.fdopen(os.open(path, flags, 0o600), "a", encoding="utf-8")
     structlog.configure(
-        processors=[
-            structlog.processors.add_log_level,
-            structlog.processors.TimeStamper(fmt="iso"),
-            structlog.dev.ConsoleRenderer(colors=False),
-        ],
+        processors=_console_processors(),
         logger_factory=structlog.PrintLoggerFactory(file=handle),
         wrapper_class=structlog.make_filtering_bound_logger(level),
         cache_logger_on_first_use=False,

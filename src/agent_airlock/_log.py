@@ -26,10 +26,33 @@ benchmark entrypoints. Install the real dependency for structured output::
 from __future__ import annotations
 
 import logging
+import unicodedata
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-__all__ = ["structlog"]
+__all__ = ["escaped_for_terminal", "structlog"]
+
+#: Characters a terminal or log reader may act on rather than show: controls (ESC, CR, LF,
+#: ...), format characters (bidirectional overrides), line and paragraph separators, and
+#: lone surrogates, which a strict UTF-8 stream cannot write.
+UNPRINTED_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+
+
+def escaped_for_terminal(text: str) -> str:
+    """``text`` with every character in ``UNPRINTED_CATEGORIES`` written as a Python escape
+    (``\\x1b``, ``\\u202e``). Idempotent: a backslash is shown as it is."""
+    if text.isprintable():  # none of those categories is printable
+        return text
+    return "".join(
+        char
+        if unicodedata.category(char) not in UNPRINTED_CATEGORIES
+        else f"\\x{ord(char):02x}"
+        if ord(char) < 0x100
+        else f"\\u{ord(char):04x}"
+        if ord(char) < 0x10000
+        else f"\\U{ord(char):08x}"
+        for char in text
+    )
 
 
 def _noop(*_args: Any, **_kwargs: Any) -> None:
@@ -109,8 +132,8 @@ class _StructlogShim:
     # ``configure`` is a no-op in the fallback, so these processor names only
     # need to exist and be callable; the CLI benches pass them into a config
     # that is discarded.
-    processors = SimpleNamespace(add_log_level=_noop, TimeStamper=_noop)
-    dev = SimpleNamespace(ConsoleRenderer=_noop)
+    processors = SimpleNamespace(add_log_level=_noop, TimeStamper=_noop, format_exc_info=_noop)
+    dev = SimpleNamespace(ConsoleRenderer=_noop, plain_traceback=_noop)
 
 
 if TYPE_CHECKING:
