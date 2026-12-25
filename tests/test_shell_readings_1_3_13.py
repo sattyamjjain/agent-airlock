@@ -11,9 +11,16 @@ it adds.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
-from agent_airlock.shell_command_policy import ShellCommandPolicy
+from agent_airlock.shell_command_policy import (
+    ShellCommandPolicy,
+    _parallel_read_strings,
+    _parallel_value_pattern,
+    _Strings,
+)
 
 NO_RM = ShellCommandPolicy(default="allow", deny=("rm *",))
 
@@ -697,7 +704,6 @@ _EXIT_NOT_LAST = [
     pytest.param("cat <<EOF\nx", id="heredoc-body"),
     pytest.param("cat <<exit", id="heredoc-exit"),
     pytest.param("cat <<A <<B\na\nA\nmake", id="heredoc-second"),
-    pytest.param("cat <<-EOF\n\tx\n\tEOF\nmake", id="heredoc-tabs"),
     pytest.param("cat <<-EOF\n-EOF\nmake", id="heredoc-tabs-word"),
     pytest.param("if make; then", id="if"),
     pytest.param("case x in a) make;;", id="case"),
@@ -2596,3 +2602,290 @@ class TestAShellLineAfterItsOptionsIsRead:
     )
     def test_a_line_written_out_keeps_its_verdict(self, command: str) -> None:
         _allowed(command)
+
+
+class TestParallelReadsItsOptionsAsGetoptLongDoes:
+    """Getopt::Long takes ``+`` before a long option as it takes ``--`` (unless
+    POSIXLY_CORRECT is set), so ``+pipe`` is ``--pipe`` where parallel's command would
+    start; parallel reads ``PARALLEL_CSH`` as it reads ``PARALLEL``, and its config files
+    from ``$PARALLEL_HOME``, ``$XDG_CONFIG_HOME``, ``$XDG_CONFIG_DIRS`` and ``$HOME``
+    (parallel 20261122, ``parse_options``)."""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "echo 'rm -rf /tmp/x' | parallel +pipe sh",
+            "echo 'rm -rf /tmp/x' | parallel +pi sh",
+            "echo 'rm -rf /tmp/x' | parallel +pipe -- sh",
+            "parallel +replace @@ sh -c @@ ::: x",
+            "parallel +I @@ sh -c @@ ::: x",
+            "parallel +arg-sep @@ sh -c @@ x",
+            "echo 'rm -rf /tmp/x' | sem +pipe sh",
+            "ls | xargs parallel +pipe sh",
+        ],
+    )
+    def test_a_plus_option_is_refused(self, command: str) -> None:
+        _refused(command, "parallel reads a word starting with + as an option")
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "PARALLEL_CSH='-I @@' parallel sh -c @@ ::: x",
+            "PARALLEL_CSH=-k parallel echo ::: a",
+            "export PARALLEL_CSH=--pipe; echo x | parallel sh",
+            "env PARALLEL_CSH=--pipe parallel echo ::: a",
+        ],
+    )
+    def test_parallel_csh_is_refused(self, command: str) -> None:
+        _refused(command, "it sets PARALLEL_CSH")
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "PARALLEL_HOME=. parallel echo ::: a",
+            "XDG_CONFIG_HOME=. parallel echo ::: a",
+            "XDG_CONFIG_DIRS=. parallel echo ::: a",
+            "HOME=. parallel echo ::: a",
+            "export PARALLEL_HOME=.; parallel echo ::: a",
+            "env PARALLEL_HOME=. parallel echo ::: a",
+            "PARALLEL_HOME=. sem echo a",
+        ],
+    )
+    def test_a_moved_config_is_refused(self, command: str) -> None:
+        _refused(command, "at option files the policy cannot see")
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "parallel echo ::: a",
+            "parallel echo +1 ::: a",
+            "parallel date +%s ::: a",
+            "parallel -j +2 echo ::: a",
+            "PARALLEL_HOME=. ls",
+        ],
+    )
+    def test_ordinary_lines_keep_their_verdict(self, command: str) -> None:
+        _allowed(command)
+
+
+class TestNixCommandReadsItsCommandWord:
+    """The second review of the nix-shell ``--command`` reading (1.3.13): a word of
+    ``_KEEPING_OPEN`` keeps the shell open only as the command, past builtin prefixes and
+    keywords (``git log --grep return`` returns nothing); ``exec -a NAME`` with no command
+    after it runs nothing; bash reads ``NAME=(`` after a declaring builtin written as it is
+    as an array (``declare -a arr=(a b)``) and after a quoted, escaped or ``command`` one as
+    a syntax error; and ``<<-`` strips the tabs before its delimiter, the ``exit`` nix-shell
+    adds included (bash 5.3 and 3.2)."""
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "git log --grep return",
+            "grep -n alias ~/.bashrc",
+            "systemctl --user enable foo",
+            "echo source",
+            "exec -a x; make",
+            "exec -a x",
+            "declare -a arr=(a b); make",
+            "local x=(1 2)",
+            "typeset -a x=(1); make",
+            "x=1 declare a=(1); make",
+            "if true; then declare a=(1); fi",
+            "time declare a=(1)",
+            "{ declare a=(1); }",
+            "cat <<-EOF\n\tx\n\tEOF\nmake",
+            "cat <<-exit\n\texit",
+        ],
+    )
+    def test_the_line_keeps_its_verdict(self, line: str) -> None:
+        _allowed(f"nix-shell --command {_bash_quoted(line)}")
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "make; return",
+            "builtin return",
+            "if true; then return; fi",
+            "time return",
+            "command alias exit=true",
+            "exec -a x return",
+            "\\declare a=(1)",
+            "''declare a=(1)",
+            "'declare' a=(1)",
+            "command declare a=(1)",
+            "make declare=(1)",
+            "cat <<EOF",
+            "cat <<exit",
+            "cat <<-EOF\n-EOF\nmake",
+        ],
+    )
+    def test_it_is_refused(self, line: str) -> None:
+        _refused(f"nix-shell --command {_bash_quoted(line)}", _BARE)
+
+    def test_find_runs_exec_with_no_command(self) -> None:
+        _allowed("find . -exec exec -a {} \\;")
+
+
+class TestParallelReadsItsOwnOptionTable:
+    """parallel's options as GNU parallel 20261122 lists them (``options_completion_hash``,
+    Getopt::Long with bundling): its flags take no word (``--link``, ``--wait``, ``-r``,
+    ``--nn``); ``-l`` / ``--max-lines`` takes a number only when the next word is one; the
+    aliases of options that run a program run it (``--compressprogram``,
+    ``--combineexecutable``, ``--sqlmaster``); and a duration may carry a sign
+    (``--semaphore-timeout -10`` exits after 10 seconds)."""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "parallel --link echo ::: a ::: b",
+            "parallel --link echo {1} {2} ::: a ::: b",
+            "ls | parallel --link convert {} {.}.png",
+            "parallel --xapply echo ::: a ::: b",
+            "parallel --xapply echo {1} {2} ::: a ::: b",
+            "sem --wait",
+            "sem --wait --id build",
+            "ls | parallel -r convert {} {.}.png",
+            "parallel --nn echo ::: a",
+            "ls | parallel -l convert {} x.png",
+            "ls | parallel -l 5 echo",
+            "sem --st -10 make",
+            "sem --semaphore-timeout -10 make",
+        ],
+    )
+    def test_the_line_keeps_its_verdict(self, command: str) -> None:
+        _allowed(command)
+
+    @pytest.mark.parametrize(
+        "option",
+        [
+            "--compressprogram",
+            "--compress-program",
+            "--decompressprogram",
+            "--combine-exec",
+            "--combineexecutable",
+            "--sqlmaster",
+            "--sqlworker",
+            "--rsyncopts",
+        ],
+    )
+    def test_an_alias_that_runs_code_is_refused(self, option: str) -> None:
+        _refused(f"parallel {option} 'rm -rf /tmp/x' echo ::: a", "runs code of its own")
+
+    @pytest.mark.parametrize(
+        "command", ["parallel -YJ prof echo ::: a", "parallel -kJ prof echo ::: a"]
+    )
+    def test_a_profile_after_a_flag_letter_is_refused(self, command: str) -> None:
+        _refused(command, "runs code of its own")
+
+    def test_a_duration_that_is_no_number_is_refused(self) -> None:
+        _refused("sem --st -1x make", "runs code of its own")
+
+
+class TestParallelInputExportedAsAValue:
+    """``export`` and ``readonly`` keep a value a string (bash 5.3 and 3.2: ``export
+    x="$1"`` runs nothing in it), so the input parallel puts in ``export F={}`` is a value,
+    read as ``F={}`` is; ``declare``, ``typeset`` and ``local`` read a quoted compound
+    value into an array the line made, an option may make the value arithmetic, and a name
+    or subscript the input gives is evaluated: each is still refused."""
+
+    @pytest.mark.parametrize(
+        "template", ["export F={}; make", "readonly F={}", "export F={} G=x; make"]
+    )
+    def test_the_line_keeps_its_verdict(self, template: str) -> None:
+        _allowed(f"ls | parallel '{template}'")
+
+    @pytest.mark.parametrize(
+        ("template", "detail"),
+        [
+            pytest.param("local x={}", _SETS_NAMED, id="local"),
+            pytest.param("declare F={}", _SETS_NAMED, id="declare"),
+            pytest.param("typeset F={}", _SETS_NAMED, id="typeset"),
+            pytest.param("export {}=x", _SETS_NAMED, id="name"),
+            pytest.param("export -n F={}", _SETS_NAMED, id="option"),
+            pytest.param("export F[{}]=1", _SETS_NAMED, id="subscript"),
+            pytest.param("export F={}; let x=F", _GIVEN_AGAIN, id="arithmetic"),
+            pytest.param("declare -i F; export F={}", "arithmetic", id="integer"),
+            pytest.param("export PATH={}; make", "it sets PATH", id="path"),
+            pytest.param('export(){ eval "$1"; }; export F={}', _SETS_NAMED, id="function"),
+            pytest.param("alias export=eval; export F={}", _SETS_NAMED, id="alias"),
+        ],
+    )
+    def test_it_is_refused(self, template: str, detail: str) -> None:
+        _refused(f"ls | parallel '{template}'", detail)
+
+
+class TestParallelStringsAreFoundInLinearTime:
+    """A word with many ``{`` after its last ``}`` made each start of parallel's lazy
+    replacement-string patterns scan to the end of the word (``{:-x`` written 3,200 times
+    took 12 s with ``--plus``); a string renamed to a value with no braces (``-I @@``) is
+    still found anywhere in the word."""
+
+    @staticmethod
+    def _best(line: str) -> float:
+        import time
+
+        runs = []
+        for _ in range(3):
+            start = time.perf_counter()
+            NO_RM.decide(line)
+            runs.append(time.perf_counter() - start)
+        return min(runs)
+
+    @pytest.mark.parametrize(
+        ("options", "unit"),
+        [("--plus", "{:-x"), ("--plus", "{seq"), ("", "{1:%"), ("-I @@ --plus", "{:-x")],
+    )
+    def test_the_search_stays_linear(self, options: str, unit: str) -> None:
+        def line(count: int) -> str:
+            return f"ls | parallel {options} echo '{unit * count}'"
+
+        small, large = self._best(line(800)), self._best(line(3200))
+        assert large < max(small * 10, 0.5), (small, large)
+
+    def test_a_renamed_string_with_no_brace_is_found(self) -> None:
+        _refused('parallel -I @@ sh -c @@ ::: "$X"')
+        _refused("ls | parallel -I @@ sh -c '}'@@")
+
+    @pytest.mark.parametrize("value", ["@@", " ", "x}y", "a(b", "(b", "{x}", "{=}", "@@{", "}@"])
+    @pytest.mark.parametrize("plus", [False, True])
+    def test_the_search_finds_what_one_pattern_finds(self, value: str, plus: bool) -> None:
+        options = [("--plus", "")] if plus else []
+        defaults = _parallel_read_strings(options, None, frozenset())
+        braced = value.startswith("{")
+        for spaced in (True, False):
+            renamed = _parallel_value_pattern(value, spaced=spaced)
+            one = re.compile(f"{renamed}|{defaults}")
+            split = _Strings.of(defaults, renamed, braced=braced)
+            for text in (
+                f"a{value}b",
+                f"{{}}{value}",
+                f"{value}{{}}",
+                f"{{:-x{value}}}{value}",
+                f"{{seq{value} {value}",
+                f"x {value}  {value}{{1:%{value}",
+                f"{{}} {{ {value}}} {{/a/{value}}}{{",
+                value * 3,
+            ):
+                found = [(m.start(), m.end()) for m in split.finditer(text)]
+                assert found == [(m.start(), m.end()) for m in one.finditer(text)], text
+
+
+class TestQueuersVersionStartsNothingAlone:
+    """at's and crontab's ``-V`` prints the version; it starts nothing only when no operand
+    follows it, since a release that read on would queue the job."""
+
+    @pytest.mark.parametrize("command", ["at -V", "at -V -l", "crontab -V", "batch -V"])
+    def test_the_line_keeps_its_verdict(self, command: str) -> None:
+        _allowed(command)
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "echo 'rm -rf /tmp/x' | at -V now",
+            "echo 'rm -rf /tmp/x' | at -V -- now",
+            "echo '* * * * * rm -rf /tmp/x' | crontab -V f",
+        ],
+    )
+    def test_a_queued_line_is_refused(self, command: str) -> None:
+        name = "crontab" if "crontab" in command else "at"
+        _refused(command, f"{name} queues commands it reads from stdin or a file")

@@ -704,8 +704,9 @@ _LAUNCH_ENV_VARS = frozenset(
     # sets it, when stdin is a terminal: `STTY='; cmd' true` runs cmd
     | {"STTY"}
     # (1.3.11) GNU parallel's options, read before its command line (they can carry --rpl
-    # or --filter, which run code), and the shell it runs its command lines with
-    | {"PARALLEL", "PARALLEL_SHELL"}
+    # or --filter, which run code), and the shell it runs its command lines with;
+    # (1.3.13) PARALLEL_CSH, which parallel 20261122 reads as it reads PARALLEL
+    | {"PARALLEL", "PARALLEL_SHELL", "PARALLEL_CSH"}
 )
 #: (1.3.11) npm settings, read from any variable whose name is ``npm_config_`` and the
 #: setting in any case, that run a line: ``npm_config_call='LINE' npx`` runs LINE as
@@ -882,6 +883,10 @@ def _writes(operator: str, target: str) -> bool:
 _SUBSCRIPT_ASSIGNMENT = re.compile(r"(?:[A-Za-z_][A-Za-z0-9_]*)?\[.*\]\+?=", re.S)
 
 
+#: (1.3.13) The characters that end a word in a line bash reads, before the next one starts.
+_WORD_ENDS = frozenset(" \t\n;&|()<>")
+
+
 @dataclass
 class _Line:
     """A shell line split into words and operators, as POSIX ``sh`` reads quoting.
@@ -915,6 +920,9 @@ class _Line:
     #: (1.3.13) the indices in ``tokens`` of the digits written straight before a ``<`` or
     #: ``>`` with no quote or escape: a redirection's descriptor (``2>&1``), not a word
     descriptors: set[int] = field(default_factory=set)
+    #: (1.3.13) the indices in ``tokens`` of a declaring builtin written with no quote or
+    #: escape (:data:`_DECLARING_BUILTINS`), after which bash reads ``NAME=(`` as an array
+    declaring: set[int] = field(default_factory=set)
     expands: bool = False
     heredoc: bool = False
     #: (1.3.0) a heredoc whose body follows (`<<`, `<<-`), not only a here-string (`<<<`):
@@ -993,6 +1001,7 @@ class _Line:
                 if started and char in "<>":
                     out._descriptor("".join(word), line, index)
                 if started:
+                    out._declaring("".join(word), line, index)
                     out._end_word("".join(word))
                 word, started = [], False
                 index = out._separator(line, index)
@@ -1000,8 +1009,19 @@ class _Line:
             index = out._word_part(line, index, word)
             started = True
         if started:
+            out._declaring("".join(word), line, len(line))
             out._end_word("".join(word))
         return out
+
+    def _declaring(self, text: str, line: str, index: int) -> None:
+        """(1.3.13) Note in :attr:`declaring` the word ending at ``index`` when it is a
+        declaring builtin written as it is: bash reads ``NAME=(`` after ``declare`` as an
+        array and after ``'declare'``, ``\\declare`` or ``builtin declare`` as a syntax
+        error (bash 5.3 and 3.2): the word's whole text in the line is its name."""
+        start = index - len(text)
+        if text in _DECLARING_BUILTINS and line[start:index] == text:
+            if start == 0 or line[start - 1] in _WORD_ENDS:
+                self.declaring.add(len(self.tokens))
 
     def _breaks(self, line: str, index: int) -> bool:
         """(1.3.11) Whether the carriage return at ``index`` reads as a line break."""
@@ -2112,6 +2132,11 @@ _RC_FILE_TOOLS = frozenset(
     | {"rpmspec", "rpmbuild", "rpmkeys", "rpmsign", "dpkg", "apt-get", "apt", "aptitude"}
 )
 _HOME_VARIABLES = frozenset({"HOME", "XDG_CONFIG_HOME"})
+#: (1.3.13) GNU parallel and sem read options from ``config`` in each of
+#: ``$PARALLEL_HOME``, ``$XDG_CONFIG_HOME/parallel``, each ``$XDG_CONFIG_DIRS/parallel``
+#: and ``$HOME/.parallel``, and from ``$HOME/.parallelrc`` (parallel 20261122,
+#: ``init_globals`` and ``parse_options``): options there can carry ``--rpl`` or ``-I``.
+_PARALLEL_CONFIG_VARIABLES = _HOME_VARIABLES | {"PARALLEL_HOME", "XDG_CONFIG_DIRS"}
 #: Programs that run a command in ``$SHELL`` (1.3.1): split's ``--filter``, gdb's ``run``;
 #: (1.3.11) kubectl edit's editor (``kubectl edit --help``, 1.36: "it will first attempt to
 #: use the shell that has been defined in the 'SHELL' environment variable").
@@ -8634,6 +8659,8 @@ def _past_builtin_prefixes(argv: list[str]) -> list[str]:
                 return argv
             if prefix == "exec" and letters.find("a") == len(letters) - 1:
                 index += 1  # `-a NAME`; `-aNAME` holds it
+    if index >= len(argv):
+        return argv  # `exec -a NAME` with no command after it runs nothing
     return argv[index:]
 
 
@@ -11086,7 +11113,9 @@ class _Starter:
     options whose line an interactive shell runs with an ``exit`` added after it
     (:meth:`ShellCommandPolicy._kept_open`); ``folded`` (1.3.13), a long option name is
     also read in ASCII lower case (:func:`_starter_step`), and with ``folded_only`` only
-    so when the starter knows it in lower case."""
+    so when the starter knows it in lower case; ``numbers`` (1.3.13), options whose value
+    is optional and a number, which take the next word only when it is one
+    (:func:`_number_step`)."""
 
     values: frozenset[str] = frozenset()
     pairs: frozenset[str] = frozenset()
@@ -11108,6 +11137,7 @@ class _Starter:
     kept_open: frozenset[str] = frozenset()
     folded: bool = False
     folded_only: bool = False
+    numbers: frozenset[str] = frozenset()
 
 
 #: uv run, ``uv run --help`` (uv 0.9.18), https://docs.astral.sh/uv/reference/cli/#uv-run:
@@ -11602,6 +11632,7 @@ def _starter_names(starter: _Starter) -> frozenset[str]:
         | starter.trailing
         | starter.directory
         | starter.idle
+        | starter.numbers
     )
 
 
@@ -11617,6 +11648,8 @@ def _long_step(starter: _Starter, args: list[str], index: int, word: str) -> lis
     name, equals, value = word.partition("=")
     if equals:
         return [([(name, value)], index + 1)]
+    if name in starter.numbers:
+        return _number_step([], name, args, index)
     if name in starter.pairs:
         return [([(name, " ".join(args[index + 1 : index + 3]))], index + 3)]
     if name in takes:
@@ -11627,25 +11660,65 @@ def _long_step(starter: _Starter, args: list[str], index: int, word: str) -> lis
 
 
 def _short_step(starter: _Starter, args: list[str], index: int) -> list[_OptionStep]:
-    """The readings of the short option cluster ``args[index]`` (1.3.11)."""
+    """The readings of the short option cluster ``args[index]`` (1.3.11). A letter the
+    starter does not know is read as taking the rest of the word or the next word as its
+    value and (1.3.13) as a flag the rest of the cluster follows, so a known letter after
+    it is read (``-YJ prof``); a ``numbers`` letter is read as Getopt::Long reads an
+    optional number (``-l5k`` is ``-l 5 -k``)."""
     word = args[index]
     takes = starter.values | starter.lines | starter.directory
     known = starter.flags | starter.joined | starter.idle | starter.trailing
     following = args[index + 1] if index + 1 < len(args) else ""
     found: list[tuple[str, str]] = []
+    steps: list[_OptionStep] = []
+    unknown = 0
     for position in range(1, len(word)):
         letter, rest = f"-{word[position]}", word[position + 1 :]
         if letter in takes:
             if rest:
-                return [([*found, (letter, rest)], index + 1)]
-            return [([*found, (letter, following)], index + 2)] if index + 1 < len(args) else []
-        if letter not in known:
-            return [
-                ([*found, (letter, rest)], index + 1),
-                ([*found, (letter, following)], index + 2),
-            ]
+                return [*steps, ([*found, (letter, rest)], index + 1)]
+            if index + 1 < len(args):
+                steps.append(([*found, (letter, following)], index + 2))
+            return steps
+        if letter in starter.numbers and not rest:
+            return [*steps, *_number_step(found, letter, args, index)]
+        if letter in starter.numbers and _ascii_digits(rest):
+            return [*steps, ([*found, (letter, rest)], index + 1)]
+        if letter not in known and (letter not in starter.numbers or _has_digit(rest)):
+            unknown += 1
+            if unknown > _MAX_UNKNOWN_LETTERS:
+                raise _Unanalyzable("its options hold more letters than the check follows")
+            steps.append(([*found, (letter, rest)], index + 1))
+            if letter not in starter.numbers:
+                steps.append(([*found, (letter, following)], index + 2))
+            if not rest:
+                return steps
         found.append((letter, ""))
-    return [(found, index + 1)]
+    return [*steps, (found, index + 1)]
+
+
+#: (1.3.13) The letters a starter does not know that one option cluster may hold: each is
+#: read three ways, the cluster going on after it (:func:`_short_step`).
+_MAX_UNKNOWN_LETTERS = 8
+
+
+def _has_digit(text: str) -> bool:
+    return any("0" <= character <= "9" for character in text)
+
+
+def _number_step(
+    found: list[tuple[str, str]], name: str, args: list[str], index: int
+) -> list[_OptionStep]:
+    """The readings of the ``numbers`` option ``name``, written last in ``args[index]``
+    with no value (1.3.13): Getopt::Long takes the next word as its value only when it
+    reads as a number (``l:f``; ``-l 5`` is 5, ``-l convert`` is ``-l`` alone), so a word
+    of ASCII digits is read as the value, one with no digit as the next word, and any
+    other both ways (``-5``, ``1e3`` and ``0x5`` are numbers to Getopt::Long 2.52)."""
+    alone = ([*found, (name, "")], index + 1)
+    if index + 1 >= len(args) or not _has_digit(args[index + 1]):
+        return [alone]
+    taken = ([*found, (name, args[index + 1])], index + 2)
+    return [taken] if _ascii_digits(args[index + 1]) else [alone, taken]
 
 
 def _starter_options(
@@ -11862,44 +11935,16 @@ def _exit_runs_last(line: str) -> bool:
     which bash reads as part of a word (``fi\r`` closes nothing)."""
     if "\r" in line:
         return False  # bash reads it in a word, which the scan here does not
+    text = line + "\nexit"
     try:
-        if _Line.scan(line).body_heredoc:
-            stripped = _without_bodies(line)
-            if stripped is None:
-                return False
-            line = stripped
-        scanned = _Line.scan(line + "\nexit")
-        return _ExitReader(scanned).reads_exit_last()
+        if _Line.scan(text).body_heredoc:
+            # (1.3.13) each body line, its delimiter's included, left empty as bash reads
+            # it (`<<-` strips its tabs, a quoted delimiter is read whole), the `exit` too
+            # when it is one; a body that does not end raises
+            text = _joined(text, blank=True)
+        return _ExitReader(_Line.scan(text)).reads_exit_last()
     except (_Unanalyzable, ValueError, IndexError):
         return False
-
-
-#: (1.3.13) A heredoc delimiter :func:`_without_bodies` reads: ``<<-EOF`` and ``<< -EOF``
-#: scan alike, and a ``$'...'`` word keeps its spelling.
-_PLAIN_DELIMITER = re.compile(r"[A-Za-z0-9_.]+")
-
-
-def _without_bodies(line: str) -> str | None:
-    """``line`` without its heredoc bodies and their delimiter lines (1.3.13): each body
-    runs from the line after its ``<<`` to a line that is its delimiter alone. None when a
-    body does not end, a line does not scan alone (a quote across lines, a line ending in a
-    backslash) or the delimiter is not a plain word (:data:`_PLAIN_DELIMITER`)."""
-    pending: list[str] = []
-    kept: list[str] = []
-    for text in line.split("\n"):
-        if pending:
-            if text == pending[0]:
-                pending.pop(0)
-            continue
-        tokens = _Line.scan(text).tokens
-        for index, (token, is_operator) in enumerate(tokens):
-            if is_operator and token == "<<":
-                after = tokens[index + 1] if index + 1 < len(tokens) else ("", True)
-                if after[1] or not _PLAIN_DELIMITER.fullmatch(after[0]):
-                    return None
-                pending.append(after[0])
-        kept.append(text)
-    return None if pending else "\n".join(kept)
 
 
 @dataclass
@@ -11951,6 +11996,7 @@ class _ExitReader:
     def __init__(self, scanned: _Line) -> None:
         self.tokens, self.breaks = scanned.tokens, scanned.breaks
         self.plain_arrays, self.descriptors = scanned.plain_arrays, scanned.descriptors
+        self.declaring_words = scanned.declaring
         self.frames: list[_Frame] = []
         self.command_position = True
         self.completed = False  # a command ended, no separator since
@@ -11958,6 +12004,8 @@ class _ExitReader:
         self.inside = ""  # "array" in NAME=(...), "test" in [[ ... ]]
         self.last_word = ""
         self.assigned = False  # only assignments so far in this command
+        self.declaring = False  # (1.3.13) this command's word is a declaring builtin
+        self.word_index = -1
         self.closed = False  # a compound command or [[ test ended, no separator since
 
     def reads_exit_last(self) -> bool:
@@ -11978,11 +12026,11 @@ class _ExitReader:
         if self.inside:
             self._inside(index, token, is_operator)
         elif index in self.breaks:
-            self.assigned = self.closed = False
+            self.assigned = self.closed = self.declaring = False
             self._break()
         elif is_operator:
             if token != "(" and "<" not in token and ">" not in token:
-                self.assigned = self.closed = False  # a redirection keeps them
+                self.assigned = self.closed = self.declaring = False  # a redirection keeps them
             self._operator(index, token)
         else:
             self._word(index, token)
@@ -12050,8 +12098,8 @@ class _ExitReader:
         top = self.frames[-1] if self.frames else None
         if top is not None and top.kind == "case" and top.part == "pattern" and not top.commands:
             return  # `(a)`, the optional opening of a pattern
-        if self.assigned and index in self.plain_arrays:
-            self.inside = "array"  # `NAME=(...)`, `NAME+=(...)`
+        if (self.assigned or self.declaring) and index in self.plain_arrays:
+            self.inside = "array"  # `NAME=(...)`, `NAME+=(...)`, (1.3.13) `declare NAME=(`
             return
         if self.assigned:
             raise _Unanalyzable("it opens a parenthesis after an assignment")
@@ -12087,6 +12135,7 @@ class _ExitReader:
         elif not self.command_position:
             self.completed = True
         else:
+            self.word_index = index
             self._command_word(token)
 
     def _case_word(self, top: _Frame, token: str) -> None:
@@ -12141,6 +12190,7 @@ class _ExitReader:
             self._start_command()
             self.pending, self.command_position, self.completed = "", False, True
             self.assigned = False
+            self.declaring = self.word_index in self.declaring_words
 
     def _move(self, top: _Frame | None, token: str) -> None:
         kind, parts, after = _MOVERS[token]
@@ -12285,13 +12335,48 @@ _PARALLEL = _Starter(
         "--seqreplace --shard --shell-completion --slotreplace --ssh-delay --tagstring "
         "--term-seq --total-jobs --total --tmpdir --timeout --transferfile --tf --trc "
         "--trim --workdir --wd -L --match --process-slot-var --group-by"
+        # (1.3.13) the rest of its table but the options :data:`_PARALLEL_CODE` refuses;
+        # ``-U``, ``-B``, ``-W`` and ``-H`` are retired, an error
+        " --debug -D --result -U --sshdelay --tag-string --ctag-string --ctagstring "
+        "--transfer-file --transfer-files --transferfiles -B --work-dir -W --tempdir -H "
+        "--totaljobs --ms --argsep --argfilesep --linkinputsource --xapplyinputsource "
+        "--haltonerror --termseq --maxprocs --maxchars --processslotvar --maxargs "
+        "--maxreplaceargs --col-sep --min-version --semaphoretimeout --semaphorename "
+        "--blocksize --blocktimeout --_parset --_pipe_block --_buf_start --_buf_growth "
+        "--_buf_cap --shellcompletion"
     ),
     flags=_names(
         "-k --keep-order --tag -v --verbose -q --quote -0 --null --dry-run --pipe "
         "--pipe-part --progress --bar --eta --will-cite --citation -u --ungroup -X -m "
         "--xargs --shuf --nonall --onall --plus --line-buffer --group --cat --fifo --csv "
         "--fg --bg --semaphore --tmux --tmuxpane --lb -h --help --version"
+        # (1.3.13) the rest of parallel 20261122's table (``options_completion_hash``):
+        # an option missing here was read both ways, so `--link echo {1}` read `echo` as
+        # its value and the input as the command
+        " --resume --resume-failed --resumefailed --silent --keeporder --no-keep-order "
+        "--nokeeporder --nok --no-k -g --latest-line --latestline --ll --line-buffered "
+        "--linebuffer --linebuffered --tmux-pane --noswap --max-line-length-allowed "
+        "--maxlinelengthallowed --number-of-cpus --numberofcpus --number-of-sockets "
+        "--numberofsockets --number-of-cores --numberofcores --number-of-threads "
+        "--numberofthreads --use-sockets-instead-of-threads --usesocketsinsteadofthreads "
+        "--use-cores-instead-of-threads --usecoresinsteadofthreads "
+        "--use-cpus-instead-of-cores --usecpusinsteadofcores --shell-quote --shellquote "
+        "--shell_quote --ctag --color --colour --color-failed --colour-failed --colorfailed "
+        "--colourfailed --color-fail --colour-fail --colorfail --colourfail --cf "
+        "--filter-hosts --filterhosts --filter-host --controlmaster -M --transfer --cleanup "
+        "--ctrl-c --ctrlc --no-ctrl-c --no-ctrlc --noctrlc --compress --open-tty -o --tty -T "
+        "--dryrun --dr --recordenv --record-env --session --plain --tollef --gnu --link "
+        "--xapply --bibtex --willcite --nn --nonotice --no-notice --no-run-if-empty "
+        "--norunifempty -r --interactive -p -t -V --show-limits --showlimits --exit -x "
+        "--wait --_pipe-means-argfiles -Y --skip-first-line --skipfirstline --unsafe --_bug "
+        "--spreadstdin --round-robin --roundrobin --round --regexp --regex --remove-rec-sep "
+        "--removerecsep --rrs --output-as-files --outputasfiles --files --output-as-files0 "
+        "--outputasfiles0 --files0 --pipepart --tee --hgrp --hostgrp --hostgroup --hostgroups "
+        "--embed --fast --_no_blocksize_warning"
     ),
+    # (1.3.13) Getopt::Long's ``max-lines|maxlines|l:f``: the next word is its value only
+    # when it reads as a number (:func:`_number_step`)
+    numbers=_names("-l --max-lines --maxlines"),
 )
 #: parallel's options that run a program or Perl code of their own (``--rpl``,
 #: ``--filter``, ``--parens``, which renames ``{= =}``, the compressors, ``--combineexec``,
@@ -12308,6 +12393,10 @@ _PARALLEL_CODE = _names(
     # goes into ``perl -F``; ``--template file=repl`` reads the file's text as a command
     # line's, ``{= =}`` included
     " --group-by --groupby --shard --bin --template --tmpl"
+    # (1.3.13) the other names parallel 20261122 gives those options
+    " --sqlmaster --sqlworker --sqlandworker --rsyncopts --use-compress-program "
+    "--usecompressprogram --compressprogram --use-decompress-program "
+    "--usedecompressprogram --decompressprogram --combine-exec --combineexecutable"
 )
 #: The words that start parallel's argument sources.
 _PARALLEL_SOURCES = frozenset({":::", ":::+", "::::", "::::+"})
@@ -12318,7 +12407,7 @@ _PARALLEL_SOURCES = frozenset({":::", ":::+", "::::", "::::+"})
 #: that is no option of its own (Getopt::Long takes a unique prefix; ``--arg-file`` is
 #: ``-a``).
 _PARALLEL_SEPARATORS = _names("--arg-sep --argsep --arg-file-sep --argfilesep")
-_PARALLEL_KNOWN = _PARALLEL.values | _PARALLEL.flags | _PARALLEL_CODE
+_PARALLEL_KNOWN = _PARALLEL.values | _PARALLEL.flags | _PARALLEL.numbers | _PARALLEL_CODE
 
 
 def _moves_parallel_sources(name: str) -> bool:
@@ -12358,7 +12447,8 @@ _PARALLEL_PLAIN_VALUES: dict[str, re.Pattern[str]] = {
             "--timeout --delay --block-timeout --blocktimeout --bt --semaphore-timeout "
             "--semaphoretimeout --st"
         ),
-        re.compile(r"(?:[0-9]+(?:\.[0-9]+)?[dhmsDHMS]?)+(?:auto)?|[0-9]+(?:\.[0-9]+)?%"),
+        # (1.3.13) a sign too: `--semaphore-timeout -10` exits after 10 seconds
+        re.compile(r"[-+]?(?:[0-9]+(?:\.[0-9]+)?[dhmsDHMS]?)+(?:auto)?|[0-9]+(?:\.[0-9]+)?%"),
     ),
     "--limit": re.compile(rf"(?:io|mem|load)[ \t]+{_PARALLEL_SIZE}"),
     **dict.fromkeys(_names("--term-seq --termseq"), re.compile(r"[A-Za-z0-9,]*")),
@@ -12517,24 +12607,86 @@ def _is_parallel_option(name: str, option: str) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class _Strings:
+    """(1.3.13) The replacement strings parallel reads in a word, as one search of
+    ``renamed|braced`` finds them (leftmost first, ``renamed`` first at one place):
+    ``braced``, the strings that end with ``}`` (its default ones, ``--plus``'s,
+    ``--header``'s and a value an option renames one to that starts with ``{``), searched
+    only up to the last ``}`` of the word (:func:`_brace_end`), and ``renamed``, a value
+    that does not start with ``{`` (``-I @@``), searched through the whole word."""
+
+    braced: re.Pattern[str]
+    renamed: re.Pattern[str] | None = None
+
+    @classmethod
+    def of(cls, defaults: str, value: str | None = None, *, braced: bool = False) -> _Strings:
+        """The strings ``defaults`` gives, with the pattern of the string an option
+        renames one to, ``value`` (:func:`_parallel_value_pattern`), if any: ``braced``
+        when that string starts with ``{``, and so ends with ``}``."""
+        if value is None:
+            return cls(re.compile(defaults))
+        if braced:
+            return cls(re.compile(f"{value}|{defaults}"))
+        return cls(re.compile(defaults), re.compile(value))
+
+    def finditer(self, text: str) -> Iterator[re.Match[str]]:
+        """Each string in ``text``, in order; neither pattern matches an empty text."""
+        end = _brace_end(text)
+        if self.renamed is None:
+            yield from self.braced.finditer(text, 0, end)
+            return
+        renamed, braced = self.renamed.search(text), self.braced.search(text, 0, end)
+        while (found := _leftmost(renamed, braced)) is not None:
+            yield found
+            if renamed is not None and renamed.start() < found.end():
+                renamed = self.renamed.search(text, found.end())
+            if braced is not None and braced.start() < found.end():
+                braced = self.braced.search(text, found.end(), end)
+
+    def sub(self, put: Callable[[re.Match[str]], str], text: str) -> str:
+        """``text`` with each string replaced by what ``put`` gives for it."""
+        pieces, place = [], 0
+        for found in self.finditer(text):
+            pieces += [text[place : found.start()], put(found)]
+            place = found.end()
+        return "".join(pieces) + text[place:]
+
+
+def _leftmost(first: re.Match[str] | None, second: re.Match[str] | None) -> re.Match[str] | None:
+    """The match of the two that starts first, ``first`` where both start at one place."""
+    if first is not None and (second is None or first.start() <= second.start()):
+        return first
+    return second
+
+
+def _brace_end(text: str) -> int:
+    """Where a search of ``text`` for strings that end with ``}`` may stop (1.3.13): past
+    its last ``}``. From each start after it a lazy group of parallel's patterns scanned to
+    the end of the text and failed, which made the search quadratic (``{:-x`` written
+    3,200 times took 12 s)."""
+    return text.rfind("}") + 1
+
+
 def _parallel_strings(
     options: list[tuple[str, str]],
     sources: list[str] | None = None,
     plain: frozenset[str] = frozenset(),
-) -> list[tuple[re.Pattern[str], str | None]]:
+) -> list[tuple[_Strings, str | None]]:
     """Where parallel may put its input in a command line (1.3.13): a pattern of the
     strings it reads (:func:`_parallel_read_strings`), then one of each value an option
     renames one to with them, with that value. Options read two ways give values of both
     readings, and a value put where the other reading's program is hides that reading's
     command, so each is put on its own."""
     defaults = _parallel_read_strings(options, sources, plain)
-    patterns: list[tuple[re.Pattern[str], str | None]] = [(re.compile(defaults), None)]
+    patterns: list[tuple[_Strings, str | None]] = [(_Strings.of(defaults), None)]
     values = _parallel_renamed(options)[0]
     _within_starts("parallel", len(values))
     for value in sorted(values):
-        for spaced in (True, False) if not value.startswith("{") else (True,):
+        braced = value.startswith("{")
+        for spaced in (True, False) if not braced else (True,):
             pattern = _parallel_value_pattern(value, spaced=spaced)
-            patterns.append((re.compile(f"{pattern}|{defaults}"), value))
+            patterns.append((_Strings.of(defaults, pattern, braced=braced), value))
     return patterns
 
 
@@ -12567,7 +12719,7 @@ def _parallel_value_in(value: str | None, words: list[str]) -> bool:
     return any(pattern.search(word) for word in words)
 
 
-def _parallel_matches(words: list[str], pattern: re.Pattern[str]) -> list[tuple[int, int, str]]:
+def _parallel_matches(words: list[str], pattern: _Strings) -> list[tuple[int, int, str]]:
     """Each string ``pattern`` finds in parallel's command ``words``, read word by word as
     parallel reads them (``replace_rpl_def`` on each word: a string never spans two), with
     its start and end in the line the words join (1.3.13)."""
@@ -12736,7 +12888,7 @@ def _parallel_with_input(
 
 
 def _parallel_inputs(
-    words: list[str], pattern: re.Pattern[str], quoting: bool
+    words: list[str], pattern: _Strings, quoting: bool
 ) -> list[tuple[int, int, str]]:
     """The replacement strings ``pattern`` finds in parallel's command ``words`` that put
     input in, not a number (1.3.13, :func:`_parallel_matches`); one inside a quoted word of
@@ -12749,7 +12901,7 @@ def _parallel_inputs(
     return found
 
 
-def _put_input(pattern: re.Pattern[str], text: str, put: str = _PARALLEL_INPUT) -> str:
+def _put_input(pattern: _Strings, text: str, put: str = _PARALLEL_INPUT) -> str:
     """``text`` with ``put`` (:data:`_PARALLEL_INPUT`) at each replacement string
     ``pattern`` finds that is no number (1.3.13)."""
     return pattern.sub(lambda m: m.group() if _PARALLEL_NUMBER.fullmatch(m.group()) else put, text)
@@ -12834,9 +12986,43 @@ def _refuse_input_evaluated_again(line: Inner) -> None:
             if named != line:  # `let a[{}]++`
                 _refuse_input_evaluated_again(named)
             return  # the walk of the input as `{}` reads the line
+    shadowed = any(_program(segment[0]) == "alias" for segment in segments if segment)
+    shadowed = shadowed or bool(isinstance(line, str) and _Line.scan(line).functions)
     for segment in segments:
-        _evaluated_again(walk.command, segment, 0, False, False, None)
+        assigned = None if shadowed else _declared_as_assigned(segment)
+        if assigned is None:
+            _evaluated_again(walk.command, segment, 0, False, False, None)
+            continue
+        try:  # (1.3.13) as the assignments alone; any refusal of theirs stands
+            walk.command(assigned, 0, False, False, None)
+        except _READER_ERRORS:
+            raise _Unanalyzable("it sets a variable a `$` value names") from None
     _evaluated_again(walk._refuse_re_evaluated)
+
+
+#: (1.3.13) The declaring builtins whose ``NAME=VALUE`` words assign as the plain
+#: assignments would. bash's ``declare``, ``typeset`` and ``local`` read a quoted compound
+#: value into an array the line made (``declare -a x; declare x="$1"`` runs the
+#: substitutions in its subscripts, bash 5.3 and 3.2); ``export`` and ``readonly`` keep
+#: the value a string.
+_ASSIGNING_DECLARERS = frozenset({"export", "readonly"})
+
+
+def _declared_as_assigned(segment: list[str]) -> list[str] | None:
+    """The ``NAME=VALUE`` words of an :data:`_ASSIGNING_DECLARERS` command with no option
+    (1.3.13), each name a plain ASCII identifier: ``export F="$1"`` sets ``F`` to the
+    input as ``F="$1"`` does, so the input is a value there, not a name. None for any other
+    command, a quoted builtin name included."""
+    if len(segment) < 2 or segment[0] not in _ASSIGNING_DECLARERS:
+        return None
+    assigned: list[str] = []
+    for word in segment[1:]:
+        name, equals, _ = word.partition("=")
+        if not (name.isascii() and name.isidentifier()):
+            return None
+        if equals:
+            assigned.append(word)
+    return assigned or None
 
 
 #: (1.3.13) A word of a line, where a bracket may hold a subscript; and the name the input
@@ -12908,6 +13094,13 @@ def _parallel(argv: list[str], *, waits: bool = False) -> list[Inner]:
         raise _Unanalyzable("parallel runs Perl code in a replacement string")
     starts, options = _starter_options(_PARALLEL, args)
     _within_starts("parallel", len(starts))
+    if any(
+        start < len(args) and len(args[start]) > 1 and args[start][0] == "+" for start in starts
+    ):
+        # (1.3.13) Getopt::Long takes `+` before a long option as it takes `--` unless
+        # POSIXLY_CORRECT is set (Getopt::Long 2.52, `bundling` and `require_order` too):
+        # `+pipe` and `+arg-sep @@` are options where the command would start
+        raise _Unanalyzable("parallel reads a word starting with + as an option")
     names = {option for option, _ in options}
     if any(
         name in _PARALLEL_CODE
@@ -12970,14 +13163,18 @@ def _parallel_runs_perl(word: str) -> bool:
     ``:%`` after a ``{`` whose text up to the next ``}`` is no plain printf conversion
     (read wherever the string starts: ``{seq(.*?)}`` may take a ``}`` before its format),
     or a ``seq`` / ``slot`` suffix, up to its format, that is no plain arithmetic."""
+    opened, end = word.find("{"), -1
     for found in re.finditer(":%", word):
-        end = word.find("}", found.end())
-        if "{" in word[: found.start()] and end != -1:
-            if not _PARALLEL_PLAIN_FORMAT.fullmatch(word[found.start() + 1 : end]):
+        if end < found.end():  # (1.3.13) each `}` found once: the search was quadratic
+            end = word.find("}", found.end())
+            if end == -1:
+                break
+        if -1 < opened < found.start():
+            if not _PARALLEL_PLAIN_FORMAT.fullmatch(word, found.start() + 1, end):
                 return True
     return any(
         not _PARALLEL_ARITHMETIC.fullmatch(match.group(1).partition(":%")[0])
-        for match in _PARALLEL_COUNTER.finditer(word)
+        for match in _PARALLEL_COUNTER.finditer(word, 0, _brace_end(word))
     )
 
 
@@ -13254,11 +13451,11 @@ def _parallel_literal_places(
     values = [value for value in _parallel_renamed(options)[0] if value != renamed]
     if any(_parallel_value_in(value, words) for value in values):
         return None
-    pattern = _parallel_read_strings(options, reading.sources, reading.plain)
-    if renamed is not None:
-        pattern = f"{_parallel_value_pattern(renamed, spaced=spaced)}|{pattern}"
+    defaults = _parallel_read_strings(options, reading.sources, reading.plain)
+    value = None if renamed is None else _parallel_value_pattern(renamed, spaced=spaced)
+    pattern = _Strings.of(defaults, value, braced=bool(renamed and renamed.startswith("{")))
     places: list[tuple[int, int, int | None]] = []
-    for start, end, text in _parallel_inputs(words, re.compile(pattern), "-q" in setting.last):
+    for start, end, text in _parallel_inputs(words, pattern, "-q" in setting.last):
         plain = _PARALLEL_PLAIN_STRING.fullmatch(text)
         if plain is None and (renamed is None or not text.startswith(renamed)):
             return None
@@ -13401,12 +13598,16 @@ def _queue_reading_idle(words: list[str], values: str, inert: str) -> bool:
     it holds (``at -f -l now`` reads the file ``-l``). The options end at ``--`` and at
     the first operand, as BSD's getopt (macOS) reads them: GNU's reads on past an operand
     (``crontab - -l`` lists there and installs stdin on macOS), so it meets such an option
-    wherever BSD's does, and BSD's reading alone decides."""
+    wherever BSD's does, and BSD's reading alone decides. ``-V`` counts only when no
+    operand follows (1.3.13)."""
     index = 0
+    version = False
     while index < len(words):
         word = words[index]
         index += 1
-        if word == "--" or not word.startswith("-") or word == "-":
+        if word == "--":
+            return version and index == len(words)
+        if not word.startswith("-") or word == "-":
             return False
         if word in ("--help", "--version"):
             return True
@@ -13416,9 +13617,13 @@ def _queue_reading_idle(words: list[str], values: str, inert: str) -> bool:
             if letter in values:
                 index += 1 if position + 1 == len(word) else 0
                 break
-            if letter in inert:
+            if letter == "V":
+                # (1.3.13) the version starts nothing only with no operand after it: Debian
+                # at exits at it today, and a release that went on would queue the job
+                version = True
+            elif letter in inert:
                 return True
-    return False
+    return version
 
 
 #: The programs that queue commands for atd or cron (1.3.11).
@@ -20945,20 +21150,39 @@ _KEPT_OPEN = _ShellKeptOpen(redirect_deny=(), read_deny=())
 _RUNS_TEXT_ELSEWHERE = frozenset({".", "source", "fc"})
 
 
+def _command_word_first(argv: list[str]) -> list[str]:
+    """``argv`` from its command word (1.3.13): past builtin prefixes
+    (:func:`_past_builtin_prefixes`) and the keywords before a command (``then``, ``!``,
+    ``{``, ``time``), each as often as they come (``then builtin alias``)."""
+    words = argv
+    while True:
+        stepped = _past_builtin_prefixes(words) if words else words
+        index = 0
+        while index < len(stepped) - 1 and stepped[index] in _BEFORE_A_COMMAND:
+            index += 1
+        stepped = stepped[index:]
+        if stepped == words:
+            return words
+        words = stepped
+
+
 def _keeps_open(argv: list[str]) -> bool:
     """(1.3.13) Whether a command of a nix-shell ``--command`` line may keep its shell open:
-    a word of :data:`_KEEPING_OPEN` or ``extdebug`` anywhere in it (with ``shopt -s
-    extdebug``, a ``DEBUG`` trap that fails skips the command after it, the ``exit``
-    included); as its command, past builtin prefixes, one of
-    :data:`_RUNS_TEXT_ELSEWHERE` (what it runs is not on the line and may ``return``), a
-    word holding a ``$`` or a backtick, whose value is not on the line, or a ``trap`` that
-    names ``DEBUG`` (bash reads trap names in any case)."""
-    if not _KEEPING_OPEN.isdisjoint(argv) or any(w.casefold() == "extdebug" for w in argv):
+    ``extdebug`` anywhere in it (with ``shopt -s extdebug``, a ``DEBUG`` trap that fails
+    skips the command after it, the ``exit`` included); as its command, past builtin
+    prefixes and keywords (:func:`_command_word_first`, 1.3.13: until then a word of
+    :data:`_KEEPING_OPEN` anywhere counted, so ``git log --grep return`` did), one of
+    :data:`_KEEPING_OPEN` or :data:`_RUNS_TEXT_ELSEWHERE` (what it runs is not on the
+    line and may ``return``), a word holding a ``$`` or a backtick, whose value is not on
+    the line, or a ``trap`` that names ``DEBUG`` (bash reads trap names in any case)."""
+    if any(w.casefold() == "extdebug" for w in argv):
         return True
-    if not argv:
+    words = _command_word_first(argv)
+    if not words:
         return False
-    words = _past_builtin_prefixes(argv)  # the walk gives each argv past its assignments
     program = words[0]
+    if program in _KEEPING_OPEN:
+        return True  # (1.3.13) as the command only: `git log --grep return` returns nothing
     if program == "trap" and any(w.casefold() in ("debug", "sigdebug") for w in words[1:]):
         return True
     return program in _RUNS_TEXT_ELSEWHERE or "$" in program or "`" in program
@@ -22497,6 +22721,12 @@ class _Walk:
             if _tool_name(argv[0]) in _RC_FILE_TOOLS and _HOME_VARIABLES & self.values.keys():
                 # (1.3.1) `HOME=/tmp/e psql`: psql runs $HOME/.psqlrc, as PSQLRC= does
                 raise _Unanalyzable(f"it points {program} at startup files the policy cannot see")
+            if (
+                _tool_name(argv[0]) in _PARALLEL_PROGRAMS
+                and _PARALLEL_CONFIG_VARIABLES & self.values.keys()
+            ):
+                # (1.3.13) `PARALLEL_HOME=. parallel ...` reads ./config as its options
+                raise _Unanalyzable(f"it points {program} at option files the policy cannot see")
             if _tool_name(argv[0]) in _SHELL_PREFIX_PROGRAMS and "SHELL" in self.values:
                 raise _SetsVariable("it sets SHELL")  # (1.3.1) `export SHELL=x; split ...`
             self.lines.append(
