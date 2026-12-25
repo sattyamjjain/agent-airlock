@@ -12119,7 +12119,7 @@ class _ExitReader:
                 # assignments (`x=1 >f a=(1)`, `a=(1) >f b=(2)`), before a declaring
                 # builtin (`x=1 >f declare a=(1)`) or among its words (`declare >f a=(1)`)
                 self.redirected = True
-            elif token != "(":
+            elif token != "(":  # nosec B105 - a shell token, not a password
                 self.assigned = self.closed = self.declaring = self.redirected = False
             self._operator(index, token)
         else:
@@ -12151,7 +12151,7 @@ class _ExitReader:
         if "<" in token or ">" in token:
             self._start_command()
             self.pending = "redirect"
-        elif token == "|" and self._in_patterns():
+        elif token == "|" and self._in_patterns():  # nosec B105 - a shell token, not a password
             if not self.pattern_word:
                 raise _Unanalyzable("it reads a | with no case pattern before it")  # `|a)`
             self.pattern_word = False
@@ -12160,9 +12160,9 @@ class _ExitReader:
             self._separator(token)
         elif token in (";;", ";&", ";;&"):
             self._arm_end()
-        elif token == "(":
+        elif token == "(":  # nosec B105 - a shell token, not a password
             self._open_parenthesis(index)
-        elif token == ")":
+        elif token == ")":  # nosec B105 - a shell token, not a password
             self._close_parenthesis()
         else:
             raise _Unanalyzable(f"it holds the operator {token}")
@@ -12173,7 +12173,7 @@ class _ExitReader:
 
     def _separator(self, token: str) -> None:
         top = self.frames[-1] if self.frames else None
-        if token == ";" and top is not None and top.kind == "loop" and top.part == "head":
+        if token == ";" and top is not None and top.kind == "loop" and top.part == "head":  # nosec B105 - a shell token, not a password
             top.part = "head-end"
             self.command_position, self.completed = True, False
             return
@@ -12240,9 +12240,9 @@ class _ExitReader:
     def _case_word(self, top: _Frame, token: str) -> None:
         if top.part == "word":
             top.part = "in"
-        elif top.part == "in" and token == "in":
+        elif top.part == "in" and token == "in":  # nosec B105 - a shell token, not a password
             top.part = "pattern"
-        elif top.part == "pattern" and token == "esac" and not top.commands:
+        elif top.part == "pattern" and token == "esac" and not top.commands:  # nosec B105 - a shell token, not a password
             self._close()
         elif top.part == "pattern":
             if self.pattern_word:  # (1.3.13) bash 5.3 and 3.2: `a b)` is a syntax error
@@ -12253,12 +12253,12 @@ class _ExitReader:
             raise _Unanalyzable("it reads case without in")
 
     def _loop_head(self, top: _Frame, token: str) -> None:
-        if token == "do" and (top.part == "head-end" or top.commands == 1):
+        if token == "do" and (top.part == "head-end" or top.commands == 1):  # nosec B105 - a shell token, not a password
             top.part, top.commands = "body", 0
             self.command_position, self.completed = True, False
         elif top.part == "head" and top.commands < 2:
             top.commands += 1  # the name, then `in`
-            if top.commands == 2 and token != "in":
+            if top.commands == 2 and token != "in":  # nosec B105 - a shell token, not a password
                 raise _Unanalyzable("it reads a loop head it does not follow")
         elif top.part == "head":
             top.commands += 1  # a word of the list; `do` among them is a word
@@ -12279,11 +12279,11 @@ class _ExitReader:
             self.pending, self.completed = "", False
         elif token in _MOVERS:
             self._move(top, token)
-        elif token == "esac" and top is not None and top.kind == "case" and not self.pending:
+        elif token == "esac" and top is not None and top.kind == "case" and not self.pending:  # nosec B105 - a shell token, not a password
             self._close()
         elif token in ("!", "time"):
             self.pending = "prefix"
-        elif token == "[[":
+        elif token == "[[":  # nosec B105 - a shell token, not a password
             self._start_command()
             self.inside, self.pending = "test", ""
         elif token in _UNFOLLOWED:
