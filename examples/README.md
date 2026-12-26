@@ -56,6 +56,10 @@ Agent-Airlock preserves `__signature__` and `__annotations__` so frameworks can 
 | [`error_hooks.py`](error_hooks.py) | Error recovery hooks (on_validation_error, on_blocked, on_rate_limit) |
 | [`hr_dismissal_escalation.py`](hr_dismissal_escalation.py) | Dismissal and discipline run only after a person approves that exact call, once (approval ledger; EU Quality Jobs Act proposal, not yet law) |
 | [`agt_policy_backend.py`](agt_policy_backend.py) | Airlock's argument contract as a policy backend inside Microsoft's Agent Governance Toolkit (`PolicyEvaluator.add_backend`). An example, not a shipped adapter; it needs the toolkit's pinned environment (`benchmarks/vs_agt/requirements-agt.txt`) |
+| [`capability_union_boundary.py`](capability_union_boundary.py) | Capability-union boundary: the `capabilities=` allowlist |
+| [`escalation_threshold.py`](escalation_threshold.py) | Escalation-threshold example |
+| [`handle_capability.py`](handle_capability.py) | Opaque-handle capability example |
+| [`model_tier_budget.py`](model_tier_budget.py) | Per-model-tier cost budget example |
 
 ### MCP Integration
 
@@ -74,6 +78,7 @@ Agent-Airlock preserves `__signature__` and `__annotations__` so frameworks can 
 
 | File | Framework | Key Features |
 |------|-----------|--------------|
+| [`google_adk_integration.py`](google_adk_integration.py) | Google ADK | Agent Development Kit integration |
 | [`langchain_integration.py`](langchain_integration.py) | LangChain | @tool decorator, create_agent, Pydantic schemas |
 | [`langgraph_integration.py`](langgraph_integration.py) | LangGraph | StateGraph, ToolNode, multi-agent routing |
 | [`crewai_integration.py`](crewai_integration.py) | CrewAI | Multi-agent crews, role-based access |
@@ -200,7 +205,7 @@ python examples/fastmcp_integration.py
 
 ## Need Help?
 
-- 📖 [Full Documentation](https://github.com/sattyamjain/agent-airlock#readme)
+- 📖 [Full Documentation](https://github.com/sattyamjjain/agent-airlock#readme)
 - 🔒 [Security Guide](../docs/SECURITY.md)
 - 🤝 [Compatibility Guide](../docs/COMPATIBILITY.md)
-- 🐛 [Report Issues](https://github.com/sattyamjain/agent-airlock/issues)
+- 🐛 [Report Issues](https://github.com/sattyamjjain/agent-airlock/issues)
