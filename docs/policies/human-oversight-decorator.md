@@ -126,7 +126,9 @@ class OversightResponse:
 ```
 
 A response echoing an `args_digest` other than the request's raises `ValueError`, and
-so does a `GRANT` for a call whose arguments changed after the request was built. See
+so does a `GRANT` for a call whose arguments changed after the request was built. Since
+1.4.0 a call whose arguments nest deeper than 32 levels or contain themselves raises
+`ValueError` before the approver is asked: no digest can bind a decision to them. See
 [Approvals bound to the call](../guide/bound-approvals.md).
 
 ## Testing helper

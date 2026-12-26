@@ -56,17 +56,21 @@ and the guard protocol are on [call path](call-path.md).
   Slack, PagerDuty, CLI or webhook approver. A request/response channel grafted onto the
   audit emitter was proposed and rejected: it would have put a transport inside Airlock.
 - `examples/webhook_approver.py` is a webhook approver on that hook (HMAC-SHA256 both ways,
-  poll on 202, no redirects, 64 KiB strict-JSON answers, anything unreadable refuses), kept
-  an example, never an `agent_airlock` module
+  poll on 202, no redirects, 64 KiB strict-JSON answers, a request with no `args_digest`
+  or anything unreadable refuses), kept an example, never an `agent_airlock` module
   ([why](../decisions/2026-12-26-webhook-approver-is-an-example.md)). Its tests are
   `tests/test_example_webhook_approver.py`.
 - The request names the arguments its preview does not show whole
-  (`args_preview_partial`, 1.4.0: replaced by name or cut to length; a sanitizer mask counts
-  as shown). An infinite or very large escalation timeout is no deadline, and `expires_at`
+  (`args_preview_partial`, 1.4.0: replaced by name, cut to length, masked, or a type name
+  for a `repr` that raised; a mask counts as not shown, since it can cover more than a
+  secret). An infinite or very large escalation timeout is no deadline, and `expires_at`
   stops at `datetime.max`: until 1.4.0 it raised `OverflowError` out of the call. All three
   request builders (`core._oversight_request`, `oversight._decorator_request`, the
-  permission prompt's `_escalate`) share `AuditLogger._preview_args` and
-  `oversight._expires_at`; a fourth must too.
+  permission prompt's `_escalate`) share `AuditLogger._preview_args`, `oversight._seconds`
+  and `oversight._expires_at`; a fourth must too. A sync wait is joined in pieces of at
+  most `threading.TIMEOUT_MAX` (`_join_within`), never read as no deadline: Windows' limit
+  is about 49.7 days. `@requires_human_oversight` refuses arguments it cannot digest
+  before it asks, since a grant with no digest binds nothing.
 - In process, a matched escalation with no approver refuses. The doors answer "ask"
   instead ([doors](doors.md)).
 - An approval binds to the call it approves. The request carries `args_digest`, one-shot

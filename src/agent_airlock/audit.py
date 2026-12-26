@@ -379,10 +379,15 @@ def _safe_repr(value: Any) -> str:
     The audit record is written after the tool ran: until 0.10.28 an argument whose
     ``repr`` raised escaped the call there, and the call left no record.
     """
+    return _read_repr(value)[0]
+
+
+def _read_repr(value: Any) -> tuple[str, bool]:
+    """:func:`_safe_repr`'s text, and whether it is ``repr(value)`` (not the type name)."""
     try:
-        return repr(value)
+        return repr(value), True
     except Exception:  # noqa: BLE001 - an argument with no repr is named by its type
-        return f"<{type(value).__name__}>"
+        return f"<{type(value).__name__}>", False
 
 
 class AuditLogger:
@@ -746,11 +751,13 @@ class AuditLogger:
     def _preview_args(args: dict[str, Any]) -> tuple[dict[str, str], tuple[str, ...]]:
         """:meth:`_redact_args`'s previews, and the names of those not shown whole (1.4.0).
 
-        A value replaced because of its parameter's name, or cut to length, is not shown
-        whole; one the sanitizer masked is (the mask is the point). An approval request
-        passes these names on (``OversightRequest.args_preview_partial``), so the person
-        deciding knows which arguments the preview does not show them. The previews are
-        the ones :meth:`_redact_args` has always written.
+        A preview shows a value whole only when it is the value's own text, unchanged: not
+        replaced because of the parameter's name, not cut to length, not masked (a mask
+        can cover more than a secret, a whole PEM block with a command inside it), and not
+        the type name standing in for a ``repr`` that raised. An approval request passes
+        these names on (``OversightRequest.args_preview_partial``), so the person deciding
+        knows which arguments the preview does not show them. The previews are the ones
+        :meth:`_redact_args` has always written.
         """
         result: dict[str, str] = {}
         partial: list[str] = []
@@ -760,13 +767,13 @@ class AuditLogger:
             if any(sensitive in key_lower for sensitive in AUDIT_REDACT_PARAMS):
                 preview, whole = "[REDACTED]", False
             elif isinstance(value, str) and len(value) > 100:
-                # Truncate long string arguments
-                masked = _masked(value)
-                preview, whole = masked[:100] + "...", len(masked) <= 100
+                # Truncate long string arguments (so never shown whole)
+                preview, whole = _masked(value)[:100] + "...", False
             else:
                 # Convert to string representation
-                shown = _masked(_safe_repr(value))
-                preview, whole = shown[:200], len(shown) <= 200
+                text, read = _read_repr(value)
+                shown = _masked(text)
+                preview, whole = shown[:200], read and len(text) <= 200 and shown == text
             name = _unique_key(result, masked_name(str(key)))
             result[name] = preview
             if not whole:

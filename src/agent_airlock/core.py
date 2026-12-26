@@ -5568,10 +5568,10 @@ class Airlock:
         call: _BoundCall,
     ) -> Any:
         """The request an escalated call asks the approver, bound to its arguments."""
-        from .oversight import OversightRequest, _expires_at
+        from .oversight import OversightRequest, _expires_at, _seconds
 
         now = datetime.now(UTC)
-        timeout = float(policy.escalation_timeout_seconds)
+        timeout = _seconds(policy.escalation_timeout_seconds)
         preview, partial = AuditLogger._preview_args(dict(call.arguments))
         return OversightRequest(
             request_id=str(uuid.uuid4()),

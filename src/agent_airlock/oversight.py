@@ -56,6 +56,7 @@ import functools
 import inspect
 import math
 import threading
+import time
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -109,8 +110,9 @@ class OversightRequest:
         expires_at: ISO 8601 UTC time after which no answer is taken
             (``requested_at`` plus the timeout; the last time a datetime holds when the
             timeout reaches past it, an infinite one included).
-        args_preview_partial: The ``args_preview`` names whose preview does not show the
-            whole value: replaced because of the name, or cut to length (1.4.0). A person
+        args_preview_partial: The ``args_preview`` names whose preview is not the value's
+            own text, whole (1.4.0): replaced because of the name, cut to length, masked by
+            the sanitizer, or a type name standing in for a ``repr`` that raised. A person
             approving the call has not seen these values; the arguments that run are
             bound by ``args_digest`` all the same.
 
@@ -176,27 +178,54 @@ class _ApproverOutcome:
 
 
 def _deadline(timeout_seconds: float) -> float | None:
-    """``timeout_seconds`` as a wait bound: None for no bound, never below 0.
-
-    A timeout at or past ``threading.TIMEOUT_MAX`` (about 292 years) is no bound: until
-    1.4.0 ``Thread.join`` raised ``OverflowError`` on it, out of the guarded call.
-    """
-    if math.isinf(timeout_seconds) or timeout_seconds >= threading.TIMEOUT_MAX:
+    """``timeout_seconds`` as a wait bound: None for no bound, never below 0."""
+    if math.isinf(timeout_seconds):
         return None
     return max(0.0, timeout_seconds)
+
+
+def _seconds(timeout: float) -> float:
+    """``timeout`` as a float; an int too large for one is infinite (1.4.0).
+
+    ``float()`` raises ``OverflowError`` on an int past about 1.8e308, and until 1.4.0 that
+    escaped the guarded call while its request was built.
+    """
+    try:
+        return float(timeout)
+    except OverflowError:
+        return math.inf
 
 
 def _expires_at(now: _dt.datetime, timeout_seconds: float) -> str:
     """``now`` plus the timeout, ISO 8601; the last time a datetime holds past that (1.4.0).
 
-    Until 1.4.0 an infinite or very large timeout raised ``OverflowError`` out of the
-    guarded call when its request was built: ``timedelta`` holds no infinity, and a date
-    stops at year 9999.
+    The timeout is read as :func:`_deadline` reads it (never below 0). Until 1.4.0 an
+    infinite or very large timeout raised ``OverflowError`` out of the guarded call when
+    its request was built: ``timedelta`` holds no infinity, and a date stops at year 9999.
     """
     try:
-        return (now + _dt.timedelta(seconds=timeout_seconds)).isoformat()
+        return (now + _dt.timedelta(seconds=max(0.0, timeout_seconds))).isoformat()
     except OverflowError:
         return _dt.datetime.max.replace(tzinfo=_dt.UTC).isoformat()
+
+
+def _join_within(worker: threading.Thread, timeout_seconds: float) -> None:
+    """Wait for ``worker`` at most ``timeout_seconds`` (no bound when infinite), however long.
+
+    ``Thread.join`` refuses a wait past ``threading.TIMEOUT_MAX`` (about 292 years here,
+    about 49.7 days on Windows) with ``OverflowError``, which until 1.4.0 escaped the
+    guarded call. A longer wait is joined a piece at a time, so the deadline still holds.
+    """
+    bound = _deadline(timeout_seconds)
+    if bound is None:
+        worker.join()
+        return
+    ends = time.monotonic() + bound
+    while worker.is_alive():
+        left = ends - time.monotonic()
+        if left <= 0:
+            return
+        worker.join(min(left, threading.TIMEOUT_MAX))
 
 
 def _call_with_deadline(
@@ -225,7 +254,7 @@ def _call_with_deadline(
     context = contextvars.copy_context()
     worker = threading.Thread(target=context.run, args=(run,), name="airlock-approver", daemon=True)
     worker.start()
-    worker.join(_deadline(timeout_seconds))
+    _join_within(worker, timeout_seconds)
     if not box:
         return _ApproverOutcome("timeout")
     outcome = box[0]
@@ -246,8 +275,7 @@ async def _await_with_deadline(
     of the deadline and cancelled when it runs out.
     """
     loop = asyncio.get_running_loop()
-    bound = _deadline(timeout_seconds)
-    ends = None if bound is None else loop.time() + bound
+    ends = None if math.isinf(timeout_seconds) else loop.time() + max(0.0, timeout_seconds)
     try:
         if inspect.iscoroutinefunction(approver):
             outcome = _ApproverOutcome("answered", value=approver(request))
@@ -379,7 +407,14 @@ def requires_human_oversight(
     def decorator(fn: F) -> F:
         @functools.wraps(fn)
         def wrapped(*args: Any, **kwargs: Any) -> Any:
-            request = _decorator_request(fn, args, kwargs, channel, float(timeout_seconds))
+            request = _decorator_request(fn, args, kwargs, channel, _seconds(timeout_seconds))
+            if request.args_digest is None:
+                # (1.4.0) asked anyway, a grant bound nothing: the call ran with whatever
+                # the arguments had become, as @Airlock refuses to let happen
+                raise ValueError(
+                    "the call's arguments nest too deep or contain themselves, so no "
+                    "approval can be bound to them"
+                )
             _emit(
                 audit_emitter,
                 "oversight.request",
@@ -392,7 +427,7 @@ def requires_human_oversight(
                 },
             )
 
-            outcome = _call_with_deadline(approver, request, timeout_seconds)
+            outcome = _call_with_deadline(approver, request, request.timeout_seconds)
             if outcome.kind == "raised" and outcome.error is not None:
                 raise outcome.error
             response = outcome.value

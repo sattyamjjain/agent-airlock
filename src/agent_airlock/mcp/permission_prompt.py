@@ -62,7 +62,13 @@ from ..approvals import args_digest
 from ..audit import AuditLogger
 from ..kill_switch.registry import get as _kill_switch_get
 from ..kill_switch.registry import is_frozen as _kill_switch_frozen
-from ..oversight import OversightRequest, OversightResponse, OversightVerdict, _expires_at
+from ..oversight import (
+    OversightRequest,
+    OversightResponse,
+    OversightVerdict,
+    _expires_at,
+    _seconds,
+)
 from ..policy import AgentIdentity, PolicyEscalation, PolicyViolation, SecurityPolicy
 from ..self_heal import handle_escalation, handle_policy_violation, refusal_text
 
@@ -273,7 +279,7 @@ async def _escalate(
         detail = "the input nests too deep or contains itself, so no approval can be bound to it"
         return refused("indeterminate", detail), "escalation_unbindable"
     now = datetime.now(UTC)
-    timeout = float(policy.escalation_timeout_seconds)
+    timeout = _seconds(policy.escalation_timeout_seconds)
     preview, partial = AuditLogger._preview_args(tool_input)
     request = OversightRequest(
         request_id=str(uuid.uuid4()),
