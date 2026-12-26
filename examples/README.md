@@ -55,8 +55,7 @@ Agent-Airlock preserves `__signature__` and `__annotations__` so frameworks can 
 | [`workspace_pii.py`](workspace_pii.py) | Workspace-specific PII masking |
 | [`error_hooks.py`](error_hooks.py) | Error recovery hooks (on_validation_error, on_blocked, on_rate_limit) |
 | [`hr_dismissal_escalation.py`](hr_dismissal_escalation.py) | Dismissal and discipline run only after a person approves that exact call, once (approval ledger; EU Quality Jobs Act proposal, not yet law) |
-| [`agt_policy_backend.py`](agt_policy_backend.py) | Airlock's argument contract as a policy backend inside 
-Microsoft's Agent Governance Toolkit (`PolicyEvaluator.add_backend`). An example, not a shipped adapter; it needs the toolkit's pinned environment (`benchmarks/vs_agt/requirements-agt.txt`) |
+| [`agt_policy_backend.py`](agt_policy_backend.py) | Airlock's argument contract as a policy backend inside Microsoft's Agent Governance Toolkit (`PolicyEvaluator.add_backend`). An example, not a shipped adapter; it needs the toolkit's pinned environment (`benchmarks/vs_agt/requirements-agt.txt`) |
 | [`capability_union_boundary.py`](capability_union_boundary.py) | Capability-union boundary: the `capabilities=` allowlist |
 | [`escalation_threshold.py`](escalation_threshold.py) | Escalation-threshold example |
 | [`handle_capability.py`](handle_capability.py) | Opaque-handle capability example |
