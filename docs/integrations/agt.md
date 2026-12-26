@@ -177,11 +177,15 @@ run's state is shared with the `@Airlock` tools the host calls in it:
 - a sequence guard's trace and an amplification budget's ledger, kept for the context's
   agent and session as under `@Airlock`.
 
-The run counts a call when the checks admit it. A call the kernel refuses after the backend
-admitted it (its own `blocked_patterns`, say) still counts in the run, as a step of a
-sequence guard's trace and a call on an amplification budget's ledger (see Limits). A call
-whose arguments the checks would change is refused before the run counts it (see "What it
-denies").
+The run counts a call as `@Airlock` counts it: a call refused before a gate records it is
+not counted there, and a call refused after has already taken its step, its place on the
+budget and its rate-limited use: a wrong type at validation or a path outside the
+filesystem policy's roots, as under `@Airlock`, and a value the schema's root `enum` does
+not list, as at every door. A
+call the kernel refuses after the backend admitted it (its own `blocked_patterns`, say)
+still counts in the run, as a step of a sequence guard's trace and a call on an
+amplification budget's ledger (see Limits). A call whose arguments the checks would change
+is refused before the run counts it (see "What it denies").
 
 ### When no run is visible
 
@@ -233,7 +237,9 @@ Each of these is a deny, never an allow, and each has an Airlock audit record:
   `argument_secret_guard` in `mask` mode would mask, at the policy check
   (`agt_arguments_changed`). A filesystem policy that sets `bind_resolved_paths` raises
   `AirlockError` when the backend is built, and one a policy file's `[airlock]` table sets
-  later refuses each call (`agt_bound_paths`);
+  later refuses each call (`agt_bound_paths`). Arguments that are not a JSON value (bytes,
+  a set, a non-finite number, a key that is not a string) are refused before the check
+  (`agt_context_unreadable`);
 - a call with no run visible, when the backend sets `require_run=True` (`agt_no_run`);
 - an escalation with no approver. Give the policy an `approver` to ask a person inside the
   check; its grant admits the call;
@@ -298,7 +304,8 @@ real-SDK tests:
   its default: `sanitize_output`, `mask_pii`, `mask_secrets`, `max_output_chars`,
   `pii_locales`, `strip_hidden_html`, `withhold_unmaskable_output`, `output_policy`,
   `output_trust_guard`, and `known_secrets` and `known_secret_env`, which still mask
-  Airlock's audit previews and log lines. The toolkit's own `PolicyDecision.audit_entry`
+  Airlock's audit previews and log lines. A `network_policy` warns too: the airgap
+  applies around the tool's execution, which the backend never runs. The toolkit's own `PolicyDecision.audit_entry`
   keeps a deep copy of the whole context (`context_snapshot`), arguments included,
   unmasked: that is the toolkit's record, not Airlock's.
 - **`govern()` does not consult it.** The toolkit's quick-start API runs its own

@@ -13,10 +13,13 @@ the call, and says what it cannot see:
   (a sequence guard's trace, an amplification budget's ledger, a `RunGuard`'s loop
   history, rate buckets), never admitted by the engine and then refused. The engine the
   backend builds (`_BackendEngine`) reads ghost arguments as `UnknownArgsMode.BLOCK` on its
-  own copy of every config, refuses at the policy check (step 2) a value an
-  `argument_secret_guard` in `mask` mode would mask, and refuses a filesystem policy that
-  sets `bind_resolved_paths` (at build, and per call when a policy file's `[airlock]` table
-  sets it later). The host's policy and config are never changed. Calls with nothing to
+  own copy of every config (made again when the host changes the config it gave, which
+  `@Airlock` would follow), refuses at the policy check (step 2) a value an
+  `argument_secret_guard` in `mask` mode would mask (reading the arguments step 2.76
+  reads, without the `secret_ok` ones), refuses a filesystem policy that sets
+  `bind_resolved_paths` (at build, and per call when a policy file's `[airlock]` table
+  sets it later), and refuses arguments that are not a JSON value. The host's policy and
+  config are never changed. Calls with nothing to
   change are decided as before, as `@Airlock` decides them. This replaces the
   [2026-12-20](2026-12-20-agt-backend-ships.md) reading that such a call is refused after
   the check, with the engine's not-blocked record of it left before the refusal; that
@@ -27,7 +30,9 @@ the call, and says what it cannot see:
   apply, and that a policy relying on run state or delegation should set it. A backend's
   own `agent_id` gives a call an identity, never a run.
 - Each `AirlockConfig` setting that acts on a tool's result warns when the backend is
-  built, one warning per setting set away from its default, and the docs list them.
+  built, one warning per setting set away from its default, and so does a
+  `network_policy`, which acts around the execution the backend never runs; the docs
+  list them.
   `known_secrets` and `known_secret_env` still mask the audit previews, and the warning
   says so.
 - A call the kernel refuses after the backend admitted it still counts in the run: the

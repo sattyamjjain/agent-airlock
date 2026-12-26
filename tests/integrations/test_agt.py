@@ -1079,6 +1079,113 @@ class TestArgumentsTheGatesWouldChange:
             decision = backend.evaluate({"tool_name": "tool", "tool_args": {"x": "v"}})
         assert decision.raw_result["rule_id"] == "agt_bound_paths"
 
+    def test_a_secret_ok_argument_is_left_out_as_step_2_76_leaves_it(
+        self, toolkit: None, tmp_path: Path
+    ) -> None:
+        """The policy check reads the arguments step 2.76 reads: a nested secret in a
+        ``secret_ok`` argument neither hides a value the guard would mask in another one
+        (refused before the rate bucket is used) nor refuses a call ``@Airlock`` admits."""
+        from agent_airlock.argument_secret_guard import ArgumentSecretGuard
+
+        schema = {
+            "type": "object",
+            "properties": {
+                "blob": {"type": "object", "x-airlock-role": "secret_ok"},
+                "token": {"type": "string", "x-airlock-role": "secret_ok"},
+                "note": {"type": "string"},
+            },
+            "required": ["note"],
+        }
+        policy = SecurityPolicy(
+            allowed_tools=["*"],
+            rate_limits={"login": "1/hour"},
+            argument_secret_guard=ArgumentSecretGuard(mode="mask"),
+        )
+        config = AirlockConfig(audit_log_path=tmp_path / "audit.jsonl")
+        backend = AirlockPolicyBackend(policy, {"login": schema, "use": schema}, config=config)
+        with AirlockContext(agent_id="a", session_id="s1"):
+            hidden = backend.evaluate(
+                {
+                    "tool_name": "login",
+                    "tool_args": {"blob": {"k": _TOKEN}, "note": f"key {_TOKEN}"},
+                }
+            )
+            clean = backend.evaluate({"tool_name": "login", "tool_args": {"note": "hello"}})
+            exempt = backend.evaluate(
+                {"tool_name": "use", "tool_args": {"token": _TOKEN, "note": "hello"}}
+            )
+        assert hidden.raw_result["rule_id"] == "agt_arguments_changed"
+        assert (clean.allowed, exempt.allowed) == (True, True)
+
+    @pytest.mark.parametrize(
+        "value",
+        [b"ab", {1, 2}, float("nan"), float("inf"), {1: "a"}],
+        ids=["bytes", "set", "nan", "inf", "int key"],
+    )
+    def test_arguments_that_are_not_json_are_refused_before_the_check(
+        self, toolkit: None, tmp_path: Path, value: Any
+    ) -> None:
+        """The engine compares the arguments it hands on with those sent as JSON, so a
+        value JSON has no form for would read as changed only after the run counted it."""
+        schema = {"type": "object", "properties": {"x": {}}}
+        policy = SecurityPolicy(allowed_tools=["*"], rate_limits={"t": "1/hour"})
+        config = AirlockConfig(audit_log_path=tmp_path / "audit.jsonl")
+        backend = AirlockPolicyBackend(policy, {"t": schema}, config=config)
+        with AirlockContext(agent_id="a", session_id="s1"):
+            first = backend.evaluate({"tool_name": "t", "tool_args": {"x": value}})
+            second = backend.evaluate({"tool_name": "t", "tool_args": {"x": "plain"}})
+        assert (first.allowed, first.raw_result["rule_id"]) == (False, "agt_context_unreadable")
+        assert second.allowed
+
+    def test_arguments_that_hold_themselves_are_refused(
+        self, toolkit: None, tmp_path: Path
+    ) -> None:
+        looped: dict[str, Any] = {}
+        looped["x"] = looped
+        backend = _run_backend(tmp_path, SecurityPolicy(allowed_tools=["*"]))
+        decision = backend.evaluate({"tool_name": "tool", "tool_args": looped})
+        assert (decision.allowed, decision.raw_result["rule_id"]) == (
+            False,
+            "agt_context_unreadable",
+        )
+
+    @pytest.mark.parametrize("mode", ["strip_and_log", "block"])
+    def test_a_field_the_host_sets_on_its_config_later_is_followed(
+        self, toolkit: None, tmp_path: Path, mode: str
+    ) -> None:
+        """As ``@Airlock`` follows the config object it was given, whatever ``unknown_args``
+        says (the backend's own copy is made again)."""
+        from agent_airlock import UnknownArgsMode
+        from agent_airlock.filesystem import FilesystemPolicy
+
+        root = tmp_path.resolve()
+        schema = {
+            "type": "object",
+            "properties": {"path": {"type": "string", "x-airlock-role": "path"}},
+            "required": ["path"],
+        }
+        config = AirlockConfig(
+            audit_log_path=tmp_path / "audit.jsonl", unknown_args=UnknownArgsMode(mode)
+        )
+        backend = AirlockPolicyBackend(
+            SecurityPolicy(allowed_tools=["*"]), {"read": schema}, config=config
+        )
+        context = {"tool_name": "read", "tool_args": {"path": "/etc/passwd"}}
+        with AirlockContext(agent_id="a"):
+            before = backend.evaluate(context)
+            config.filesystem_policy = FilesystemPolicy(allowed_roots=[root])
+            after = backend.evaluate(context)
+            config.filesystem_policy = FilesystemPolicy(
+                allowed_roots=[root], bind_resolved_paths=True
+            )
+            bound = backend.evaluate(
+                {"tool_name": "read", "tool_args": {"path": str(root / "a.txt")}}
+            )
+        assert before.allowed
+        assert (after.allowed, after.raw_result.get("block_reason")) == (False, "path_violation")
+        assert bound.raw_result["rule_id"] == "agt_bound_paths"
+        assert config.unknown_args == UnknownArgsMode(mode)
+
 
 class TestRequireRun:
     """With no run of the backend's agent visible around the evaluation, a call is decided
@@ -1210,6 +1317,17 @@ class TestOutputSettings:
                 backend.evaluate({"tool_name": tool, "tool_args": {"x": f"pw {secret}"}})
             said.append(secret in log.read_text())
         assert said == [True, False]
+
+    def test_a_network_policy_warns(self, toolkit: None, tmp_path: Path) -> None:
+        """The airgap applies around the tool's execution, which the backend never runs."""
+        from agent_airlock.network import NetworkPolicy
+
+        with pytest.warns(UserWarning, match=r"AirlockConfig\.network_policy does nothing"):
+            _run_backend(
+                tmp_path,
+                SecurityPolicy(allowed_tools=["*"]),
+                network_policy=NetworkPolicy(allow_egress=False),
+            )
 
     def test_the_defaults_warn_of_nothing(self, toolkit: None, tmp_path: Path) -> None:
         import warnings

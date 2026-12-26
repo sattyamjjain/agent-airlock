@@ -114,15 +114,19 @@ vaccination in `../vaccine.py`; neither imports from here.
   read apart from the record; an exception is a deny through `allowed=False` alone, `error`
   left empty (before toolkit #2992 an errored backend was skipped), and a call the gates
   would change is denied, since the evaluator drops `raw_result`, before the run counts it:
-  `_BackendEngine._placed` reads every config's ghost arguments as `BLOCK` (a copy; the
-  host's config is untouched), and `_resolve` refuses a value a `mask`-mode
-  `argument_secret_guard` would mask (`_would_mask`, the guard's own `evaluate` on the
-  call's arguments, set in `_CHECKING`) and a config whose filesystem policy sets
-  `bind_resolved_paths` (also refused at build). The refusal after an allow carrying
+  `_BackendEngine._placed` reads every config's ghost arguments as `BLOCK` (always a
+  copy; the host's config is untouched, and `_BackendEngine.check` copies it again when a
+  field of the host's config changed, `_settings` by identity), and `_resolve` refuses a
+  value a `mask`-mode `argument_secret_guard` would mask (`_would_mask`, the guard's own
+  `evaluate` on the call's arguments less the contract's `secret_ok` ones, set in
+  `_CHECKING`) and a config whose filesystem policy sets `bind_resolved_paths` (also
+  refused at build). Arguments that are not a JSON value (`_not_json`: the engine compares
+  sent and received as JSON) are refused before the check. The refusal after an allow carrying
   `updated_arguments` stays as a backstop, after the engine's not-blocked "checked, not
   run" record. `require_run=True` refuses a call `ToolCallGate.host_run()` finds no run for
-  (`agt_no_run`), and each `_OUTPUT_SETTINGS` field set away from its default warns at
-  build, since no result reaches the backend. The toolkit's evaluator asks a
+  (`agt_no_run`), and each `_OUTPUT_SETTINGS` field set away from its default, and each
+  `_EXECUTION_SETTINGS` one set (`network_policy`), warns at build, since no result
+  reaches the backend and it never runs the tool. The toolkit's evaluator asks a
   backend only when no YAML rule matches and asks only the first one (5.0.0 source); a
   kernel's `pre_execute` and `LangGraphKernel.before_tool_call` hand it a tool call's
   arguments when the host calls them, while the toolkit's own integrations do not (a

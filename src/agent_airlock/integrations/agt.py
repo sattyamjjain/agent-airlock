@@ -40,8 +40,9 @@ backend's decision on without its arguments, so the host would run the call as i
 A ghost argument is refused at step 1 whatever ``unknown_args`` says, a secret an
 ``argument_secret_guard`` in ``mask`` mode would mask is refused at the policy check, and a
 filesystem policy that sets ``bind_resolved_paths`` is refused when the backend is built
-(and each call while a policy file's ``[airlock]`` table sets it). Each refusal the engine
-did not audit itself gets an audit record of its own.
+(and each call while a policy file's ``[airlock]`` table sets it). Arguments that are not a
+JSON value are refused before the check. Each refusal the engine did not audit itself gets
+an audit record of its own.
 
 **The run.** A call is decided inside the run of the ``AirlockContext`` around the
 evaluation, as the hook adapters decide one (``ToolCallGate``): a ``RunGuard``'s halt latch
@@ -85,6 +86,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
+from .._arg_walk import without_arguments
 from .._log import structlog
 from ..config import AirlockConfig
 from ..context import AirlockContext
@@ -93,6 +95,7 @@ from ..doors.engine import DecisionEngine, PolicySource
 from ..doors.schema import Verdict
 from ..exceptions import AirlockError
 from ..policy import SecurityPolicy
+from ..roles import names_with
 from ..unknown_args import UnknownArgsMode
 from ._engine_hooks import ToolCallGate, message
 
@@ -134,15 +137,21 @@ _NO_RUN = (
 @dataclass
 class _Checking:
     """One check, as the backend hands it to the engine's policy read
-    (:class:`_BackendEngine`): the call, and why the read refused it, if it did."""
+    (:class:`_BackendEngine`): the call, the arguments its ``secret_ok`` role exempts from
+    the argument secret guard, and why the read refused it, if it did."""
 
     tool: str
     arguments: Mapping[str, Any]
+    secret_ok: frozenset[str] = frozenset()
     refused: list[str] = field(default_factory=list)
 
 
 #: Set around one check by the backend (``_decide``), read by the engine's policy read.
 _CHECKING: ContextVar[_Checking | None] = ContextVar("agent_airlock_agt_checking", default=None)
+
+#: ``AirlockConfig`` settings that act around a tool's execution (the network airgap):
+#: the backend never runs the tool, so each one set warns when the backend is built.
+_EXECUTION_SETTINGS: tuple[str, ...] = ("network_policy",)
 
 #: ``AirlockConfig`` settings that act on a tool's result: the toolkit never hands a
 #: backend the result, so each one set away from its default warns when the backend is
@@ -299,8 +308,26 @@ def _would_mask(policy: Any, checking: _Checking) -> bool:
     guard = getattr(policy, "argument_secret_guard", None)
     if guard is None or guard.mode != "mask" or not guard.applies_to(checking.tool):
         return False
-    decision = guard.evaluate(checking.arguments, keywords=tuple(checking.arguments))
+    # The arguments step 2.76 reads: every one but those the secret_ok role exempts.
+    screened = without_arguments(checking.arguments, checking.secret_ok)
+    decision = guard.evaluate(screened, keywords=tuple(checking.arguments))
     return bool(decision.allowed and decision.masked)
+
+
+def _not_json(arguments: Any) -> str | None:
+    """Why ``arguments`` are not a JSON value, or None. The check compares the arguments
+    the gates handed on with those sent, as JSON: a value JSON has no form for (bytes, a
+    set, a non-finite number) or a key that is not a string would read as changed only
+    after the run had counted the call."""
+    try:
+        # First: it refuses a container that holds itself, which the key walk would not end.
+        json.dumps(arguments, allow_nan=False)
+    except (TypeError, ValueError, RecursionError) as exc:
+        return type(exc).__name__
+    where = _non_string_key(arguments)
+    if where is not None:
+        return f"a key that is not a string at {where}"
+    return None
 
 
 def _unapplicable(policy: Any, config: AirlockConfig, checking: _Checking) -> str | None:
@@ -314,8 +341,23 @@ def _unapplicable(policy: Any, config: AirlockConfig, checking: _Checking) -> st
     return None
 
 
-def _warn_output_settings(config: AirlockConfig) -> None:
-    """Warn of each output setting (:data:`_OUTPUT_SETTINGS`) set away from its default."""
+def _settings(config: AirlockConfig) -> tuple[Any, ...]:
+    """Each field's value, compared by identity to see that a config was changed."""
+    return tuple(getattr(config, name) for name in AirlockConfig.__dataclass_fields__)
+
+
+def _warn_unapplied_settings(config: AirlockConfig) -> None:
+    """Warn of each execution and output setting (:data:`_EXECUTION_SETTINGS`,
+    :data:`_OUTPUT_SETTINGS`) set away from its default."""
+    for name in _EXECUTION_SETTINGS:
+        if getattr(config, name) is not None:
+            warnings.warn(
+                f"AirlockConfig.{name} does nothing through the Agent Governance Toolkit "
+                "backend: it applies around the tool's execution, and the backend never "
+                "runs the tool",
+                UserWarning,
+                stacklevel=3,
+            )
     for name in _OUTPUT_SETTINGS:
         # The field's own default: a config built here would read the environment.
         spec = AirlockConfig.__dataclass_fields__[name]
@@ -344,9 +386,12 @@ class _BackendEngine(DecisionEngine):
     budget's ledger, its rate buckets), never admitted with changed arguments:
 
     - every config it runs under reads ghost arguments as ``UnknownArgsMode.BLOCK``
-      (step 1), whatever ``unknown_args`` says: a copy, the host's config left as it is;
-    - a call that an ``argument_secret_guard`` in ``mask`` mode would mask is refused at
-      its policy check (step 2), as is every call while the config's filesystem policy sets
+      (step 1), whatever ``unknown_args`` says: a copy, the host's config left as it is.
+      A field the host sets on its config after the build is followed, as ``@Airlock``
+      follows it: each check copies the config again when one has changed;
+    - a call that an ``argument_secret_guard`` in ``mask`` mode would mask (its ``secret_ok``
+      arguments left out, as step 2.76 leaves them) is refused at its policy check (step
+      2), as is every call while the config's filesystem policy sets
       ``bind_resolved_paths``;
     - so is a call whose policy sets an ``effect_guard``, before step 6.5 could store
       anything under its call id.
@@ -358,13 +403,30 @@ class _BackendEngine(DecisionEngine):
     halt and a digest read the policy without it.
     """
 
+    def __init__(self, policy: PolicySource, **kwargs: Any) -> None:
+        super().__init__(policy, **kwargs)
+        given = kwargs.get("config")
+        self._given: AirlockConfig | None = given
+        self._given_settings = _settings(given) if given is not None else ()
+
     def _placed(self, config: AirlockConfig) -> AirlockConfig:
-        placed = super()._placed(config)
-        if placed.unknown_args == UnknownArgsMode.BLOCK:
-            return placed
-        blocking = copy.copy(placed)
+        # Always a copy, never the host's own object: a host that sets unknown_args on it
+        # while a check runs cannot have that check strip a ghost argument.
+        blocking = copy.copy(super()._placed(config))
         blocking.unknown_args = UnknownArgsMode.BLOCK
         return blocking
+
+    def check(self, *args: Any, **kwargs: Any) -> Verdict:
+        given = self._given
+        if given is not None:
+            now = _settings(given)
+            if len(now) != len(self._given_settings) or any(
+                a is not b for a, b in zip(now, self._given_settings, strict=False)
+            ):
+                # The setter drops the proxies built under the old copy.
+                self.config = self._placed(given)
+                self._given_settings = now
+        return super().check(*args, **kwargs)
 
     def _resolve(self, context: AirlockContext[Any] | None = None) -> SecurityPolicy | None:
         policy = super()._resolve(context)
@@ -464,7 +526,8 @@ class AirlockPolicyBackend:
                 f"{_BOUND_PATHS}: give the backend a filesystem policy without it (a path is "
                 "still checked where it resolves)"
             )
-        _warn_output_settings(self._gate.config)
+        _warn_unapplied_settings(self._gate.config)
+        self._secret_ok: dict[str, frozenset[str]] = {}
         self._schemas: Mapping[str, dict[str, Any]] = {
             tool: self._built(tool, contract, strict_contracts)
             for tool, contract in contracts.items()
@@ -481,9 +544,10 @@ class AirlockPolicyBackend:
         """
         schema = _contract_schema(tool, contract, strict)
         try:
-            self._gate.engine._tool(tool, schema)
+            built, _proxy = self._gate.engine._tool(tool, schema)
         except Exception as exc:  # noqa: BLE001 - Pydantic's SchemaError, among others
             raise _unbuilt(tool, exc) from exc
+        self._secret_ok[tool] = names_with(built.roles, "secret_ok")
         return schema
 
     @property
@@ -554,6 +618,15 @@ class AirlockPolicyBackend:
                 "agt_context_unreadable",
             )
         arguments = present[0]
+        problem = _not_json(arguments)
+        if problem is not None:
+            return self._refuse(
+                tool,
+                f"the arguments of '{tool}' are not a JSON value ({problem})",
+                "agt_context_unreadable",
+                hint="Send the arguments as JSON: objects with string keys, arrays, strings, "
+                "finite numbers, booleans and null",
+            )
         schema = self._schemas.get(tool)
         if schema is None:
             return self._refuse(
@@ -571,7 +644,11 @@ class AirlockPolicyBackend:
                 hint="Evaluate inside the run, on its thread: from async code, call "
                 "evaluate_sync through asyncio.to_thread",
             )
-        checking = _Checking(tool, arguments if isinstance(arguments, Mapping) else {})
+        checking = _Checking(
+            tool,
+            arguments if isinstance(arguments, Mapping) else {},
+            self._secret_ok.get(tool, frozenset()),
+        )
         token = _CHECKING.set(checking)
         try:
             verdict = self._gate.check(tool, schema, arguments)

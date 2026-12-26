@@ -232,12 +232,15 @@ frameworks" line is gated by `_ADAPTER_SHIPPED_MODULES` in
   ([why](../decisions/2026-12-26-agt-backend-reads-contracts-as-a-door.md)). The backend denies a call the
   gates would change, since the evaluator drops `raw_result`, and before the run counts it
   ([why](../decisions/2026-12-26-agt-backend-refuses-before-the-run-counts.md)): its
-  engine reads every config's ghost arguments as `BLOCK` on a copy (`_placed`), refuses at
-  the policy check a value a `mask`-mode `argument_secret_guard` would mask, and refuses a
-  config that sets `bind_resolved_paths` (at build, and per call from a policy file's
-  table); the refusal after an allow with changed arguments stays as a backstop. Its deny
-  never rests on `BackendDecision.error`; each output setting set away from its default
-  warns at build (`_OUTPUT_SETTINGS`); and it does not read the context's `agent_id`
+  engine reads every config's ghost arguments as `BLOCK` on a copy (`_placed`, made again
+  when the host changes a field of the config it gave), refuses at the policy check a
+  value a `mask`-mode `argument_secret_guard` would mask (the `secret_ok` arguments left
+  out, as step 2.76 leaves them), refuses a config that sets `bind_resolved_paths` (at
+  build, and per call from a policy file's table) and arguments that are not a JSON value;
+  the refusal after an allow with changed arguments stays as a backstop. Its deny
+  never rests on `BackendDecision.error`; each output setting set away from its default,
+  and a `network_policy`, warns at build (`_OUTPUT_SETTINGS`, `_EXECUTION_SETTINGS`); and
+  it does not read the context's `agent_id`
   ([open question](../open-questions.md)). Where no run of its agent is visible
   (`AsyncPolicyEvaluator.evaluate`'s executor thread, a thread the host starts, a context
   naming another agent) a call is decided in no run: the halt latch, loop history and
