@@ -7713,7 +7713,7 @@ them with that reason instead of re-investigating.</p>
 </tr>
 <tr>
 <td>CodeQL clear-text logging</td>
-<td><code>examples/</code> (46), <code>demo/</code> (8)</td>
+<td><code>examples/</code> (47), <code>demo/</code> (8)</td>
 <td>Each one prints the result of a guarded call, which the output sanitizer has already masked. CodeQL follows that result through the sanitizer, whose names mention passwords and secrets, and reports the <code>print</code>.</td>
 </tr>
 <tr>
@@ -7732,8 +7732,28 @@ them with that reason instead of re-investigating.</p>
 <td>The HASH masking strategy writes an HMAC-SHA256 tag so a masked value can be correlated without being kept. It is not password storage; a slow key-derivation function would add its cost to every masked value.</td>
 </tr>
 <tr>
+<td>CodeQL weak hashing of sensitive data</td>
+<td><code>integrations/litellm_guardrail.py</code> and three of its tests</td>
+<td>The guardrail keys a run by a tagged SHA-256 of the caller's LiteLLM key, so run state never holds the key itself. The digest is a lookup key compared for equality, not password storage.</td>
+</tr>
+<tr>
+<td>CodeQL overly permissive file</td>
+<td><code>tests/test_readings_1_3_10.py</code> (2)</td>
+<td>Each test makes a policy file world-writable on purpose, to check that the policy-file loader refuses to read it.</td>
+</tr>
+<tr>
+<td>CodeQL overly large range</td>
+<td><code>filesystem.py</code>, <code>_NOT_A_BYTE</code></td>
+<td>The class matches a lone surrogate that stands for no byte (U+D800 to U+DC7F and U+DD00 to U+DFFF; <code>surrogateescape</code> makes only U+DC80 to U+DCFF), which no POSIX name holds. CodeQL reports the surrogate range as overlapping U+FFFD; it does not.</td>
+</tr>
+<tr>
+<td>Scorecard vulnerabilities</td>
+<td><code>benchmarks/vs_agt/requirements-agt.txt</code> (cryptography 49.0.0, PYSEC-2026-3552)</td>
+<td>The lock records the environment the published Agent Governance Toolkit comparison ran in. That arm runs only in a throwaway virtual environment, never beside Airlock's own install, and the advisory concerns PKCS#7 decryption, which the comparison's code never calls. The next re-run of the comparison re-locks it.</td>
+</tr>
+<tr>
 <td>Scorecard pinned dependencies</td>
-<td><code>pip install -e .</code> and <code>pip install -e ".[...]"</code> in the test, integration, bare-install, docker-sandbox, TypeScript, Go, Rust, Java and .NET jobs and in <code>publish-npm.yml</code> (each starts the <code>airlock serve</code> its client is tested against), the security job's SBOM step, and <code>duckdb</code> in the test job; the sandbox image's <code>pip install .</code>; the ClusterFuzzLite build (<code>.clusterfuzzlite/build.sh</code>); <code>clients/dotnet/test-in-docker.sh</code></td>
+<td><code>pip install -e .</code> and <code>pip install -e ".[...]"</code> in the test, integration, bare-install, docker-sandbox, TypeScript, Go, Rust, Java and .NET jobs and in <code>publish-npm.yml</code>, <code>publish-crates.yml</code>, <code>publish-maven.yml</code> and <code>publish-nuget.yml</code> (each starts the <code>airlock serve</code> its client is tested against), the security job's SBOM step, and <code>duckdb</code> in the test job; the sandbox image's <code>pip install .</code>; the ClusterFuzzLite build (<code>.clusterfuzzlite/build.sh</code>); <code>clients/dotnet/test-in-docker.sh</code></td>
 <td>These jobs install the package from the checkout and resolve the newest releases its dependencies allow, which is what a user gets. Pinning them would test something no user runs.</td>
 </tr>
 <tr>
