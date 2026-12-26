@@ -28,9 +28,12 @@ tool's schema can carry as a door reads it:
   backend's own. An evaluation that is not
   a tool call (`agt_not_a_tool_call`) halts as `policy_violation`, as an AuthZEN action a
   door does not decide; a context the backend cannot read and a failed check halt as
-  `policy_indeterminate`. The record of a honeypot's answer (`door_not_admitted`) halts
-  nothing again, since the engine's `@Airlock` proxy already halted on the refusal it
-  answered (`ToolCallGate.record(halts=False)`).
+  `policy_indeterminate`. A honeypot's answer (`door_not_admitted`) does not say which
+  refusal it answered: the engine's proxy halted on one made at or after the policy check,
+  and the backend halts as for a refusal with no reason, so the run of an
+  `irreversible_tools` match halts whatever step refused it, and its record halts nothing
+  again (`ToolCallGate.record(halts=False)`): halting it as `policy_indeterminate` would
+  halt where `@Airlock` does not.
 - The 2026-12-20 refusal of a policy with an `effect_guard` stays (the backend has no
   result to store) and is checked in the engine's own policy resolution
   (`_BackendEngine._resolve`, through `ToolCallGate(engine_type=)`), never by wrapping the

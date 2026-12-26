@@ -445,12 +445,15 @@ class AirlockPolicyBackend:
         if verdict.decision != "allow":
             # No deferral is configured, so "ask" cannot come back; denied all the same.
             _log("info", "agt_call_refused", tool=tool, decision=verdict.decision)
-            if verdict.decision == "deny" and verdict.rule_id != "door_not_admitted":
+            if verdict.decision == "deny":
                 # Audited by the engine. Its refusal halts the run as the RunGuard says
                 # whatever step made it (one made before the policy check, or one that no
                 # door's run would halt on, included); a run already halted keeps its
-                # first reason.
-                self._gate.halt_on_refusal(tool, verdict.block_reason)
+                # first reason. A honeypot's answer (door_not_admitted) does not say which
+                # refusal it answered: read as a refusal with no reason, it halts the run
+                # of an irreversible tool, as any refusal of one does.
+                unsaid = verdict.rule_id == "door_not_admitted"
+                self._gate.halt_on_refusal(tool, None if unsaid else verdict.block_reason)
             if verdict.decision != "deny" or verdict.rule_id == "door_not_admitted":
                 # Refusals the engine saw are audited; these two never reached a gate's log.
                 # A honeypot answered a refusal the engine's check already applied to the

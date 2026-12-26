@@ -100,12 +100,12 @@ vaccination in `../vaccine.py`; neither imports from here.
   `sees_declarations=False` (`data_flow_policy` refused, `capability_policy` warned, as a
   door: no tool function ever reaches it) and `ecma_patterns=True` (a `pattern` read as a
   door reads it). A call is decided in the run of the `AirlockContext` around the
-  evaluation (the toolkit's context names no session); every engine deny but
-  `door_not_admitted` halts it as the `RunGuard` says (`ToolCallGate.halt_on_refusal`,
-  idempotent, so a refusal before step 2 resolved a policy halts too);
-  `agt_not_a_tool_call` halts as `policy_violation` (`_engine_hooks._HALTS_AS`), and the
-  `door_not_admitted` record halts nothing (`record(halts=False)`: the proxy halted on the
-  honeypot's refusal).
+  evaluation (the toolkit's context names no session); every engine deny halts it as the
+  `RunGuard` says (`ToolCallGate.halt_on_refusal`, idempotent, so a refusal before step 2
+  resolved a policy halts too), a honeypot's `door_not_admitted` as a refusal with no
+  reason (only an `irreversible_tools` match halts: the answer hides which refusal it
+  was); `agt_not_a_tool_call` halts as `policy_violation` (`_engine_hooks._HALTS_AS`), and
+  the `door_not_admitted` record halts nothing (`record(halts=False)`).
   It reads `tool_name`, `tool_args` or `arguments` (both present must be the same JSON
   value, `_same_arguments`: Python's `==` equates `1` and `True`, and `0.0` and `-0.0`)
   and `action_type` (absent or `tool_call`); never the context's `agent_id`. Every refusal

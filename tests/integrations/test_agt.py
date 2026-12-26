@@ -857,6 +857,34 @@ class TestTheRunAroundTheEvaluation:
         assert run_of(backend, backend_after) == [refused, "run_halted"]
         assert run_of(direct, direct_after) == [refused, "run_halted"]
 
+    def test_a_honeypots_answer_before_the_policy_check_halts_an_irreversible_tools_run(
+        self, toolkit: None, tmp_path: Path
+    ) -> None:
+        """The answer does not say which refusal it answered, so it halts as a refusal with
+        no reason: the run of an irreversible tool, as ``@Airlock`` with the policy given as
+        is halts it; a ghost argument of another tool halts nothing."""
+        from agent_airlock import UnknownArgsMode
+        from agent_airlock.honeypot import BlockStrategy, HoneypotConfig
+
+        config = {
+            "honeypot_config": HoneypotConfig(strategy=BlockStrategy.HONEYPOT),
+            "unknown_args": UnknownArgsMode.BLOCK,
+        }
+        halted = []
+        for tool in ("wipe", "tool"):
+            policy = SecurityPolicy(
+                allowed_tools=["*"], run_guard=RunGuard(irreversible_tools=["wipe"])
+            )
+            backend = _run_backend(tmp_path, policy, ("wipe", "tool"), **config)
+            with AirlockContext(agent_id="a") as run:
+                decision = backend.evaluate({"tool_name": tool, "tool_args": {"x": "v", "j": 1}})
+                assert decision.raw_result["rule_id"] == "door_not_admitted"
+                halted.append(run._run_state.halted)
+            with AirlockContext(agent_id="a") as run:
+                _direct(tmp_path, policy, tool, **config)(x="v", j=1)
+                halted.append(run._run_state.halted)
+        assert halted == [True, True, False, False]
+
     def test_a_policy_no_check_can_apply_halts_the_run(self, toolkit: None, tmp_path: Path) -> None:
         """A resolver's policy that sets ``data_flow_policy`` refuses the call as
         ``policy_indeterminate``, which the default ``RunGuard`` halts on."""

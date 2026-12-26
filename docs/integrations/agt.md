@@ -167,8 +167,11 @@ run's state is shared with the `@Airlock` tools the host calls in it:
   `RunGuard` says so (`halt_on`, `irreversible_tools`), whatever step made it, the
   backend's own refusals below included. A context the backend cannot read and a check that failed halt as
   `policy_indeterminate`; an action that is not a tool call halts as `policy_violation`, so
-  the default `halt_on` does not halt on it; a honeypot's answer halts only as the refusal
-  it answered did;
+  the default `halt_on` does not halt on it. A honeypot's answer halts the run as the
+  refusal it answered did when that refusal came at or after the policy check, and
+  otherwise only when the tool is in `irreversible_tools`: a refusal before it (the kill
+  switch, the startup-hook check, a token audience, a ghost argument) is answered without
+  its reason;
 - a `RunGuard`'s loop history: the call that completes a repeated block is refused and the
   next one halts the run, counting calls made through the backend and under `@Airlock`;
 - a sequence guard's trace and an amplification budget's ledger, kept for the context's
