@@ -177,22 +177,36 @@ run's state is shared with the `@Airlock` tools the host calls in it:
 - a sequence guard's trace and an amplification budget's ledger, kept for the context's
   agent and session as under `@Airlock`.
 
-A backend built with its own `agent_id` decides a call in that run only when the context
-names the same agent or none: under a context naming another agent the call belongs to no
-run, as an `@Airlock` call whose context names another agent.
-
 The run counts a call when the checks admit it. A call the kernel refuses after the backend
 admitted it (its own `blocked_patterns`, say) still counts in the run, as a step of a
-sequence guard's trace and a call on an amplification budget's ledger, and so does a call
-the backend refuses only because the checks would change its arguments
-(`agt_arguments_changed`). Under `unknown_args=UnknownArgsMode.BLOCK` a ghost argument is
-refused before either counts it.
+sequence guard's trace and a call on an amplification budget's ledger (see Limits). A call
+whose arguments the checks would change is refused before the run counts it (see "What it
+denies").
 
-The toolkit's context names no session. With no `AirlockContext` around the evaluation a
-call belongs to no run, as an `@Airlock` call with no context around it: a policy with a
-`RunGuard` refuses it. `AsyncPolicyEvaluator.evaluate` runs the backend in an executor
-thread, where the run is not seen either; `await asyncio.to_thread(evaluator.evaluate_sync,
-context)` carries it (see Limits).
+### When no run is visible
+
+The toolkit's context names no session, so the run is the `AirlockContext` set around the
+evaluation on the thread that evaluates, naming the backend's `agent_id` or no agent. When
+none is visible, the call is decided in no run:
+
+- in an executor thread: `AsyncPolicyEvaluator.evaluate` runs the backend in one, and it
+  does not carry context variables;
+- in a thread the host starts without copying its context;
+- under a context naming another agent than the backend's `agent_id`, as an `@Airlock` call
+  whose context names another agent.
+
+There the run's halt latch, its loop history and a delegation ceiling do not apply, and a
+call can be admitted: a call in a halted run, or one the run's delegation ceiling refuses.
+With no `AirlockContext` at all, a policy with a `RunGuard` still refuses the call, as an
+`@Airlock` call with none. From async code, call
+`await asyncio.to_thread(evaluator.evaluate_sync, context)`, which copies the caller's
+context, and its run, into the thread. A policy that relies on run state or delegation
+should set `require_run=True` on the backend: a call with no such run visible is then
+refused (`agt_no_run`).
+
+```python
+backend = AirlockPolicyBackend(policy, contracts, require_run=True)
+```
 
 ## What it denies
 
@@ -211,25 +225,28 @@ Each of these is a deny, never an allow, and each has an Airlock audit record:
   policy given as is that gained one after the backend was built. A `SecurityPolicy` with
   one raises `AirlockError` when the backend is built (see Limits);
 - a call whose policy, from a resolver, sets `data_flow_policy` (`door_policy_unapplied`);
-- a call whose arguments the checks would change (a stripped ghost argument, a masked
-  secret, a rebound path): the evaluator hands a backend's decision on without arguments,
-  so the host would run the call as it was sent (`agt_arguments_changed`). Under
-  `unknown_args=UnknownArgsMode.BLOCK` a ghost argument is refused by name instead;
+- a call whose arguments the checks would change: the evaluator hands a backend's decision
+  on without arguments, so the host would run the call as it was sent. Each is refused
+  before the run counts it (a step, a call on a budget, a loop, a rate-limited use): a
+  ghost argument at step 1, by name (`ghost_arguments`), whatever `unknown_args` says (the
+  backend reads ghost arguments as `BLOCK`, on its own copy of the config); a value an
+  `argument_secret_guard` in `mask` mode would mask, at the policy check
+  (`agt_arguments_changed`). A filesystem policy that sets `bind_resolved_paths` raises
+  `AirlockError` when the backend is built, and one a policy file's `[airlock]` table sets
+  later refuses each call (`agt_bound_paths`);
+- a call with no run visible, when the backend sets `require_run=True` (`agt_no_run`);
 - an escalation with no approver. Give the policy an `approver` to ask a person inside the
   check; its grant admits the call;
 - any exception inside the check. The deny is `allowed=False` itself, and
   `BackendDecision.error` stays empty, so it does not depend on how an evaluator reads that
   field; `raw_result["error"]` names the exception's type.
 
-Three of these leave a record of the engine's before the backend's own, which is blocked,
+Some of these leave a record of the engine's before the backend's own, which is blocked,
 with `policy_layer` `agt` and the rule above; read the backend's record as the decision:
 
-- a call the checks would change: the engine's record of the check, written inside the
-  check before the backend reads the verdict, is not blocked and has `result_preview`
-  `airlock door: checked, not run`. It stays in the log: changing that is a change to the
-  engine, not to this backend;
 - a call a honeypot answered: the honeypot's own record, blocked;
-- a call whose policy sets an `effect_guard`: the engine's refusal at its policy check
+- a call whose policy sets an `effect_guard`, a value the secret guard would mask, and a
+  config that binds paths: the engine's refusal at its policy check
   (`policy_resolver_error`), blocked.
 
 ## When it is asked
@@ -254,12 +271,15 @@ real-SDK tests:
 - **The caller's identity is not read from the context.** The context's `agent_id` is
   whatever the host wrote there, and Airlock does not take an identity from a request. The
   identity is the backend's `agent_id`, else the `AirlockContext` around the evaluation;
-  a policy that needs one (`require_agent_id=True`) refuses without it. The toolkit's
-  `AsyncPolicyEvaluator.evaluate` runs the backend in an executor thread, which does not
-  carry context variables, so an `AirlockContext` set around the `await` is not seen:
-  such a policy refuses, and the call is decided in no run. Give the backend its
-  `agent_id`, or call `await asyncio.to_thread(async_evaluator.evaluate_sync, context)`,
-  which copies the caller's context, and its run, into the thread.
+  a policy that needs one (`require_agent_id=True`) refuses without it.
+- **No run is visible from another thread.** The toolkit's `AsyncPolicyEvaluator.evaluate`
+  runs the backend in an executor thread, which does not carry context variables, so an
+  `AirlockContext` set around the `await` is not seen, and the call is decided in no run:
+  the halt latch, loop history and delegation ceiling do not apply, and the call can be
+  admitted. A backend's own `agent_id` gives such a call an identity, not a run. Call
+  `await asyncio.to_thread(async_evaluator.evaluate_sync, context)`, which copies the
+  caller's context, and its run, into the thread, and set `require_run=True` for a policy
+  that relies on run state or delegation ([When no run is visible](#when-no-run-is-visible)).
 - **A kernel's `pre_execute` hands on only `tool_args`.** Called by the host with
   `{"tool_name": ..., "tool_args": ...}`, it asks the evaluator with those arguments; input
   under any other key reaches the evaluator as `tool_args: {}`, and Airlock checks that
@@ -273,9 +293,14 @@ real-SDK tests:
   so a tool the host guards with `@Airlock` on the same policy still runs once under the
   call id and answers a repeat from its own record.
 - **It decides before the tool runs and never sees a result,** so output masking does not
-  apply. The toolkit's own `PolicyDecision.audit_entry` keeps a deep copy of the whole
-  context (`context_snapshot`), arguments included, unmasked: that is the toolkit's record,
-  not Airlock's.
+  apply: output sanitising, on by default, never runs. Each `AirlockConfig` setting that
+  acts on a result warns when the backend is built, naming itself, if it is set away from
+  its default: `sanitize_output`, `mask_pii`, `mask_secrets`, `max_output_chars`,
+  `pii_locales`, `strip_hidden_html`, `withhold_unmaskable_output`, `output_policy`,
+  `output_trust_guard`, and `known_secrets` and `known_secret_env`, which still mask
+  Airlock's audit previews and log lines. The toolkit's own `PolicyDecision.audit_entry`
+  keeps a deep copy of the whole context (`context_snapshot`), arguments included,
+  unmasked: that is the toolkit's record, not Airlock's.
 - **`govern()` does not consult it.** The toolkit's quick-start API runs its own
   `agentmesh` `PolicyEngine`, which has no `add_backend()`. Its `advisory=` parameter is a
   different thing: an `AdvisoryCheck` that runs only after `govern()`'s own rules allow, can
@@ -286,6 +311,8 @@ real-SDK tests:
 - **The toolkit's own checks still run in a kernel.** In `pre_execute_check` (5.0.0) the
   evaluator goes first, then the kernel's call count, timeout, blocked patterns, rate
   limit and prompt-injection checks, any of which can refuse a call Airlock admitted.
+  Airlock's sequence trace counts a call it admitted even if the kernel later refuses it,
+  and so does an amplification budget's ledger.
 
 How the two projects compare on the same calls is on
 [Airlock beside Agent Governance Toolkit](../explanation/vs-agent-governance-toolkit.md).

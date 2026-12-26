@@ -169,20 +169,16 @@ class TestEachRefusalIsADeny:
 
     def test_a_ghost_argument_the_checks_would_strip_is_denied(self, tmp_path: Path) -> None:
         """The default ``unknown_args`` strips it, and the host would still send it: the
-        toolkit hands a backend's changed arguments to no one, so the call is refused."""
+        toolkit hands a backend's changed arguments to no one, so the backend's checks read
+        ghost arguments as ``BLOCK`` and refuse the call at step 1, before the run counts
+        it. The host's config is left as it is."""
         backend = _backend(tmp_path)
         decision = _evaluator(backend).evaluate(_call("transfer", {**GOOD, "force": True}))
         assert decision.allowed is False
-        assert "would change" in decision.reason
-        (record,) = _blocked(tmp_path)
-        assert record["rule_id"] == "agt_arguments_changed"
-        # The engine's own record of the check comes first, not blocked, and reads
-        # "checked, not run": it is written inside the engine's check, before the backend
-        # sees the verdict. The docs page says so.
+        assert "force" in decision.reason
         records = list(iter_audit_records(tmp_path / "audit.jsonl"))
-        assert [r["blocked"] for r in records] == [False, True]
-        assert records[0]["result_preview"] == "airlock door: checked, not run"
-        assert records[1]["policy_layer"] == "agt"
+        assert [(r["blocked"], r.get("rule_id")) for r in records] == [(True, "ghost_arguments")]
+        assert _config(tmp_path).unknown_args == UnknownArgsMode.STRIP_AND_LOG
 
     def test_a_wrong_type_is_denied(self, tmp_path: Path) -> None:
         decision = _evaluator(_backend(tmp_path)).evaluate(
@@ -228,6 +224,14 @@ class TestEachRefusalIsADeny:
             _call("transfer", {**GOOD, "account": "mail bob@example.com"})
         )
         assert decision.allowed is False and "would change" in decision.reason
+        # Refused at the policy check, before any gate admitted the call: no record of a
+        # check the call passed.
+        records = list(iter_audit_records(tmp_path / "audit.jsonl"))
+        assert [r.get("rule_id") for r in records] == [
+            "policy_resolver_error",
+            "agt_arguments_changed",
+        ]
+        assert all(r["blocked"] for r in records)
 
     def test_an_escalation_with_no_approver_is_denied(self, tmp_path: Path) -> None:
         policy = SecurityPolicy(allowed_tools=["*"], escalate_tools={"transfer": "moves money"})
@@ -511,8 +515,9 @@ class TestTheRunThroughTheEvaluator:
         assert first[0] is False  # transfer first is out of sequence
 
     def test_to_thread_with_evaluate_sync_carries_the_run(self, tmp_path: Path) -> None:
-        """``AsyncPolicyEvaluator.evaluate`` runs the backend where the run is not seen;
-        ``asyncio.to_thread`` with ``evaluate_sync`` carries it, halt latch included."""
+        """``AsyncPolicyEvaluator.evaluate`` runs the backend where the run is not seen, so
+        a halted run's call is admitted (the documented limit); ``asyncio.to_thread`` with
+        ``evaluate_sync`` carries it, halt latch included."""
         from agent_os.policies import AsyncPolicyEvaluator
 
         evaluator = AsyncPolicyEvaluator(_evaluator(_backend(tmp_path)))
@@ -526,6 +531,117 @@ class TestTheRunThroughTheEvaluator:
 
         assert asyncio.run(run(carried=True)).allowed is False
         assert asyncio.run(run(carried=False)).allowed is True
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [{"path": "a.txt", "force": True}, {"path": "mail bob@example.com"}],
+        ids=["ghost argument", "masked secret"],
+    )
+    def test_a_call_whose_arguments_would_change_is_not_a_step_of_the_run(
+        self, tmp_path: Path, arguments: dict[str, Any]
+    ) -> None:
+        from agent_airlock.amplification import AmplificationBudget
+        from agent_airlock.sequence_guard import SequenceGuard
+
+        dag = {"__entry__": ["read_file"], "read_file": ["transfer"], "transfer": ["read_file"]}
+        policy = SecurityPolicy(
+            allowed_tools=["*"],
+            sequence_guard=SequenceGuard(mode="declared", dag=dag),
+            amplification_budget=AmplificationBudget(max_calls_per_run=1),
+            argument_secret_guard=ArgumentSecretGuard(mode="mask"),
+        )
+        evaluator = _evaluator(_backend(tmp_path, policy))
+        with AirlockContext(agent_id="a", session_id="s1"):
+            refused = evaluator.evaluate(_call("read_file", arguments))
+            said = [
+                self._says(evaluator, _call("transfer", GOOD)),
+                self._says(evaluator),
+                self._says(evaluator, _call("transfer", GOOD)),
+            ]
+        assert refused.allowed is False
+        assert said == ["refused", "allow", "refused"]
+        assert [r["block_reason"] for r in _blocked(tmp_path)][-2:] == [
+            "policy_violation",
+            "amplification_exceeded",
+        ]
+
+
+class TestRequireRun:
+    """Where no run of the backend's agent is visible (``AsyncPolicyEvaluator.evaluate``'s
+    executor thread, a context naming another agent), a call is decided in no run and can
+    be admitted; ``require_run=True`` refuses it. Each case both ways."""
+
+    _READ = _call("read_file", {"path": "a.txt"})
+
+    @staticmethod
+    def _backend(tmp_path: Path, require_run: bool, **kwargs: Any) -> AirlockPolicyBackend:
+        return AirlockPolicyBackend(
+            SecurityPolicy(allowed_tools=["*"]),
+            CONTRACTS,
+            config=_config(tmp_path),
+            require_run=require_run,
+            **kwargs,
+        )
+
+    @pytest.mark.parametrize("require_run", [False, True])
+    def test_a_halted_run_under_the_async_evaluator(
+        self, tmp_path: Path, require_run: bool
+    ) -> None:
+        from agent_os.policies import AsyncPolicyEvaluator
+
+        evaluator = AsyncPolicyEvaluator(_evaluator(self._backend(tmp_path, require_run)))
+
+        async def run(carried: bool) -> Any:
+            with AirlockContext(agent_id="a") as context:
+                context.halt("operator stop")
+                if carried:
+                    return await asyncio.to_thread(evaluator.evaluate_sync, self._READ)
+                return await evaluator.evaluate(self._READ)
+
+        assert asyncio.run(run(carried=True)).allowed is False
+        assert asyncio.run(run(carried=False)).allowed is not require_run
+
+    @pytest.mark.parametrize("require_run", [False, True])
+    def test_a_delegation_ceiling_under_the_async_evaluator(
+        self, tmp_path: Path, require_run: bool
+    ) -> None:
+        from agent_os.policies import AsyncPolicyEvaluator
+
+        backend = self._backend(tmp_path, require_run, agent_id="child")
+        evaluator = AsyncPolicyEvaluator(_evaluator(backend))
+        ceiling = SecurityPolicy(allowed_tools=["read_file"])
+        transfer = _call("transfer", GOOD)
+
+        async def run(carried: bool) -> Any:
+            with AirlockContext(agent_id="child", session_id="s1") as parent:
+                child = SecurityPolicy(allowed_tools=["read_file"])
+                with parent.delegate(child, parent_policy=ceiling):
+                    if carried:
+                        return await asyncio.to_thread(evaluator.evaluate_sync, transfer)
+                    return await evaluator.evaluate(transfer)
+
+        assert asyncio.run(run(carried=True)).allowed is False
+        assert asyncio.run(run(carried=False)).allowed is not require_run
+
+    @pytest.mark.parametrize("require_run", [False, True])
+    def test_a_context_naming_another_agent(self, tmp_path: Path, require_run: bool) -> None:
+        from agent_os.policies import AsyncPolicyEvaluator
+
+        backend = self._backend(tmp_path, require_run, agent_id="svc")
+        evaluator = AsyncPolicyEvaluator(_evaluator(backend))
+
+        async def run() -> Any:
+            with AirlockContext(agent_id="agent-7", session_id="s1") as context:
+                context.halt("operator stop")
+                return await asyncio.to_thread(evaluator.evaluate_sync, self._READ)
+
+        with AirlockContext(agent_id="agent-7", session_id="s1") as context:
+            context.halt("operator stop")
+            sync = evaluator.evaluate_sync(self._READ)
+        assert sync.allowed is not require_run
+        assert asyncio.run(run()).allowed is not require_run
+        if require_run:
+            assert {r["rule_id"] for r in _blocked(tmp_path)} == {"agt_no_run"}
 
     def test_a_data_flow_policy_is_refused(self, tmp_path: Path) -> None:
         """No tool function's ``@source`` / ``@sink`` tags reach a schema contract, so the
@@ -662,7 +778,7 @@ class TestAnExceptionNeverAllows:
             ("a verdict that cannot be read", "transfer", GOOD),
             ("the contracts", "transfer", GOOD),
             ("the refusal text", "transfer", {**GOOD, "amount": "100"}),
-            ("the audit record", "transfer", {**GOOD, "force": True}),
+            ("the audit record", "transfer", {**GOOD, "account": "mail bob@example.com"}),
             ("the audit record", "delete_path", {"path": "x"}),
         ],
     )
@@ -676,7 +792,12 @@ class TestAnExceptionNeverAllows:
     ) -> None:
         from agent_airlock.integrations import agt
 
-        backend = _backend(tmp_path, SecurityPolicy(allowed_tools=["*"]))
+        # The masked secret is refused by the backend itself (agt_arguments_changed),
+        # through the record a failure is injected at.
+        guard = ArgumentSecretGuard(mode="mask") if where == "the audit record" else None
+        backend = _backend(
+            tmp_path, SecurityPolicy(allowed_tools=["*"], argument_secret_guard=guard)
+        )
         reached: list[str] = []
 
         def boom(*_: Any, **__: Any) -> Any:

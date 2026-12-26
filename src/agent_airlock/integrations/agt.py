@@ -35,11 +35,13 @@ escalation with no approver to ask (the policy's ``approver`` is asked inside th
 and any exception are a deny, never an allow. The deny is ``allowed=False`` itself; it does
 not rest on the evaluator reading ``BackendDecision.error``: before the toolkit's #2992 an
 errored backend was skipped and the YAML default action applied. A call whose arguments the
-gates would change (a stripped ghost argument, a masked secret, a rebound path) is denied
-too: the evaluator hands a backend's decision on without its arguments, so the host would
-run the call as it was sent. Each refusal the engine did not audit itself gets an audit
-record of its own; for a call whose arguments the engine would change, the engine's own
-record of the check (not blocked) stays before it.
+gates would change is denied too, before the run records it: the evaluator hands a
+backend's decision on without its arguments, so the host would run the call as it was sent.
+A ghost argument is refused at step 1 whatever ``unknown_args`` says, a secret an
+``argument_secret_guard`` in ``mask`` mode would mask is refused at the policy check, and a
+filesystem policy that sets ``bind_resolved_paths`` is refused when the backend is built
+(and each call while a policy file's ``[airlock]`` table sets it). Each refusal the engine
+did not audit itself gets an audit record of its own.
 
 **The run.** A call is decided inside the run of the ``AirlockContext`` around the
 evaluation, as the hook adapters decide one (``ToolCallGate``): a ``RunGuard``'s halt latch
@@ -47,7 +49,12 @@ and loop history, a sequence guard's trace, an amplification budget's ledger and
 run state are that run's, shared with the ``@Airlock`` tools called in it, and a refusal the
 backend makes itself halts the run when the policy's ``RunGuard`` says so. The toolkit's
 context names no session, so with no ``AirlockContext`` around the evaluation a call belongs
-to no run, as an ``@Airlock`` call with none: a policy with a ``RunGuard`` refuses it.
+to no run, as an ``@Airlock`` call with none: a policy with a ``RunGuard`` refuses it. The
+context must be set on the thread that evaluates and name the backend's agent (or no
+agent): in an executor thread, a thread the host starts, or under a context naming another
+agent than the backend's ``agent_id``, no run is visible, so the halt latch, loop history
+and delegation ceiling do not apply and a call can be admitted. ``require_run=True`` refuses
+such a call (``agt_no_run``); a policy that relies on run state or delegation should set it.
 
 **When it is asked** (read from ``PolicyEvaluator._evaluate_flat`` in
 agent-governance-toolkit-core 5.0.0): only when no YAML rule matches the context. A matching
@@ -59,8 +66,8 @@ applies to a call that reaches it. The host asks, through the evaluator, a kerne
 for a tool call; a graph that kernel wraps asks only about its nodes, CrewAI's wrapped crew
 asks at kickoff with no tool name, the Agent Framework middleware asks per run with no tool
 name, and the OpenAI Agents run hook hands on ``{}``. ``AsyncPolicyEvaluator.evaluate`` runs
-the backend in an executor thread, where the ambient ``AirlockContext`` is not seen;
-``asyncio.to_thread(evaluator.evaluate_sync, ...)`` carries it.
+the backend in an executor thread, where the ambient ``AirlockContext`` is not seen; from
+async code, call ``asyncio.to_thread(evaluator.evaluate_sync, ...)``, which carries it.
 
 The toolkit is imported when the backend is built, so this module imports without it.
 """
@@ -68,11 +75,14 @@ The toolkit is imported when the backend is built, so this module imports withou
 from __future__ import annotations
 
 import contextlib
+import copy
+import dataclasses
 import json
 import time
 import warnings
 from collections.abc import Mapping, Sequence
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 from typing import Any
 
 from .._log import structlog
@@ -83,6 +93,7 @@ from ..doors.engine import DecisionEngine, PolicySource
 from ..doors.schema import Verdict
 from ..exceptions import AirlockError
 from ..policy import SecurityPolicy
+from ..unknown_args import UnknownArgsMode
 from ._engine_hooks import ToolCallGate, message
 
 logger = structlog.get_logger("agent-airlock.integrations.agt")
@@ -110,10 +121,44 @@ _EFFECT_GUARD = (
     "the policy sets an effect_guard, and this backend never runs the tool, so it has no "
     "result to store for a repeated call id"
 )
-#: Set around one check: the engine appends when a call's policy has an ``effect_guard``,
-#: so the refusal can say why (:class:`_BackendEngine`).
-_EFFECT_GUARD_SEEN: ContextVar[list[str] | None] = ContextVar(
-    "agent_airlock_agt_effect_guard_seen", default=None
+_BOUND_PATHS = (
+    "the filesystem policy sets bind_resolved_paths, and the toolkit hands the tool the "
+    "arguments as they were sent, so a path cannot be bound to where the check looked"
+)
+_NO_RUN = (
+    "the backend requires the call's run (require_run), and no AirlockContext of its agent "
+    "is set around the evaluation"
+)
+
+
+@dataclass
+class _Checking:
+    """One check, as the backend hands it to the engine's policy read
+    (:class:`_BackendEngine`): the call, and why the read refused it, if it did."""
+
+    tool: str
+    arguments: Mapping[str, Any]
+    refused: list[str] = field(default_factory=list)
+
+
+#: Set around one check by the backend (``_decide``), read by the engine's policy read.
+_CHECKING: ContextVar[_Checking | None] = ContextVar("agent_airlock_agt_checking", default=None)
+
+#: ``AirlockConfig`` settings that act on a tool's result: the toolkit never hands a
+#: backend the result, so each one set away from its default warns when the backend is
+#: built. ``known_secrets`` and ``known_secret_env`` still mask audit previews and log lines.
+_OUTPUT_SETTINGS: tuple[str, ...] = (
+    "sanitize_output",
+    "mask_pii",
+    "mask_secrets",
+    "max_output_chars",
+    "pii_locales",
+    "strip_hidden_html",
+    "withhold_unmaskable_output",
+    "output_policy",
+    "output_trust_guard",
+    "known_secrets",
+    "known_secret_env",
 )
 
 _VERSION_WARNED = False
@@ -242,24 +287,94 @@ def _has_effect_guard(policy: Any) -> bool:
     return getattr(policy, "effect_guard", None) is not None
 
 
+def _binds_paths(config: AirlockConfig) -> bool:
+    filesystem = config.filesystem_policy
+    return filesystem is not None and bool(filesystem.bind_resolved_paths)
+
+
+def _would_mask(policy: Any, checking: _Checking) -> bool:
+    """Whether the policy's ``argument_secret_guard`` in ``mask`` mode would mask an
+    argument of this call (step 2.76), which runs it with the masked value: the toolkit
+    would run the value as sent. A finding the guard refuses is left to step 2.76."""
+    guard = getattr(policy, "argument_secret_guard", None)
+    if guard is None or guard.mode != "mask" or not guard.applies_to(checking.tool):
+        return False
+    decision = guard.evaluate(checking.arguments, keywords=tuple(checking.arguments))
+    return bool(decision.allowed and decision.masked)
+
+
+def _unapplicable(policy: Any, config: AirlockConfig, checking: _Checking) -> str | None:
+    """What in the call's policy or config the backend cannot apply, or None."""
+    if _has_effect_guard(policy):
+        return "effect_guard"
+    if _binds_paths(config):
+        return "bound_paths"
+    if _would_mask(policy, checking):
+        return "masked"
+    return None
+
+
+def _warn_output_settings(config: AirlockConfig) -> None:
+    """Warn of each output setting (:data:`_OUTPUT_SETTINGS`) set away from its default."""
+    for name in _OUTPUT_SETTINGS:
+        # The field's own default: a config built here would read the environment.
+        spec = AirlockConfig.__dataclass_fields__[name]
+        factory: Any = spec.default_factory
+        default = spec.default if factory is dataclasses.MISSING else factory()
+        value = getattr(config, name)
+        if value == default or (not value and not default):
+            continue
+        still = (
+            "; it still masks Airlock's audit previews and log lines"
+            if name in ("known_secrets", "known_secret_env")
+            else ""
+        )
+        warnings.warn(
+            f"AirlockConfig.{name} does nothing to a tool's result through the Agent "
+            f"Governance Toolkit backend: the toolkit never hands a backend the result{still}",
+            UserWarning,
+            stacklevel=3,
+        )
+
+
 class _BackendEngine(DecisionEngine):
-    """The engine the backend checks calls with: a call whose policy sets an
-    ``effect_guard`` is refused at its policy check (step 2), before step 6.5 could store
-    anything under its call id.
+    """The engine the backend checks calls with. The toolkit runs a call with the arguments
+    as they were sent, so a call whose arguments the gates would change is refused before
+    the run records it (its loop history, a sequence guard's trace, an amplification
+    budget's ledger, its rate buckets), never admitted with changed arguments:
+
+    - every config it runs under reads ghost arguments as ``UnknownArgsMode.BLOCK``
+      (step 1), whatever ``unknown_args`` says: a copy, the host's config left as it is;
+    - a call that an ``argument_secret_guard`` in ``mask`` mode would mask is refused at
+      its policy check (step 2), as is every call while the config's filesystem policy sets
+      ``bind_resolved_paths``;
+    - so is a call whose policy sets an ``effect_guard``, before step 6.5 could store
+      anything under its call id.
 
     The proxy's ``@Airlock`` resolves every call's policy here, a policy given as is
-    included, so a policy that gains an ``effect_guard`` after the backend is built is
-    refused too; a ``PolicyFile`` stays the engine's own source, read one load per check.
-    Only the proxy asks this, and only inside the backend's check (``_EFFECT_GUARD_SEEN``
-    set); a refusal's halt and a digest read the policy without it.
+    included, so a policy that gains one of these after the backend is built is refused
+    too; a ``PolicyFile`` stays the engine's own source, read one load per check. Only the
+    proxy asks this, and only inside the backend's check (``_CHECKING`` set); a refusal's
+    halt and a digest read the policy without it.
     """
+
+    def _placed(self, config: AirlockConfig) -> AirlockConfig:
+        placed = super()._placed(config)
+        if placed.unknown_args == UnknownArgsMode.BLOCK:
+            return placed
+        blocking = copy.copy(placed)
+        blocking.unknown_args = UnknownArgsMode.BLOCK
+        return blocking
 
     def _resolve(self, context: AirlockContext[Any] | None = None) -> SecurityPolicy | None:
         policy = super()._resolve(context)
-        seen = _EFFECT_GUARD_SEEN.get()
-        if seen is not None and _has_effect_guard(policy):
-            seen.append("effect_guard")
-            raise AirlockError(_EFFECT_GUARD)
+        checking = _CHECKING.get()
+        if checking is None:
+            return policy
+        found = _unapplicable(policy, self.config, checking)
+        if found is not None:
+            checking.refused.append(found)
+            raise AirlockError(f"the backend cannot apply this call's {found}")
         return policy
 
 
@@ -276,17 +391,31 @@ class AirlockPolicyBackend:
             as an MCP server lists it; ``x-airlock-role`` and ``x-airlock`` keywords as at
             the doors). A tool missing here is denied.
         config: The ``AirlockConfig`` the gates run under; its audit log is where the
-            backend's records go.
+            backend's records go. Ghost arguments are refused whatever its ``unknown_args``
+            says, and each setting that acts on a tool's result (``output_policy``,
+            ``output_trust_guard``, ``withhold_unmaskable_output``, ``known_secrets``,
+            ``max_output_chars`` and the others in ``_OUTPUT_SETTINGS``) warns when set:
+            the toolkit never hands the backend the result.
         agent_id: The caller's identity; left out, the ``AirlockContext`` around the
             evaluation names it.
         agent_roles: The caller's roles, for a policy's role rules.
         strict_contracts: Refuse a contract that uses a keyword the check cannot enforce
             (the default), rather than drop the keyword.
         name: The backend's name, which the toolkit records in its audit entry.
+        require_run: Refuse a call when no run of the backend's agent is visible around
+            the evaluation (``agt_no_run``): no ``AirlockContext`` set around it on the
+            thread that evaluates (``AsyncPolicyEvaluator.evaluate`` runs the backend in an
+            executor thread, where none is seen; so does a thread the host starts), or one
+            naming another agent than ``agent_id``. Without it such a call is decided in no
+            run: the halt latch, loop history and delegation ceiling do not apply to it, and
+            it can be admitted. Set it for a policy that relies on run state or delegation.
 
     Raises:
         AgtMissingError: The toolkit is not installed.
-        AirlockError: A tool name or contract cannot be used, or ``name`` is empty.
+        AirlockError: A tool name or contract cannot be used, ``name`` is empty, the
+            policy sets an ``effect_guard``, or the config's filesystem policy sets
+            ``bind_resolved_paths`` (a policy or config read later that sets one refuses
+            each call instead).
         DoorPolicyError: The policy or config sets ``data_flow_policy``, which reads the
             ``@source`` / ``@sink`` tags of a tool's own function: the backend holds only a
             schema, so it refuses the setting as a door does (a resolver's policy that sets
@@ -303,6 +432,7 @@ class AirlockPolicyBackend:
         agent_roles: Sequence[str] = (),
         strict_contracts: bool = True,
         name: str = "airlock",
+        require_run: bool = False,
     ) -> None:
         self._decision_type = _backend_decision()
         _check_version()
@@ -311,6 +441,7 @@ class AirlockPolicyBackend:
         if not isinstance(contracts, Mapping):
             raise AirlockError("contracts must map each tool's name to its contract")
         self._name = name
+        self._require_run = bool(require_run)
         if isinstance(policy, SecurityPolicy) and _has_effect_guard(policy):
             raise AirlockError(f"{_EFFECT_GUARD}: build the backend on a policy without one")
         # A contract is a JSON Schema, never a function: no declaration of the tool's own
@@ -328,6 +459,12 @@ class AirlockPolicyBackend:
             ecma_patterns=True,
             engine_type=_BackendEngine,
         )
+        if _binds_paths(self._gate.config):
+            raise AirlockError(
+                f"{_BOUND_PATHS}: give the backend a filesystem policy without it (a path is "
+                "still checked where it resolves)"
+            )
+        _warn_output_settings(self._gate.config)
         self._schemas: Mapping[str, dict[str, Any]] = {
             tool: self._built(tool, contract, strict_contracts)
             for tool, contract in contracts.items()
@@ -426,22 +563,24 @@ class AirlockPolicyBackend:
                 block_reason="policy_violation",
                 hint="The operator must give the backend this tool's contract",
             )
-        seen: list[str] = []
-        token = _EFFECT_GUARD_SEEN.set(seen)
+        if self._require_run and self._gate.host_run() is None:
+            return self._refuse(
+                tool,
+                _NO_RUN,
+                "agt_no_run",
+                hint="Evaluate inside the run, on its thread: from async code, call "
+                "evaluate_sync through asyncio.to_thread",
+            )
+        checking = _Checking(tool, arguments if isinstance(arguments, Mapping) else {})
+        token = _CHECKING.set(checking)
         try:
             verdict = self._gate.check(tool, schema, arguments)
         finally:
-            _EFFECT_GUARD_SEEN.reset(token)
-        if seen:
-            # The engine refused the call at its policy (``policy_resolver_error``, audited);
-            # this record says why.
-            return self._refuse(
-                tool,
-                _EFFECT_GUARD,
-                "agt_effect_guard",
-                hint="The operator must resolve this tool's calls to a policy without an "
-                "effect_guard",
-            )
+            _CHECKING.reset(token)
+        if checking.refused:
+            # The engine refused the call at its policy (``policy_resolver_error``, audited)
+            # before the run recorded it; this record says why.
+            return self._unapplied(tool, checking.refused[0])
         if verdict.decision != "allow":
             # No deferral is configured, so "ask" cannot come back; denied all the same.
             _log("info", "agt_call_refused", tool=tool, decision=verdict.decision)
@@ -469,16 +608,9 @@ class AirlockPolicyBackend:
                 )
             return False, message(verdict), verdict
         if verdict.updated_arguments is not None:
-            return self._refuse(
-                tool,
-                f"the checks would change the arguments of '{tool}', and the toolkit hands "
-                "the tool the arguments as they were sent",
-                "agt_arguments_changed",
-                block_reason="validation_error",
-                hint="Send only the arguments the tool declares, with no secret or "
-                "personal data in them",
-                retryable=True,
-            )
+            # A change the engine's policy read did not foresee (_BackendEngine), refused
+            # all the same.
+            return self._unapplied(tool, "masked")
         if verdict.shadow_refusals:
             return (
                 True,
@@ -487,6 +619,35 @@ class AirlockPolicyBackend:
                 verdict,
             )
         return True, "Airlock: the call meets its tool's contract and the policy", verdict
+
+    def _unapplied(self, tool: str, found: str) -> tuple[bool, str, Verdict]:
+        """The refusal of a call the backend cannot apply its policy or config to."""
+        if found == "effect_guard":
+            return self._refuse(
+                tool,
+                _EFFECT_GUARD,
+                "agt_effect_guard",
+                hint="The operator must resolve this tool's calls to a policy without an "
+                "effect_guard",
+            )
+        if found == "bound_paths":
+            return self._refuse(
+                tool,
+                _BOUND_PATHS,
+                "agt_bound_paths",
+                hint="The operator must give the backend a filesystem policy without "
+                "bind_resolved_paths",
+            )
+        return self._refuse(
+            tool,
+            f"the checks would change the arguments of '{tool}', and the toolkit hands "
+            "the tool the arguments as they were sent",
+            "agt_arguments_changed",
+            block_reason="validation_error",
+            hint="Send only the arguments the tool declares, with no secret or personal "
+            "data in them",
+            retryable=True,
+        )
 
     def _refuse(
         self,

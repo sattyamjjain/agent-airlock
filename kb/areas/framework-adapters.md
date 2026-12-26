@@ -230,12 +230,19 @@ frameworks" line is gated by `_ADAPTER_SHIPPED_MODULES` in
   applied; a call is decided in the run of the `AirlockContext` around the evaluation, and
   every refusal halts it as the `RunGuard` says, whatever step made it
   ([why](../decisions/2026-12-26-agt-backend-reads-contracts-as-a-door.md)). The backend denies a call the
-  gates would change, since the evaluator drops `raw_result`, and the engine's not-blocked
-  record of that check stays before the refusal; its deny never rests on
-  `BackendDecision.error`; and
-  it does not read the context's `agent_id` ([open question](../open-questions.md)), which
-  `AsyncPolicyEvaluator.evaluate`'s executor thread also hides the ambient `AirlockContext`
-  from (`asyncio.to_thread` with `evaluate_sync` carries it). `govern()` runs a different
+  gates would change, since the evaluator drops `raw_result`, and before the run counts it
+  ([why](../decisions/2026-12-26-agt-backend-refuses-before-the-run-counts.md)): its
+  engine reads every config's ghost arguments as `BLOCK` on a copy (`_placed`), refuses at
+  the policy check a value a `mask`-mode `argument_secret_guard` would mask, and refuses a
+  config that sets `bind_resolved_paths` (at build, and per call from a policy file's
+  table); the refusal after an allow with changed arguments stays as a backstop. Its deny
+  never rests on `BackendDecision.error`; each output setting set away from its default
+  warns at build (`_OUTPUT_SETTINGS`); and it does not read the context's `agent_id`
+  ([open question](../open-questions.md)). Where no run of its agent is visible
+  (`AsyncPolicyEvaluator.evaluate`'s executor thread, a thread the host starts, a context
+  naming another agent) a call is decided in no run: the halt latch, loop history and
+  delegation ceiling do not apply. `require_run=True` refuses it (`agt_no_run`), and
+  `asyncio.to_thread` with `evaluate_sync` carries the run. `govern()` runs a different
   engine and never asks it. Not an agent framework, so it is in `_NOT_FRAMEWORK_ADAPTERS`, not
   the README count, and needs no `_FRAMEWORK_DISTRIBUTIONS` entry (no toolkit object reaches a
   guarded tool).
