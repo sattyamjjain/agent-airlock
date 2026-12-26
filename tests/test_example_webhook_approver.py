@@ -590,7 +590,7 @@ class TestTheApproverReviews:
                 time.sleep(0.3)
 
         raw = _RawServer(reply)
-        approver = WebhookApprover(raw.url, secret=SECRET, request_timeout_seconds=0.5)
+        approver = WebhookApprover(raw.url, secret=SECRET, request_timeout_seconds=5.0)
         started = time.monotonic()
         try:
             response = approver(_request(timeout=1.0))
@@ -903,3 +903,64 @@ class TestThePortsReviews:
         with pytest.raises(WebhookApprovalError, match="no args_digest"):
             approver(_request(args_digest=None))
         assert service.seen == []
+
+
+class TestThePortsSecondReviews:
+    """Regression tests for the two independent reviews of the example (round 2)."""
+
+    @pytest.mark.parametrize("hidden", ["\u3164", "\u115f", "\uffa0", "\u2800", "\ufe0f", "\u034f"])
+    def test_a_character_that_draws_as_nothing_is_escaped(self, hidden: str) -> None:
+        # printable to str.isprintable, invisible on a terminal: "to" and "to" plus one of
+        # these reached the person as two names that read the same
+        assert hidden.isprintable()
+        assert example._shown("to" + hidden) == "to" + hidden.encode("unicode_escape").decode()
+
+    def test_letters_of_other_scripts_are_written_as_they_are(self) -> None:
+        for text in ("café", "Zürich", "東京", "Ωmega"):
+            assert example._shown(text) == text
+
+    @pytest.mark.timing
+    def test_a_service_that_drips_its_answer_is_a_timeout_at_the_deadline(self) -> None:
+        # urllib's timeout bounds each read: a header line every 0.3 s kept the approver
+        # past its deadline until the service stopped
+        def reply(fields: dict[str, Any], conn: Any) -> None:
+            conn.sendall(b"HTTP/1.1 200 OK\r\n")
+            for n in range(30):
+                conn.sendall(f"X-Drip-{n}: x\r\n".encode())
+                time.sleep(0.3)
+
+        raw = _RawServer(reply)
+        approver = WebhookApprover(raw.url, secret=SECRET, request_timeout_seconds=5.0)
+        started = time.monotonic()
+        try:
+            response = approver(_request(timeout=1.0))
+        finally:
+            raw.close()
+        assert response.verdict is OversightVerdict.TIMEOUT
+        assert time.monotonic() - started < 3.0
+
+    def test_an_exchange_longer_than_its_timeout_is_refused(self) -> None:
+        def reply(fields: dict[str, Any], conn: Any) -> None:
+            conn.sendall(b"HTTP/1.1 200 OK\r\n")
+            for n in range(30):
+                conn.sendall(f"X-Drip-{n}: x\r\n".encode())
+                time.sleep(0.3)
+
+        raw = _RawServer(reply)
+        approver = WebhookApprover(raw.url, secret=SECRET, request_timeout_seconds=0.5)
+        try:
+            with pytest.raises(WebhookApprovalError, match="did not answer in time"):
+                approver(_request(timeout=8.0))
+        finally:
+            raw.close()
+
+    def test_a_host_built_request_raises_only_the_approver_error(self, service: _Service) -> None:
+        approver = WebhookApprover(service.url, secret=SECRET, poll_seconds=0.05)
+        with pytest.raises(WebhookApprovalError, match="request id"):
+            approver(_request(request_id="r-\ud800"))
+        with pytest.raises(WebhookApprovalError, match="not a number"):
+            approver(_request(timeout="5"))  # type: ignore[arg-type]
+        assert service.seen == []
+        # an int no float holds is no deadline, sent as null like infinity
+        assert approver(_request(timeout=10**400)).verdict is OversightVerdict.GRANT
+        assert service.seen[0]["timeout_seconds"] is None

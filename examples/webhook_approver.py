@@ -26,8 +26,9 @@ The wire format, ``airlock.approval/v1``:
   preview does not show whole), the argument digest, the agent and session, the policy
   digest and the deadline. The raw arguments are never sent, and a request with no
   argument digest is refused rather than sent. Control and other unprintable characters
-  in the text fields arrive escaped (``\\x1b``, ``\\u202e``), and a backslash as two, so a
-  value cannot redraw what the person reads and no two names read the same.
+  in the text fields arrive escaped (``\\x1b``, ``\\u202e``), and so do characters that
+  draw as nothing and a backslash (as two), so a value cannot redraw what the person
+  reads and no two names are written the same.
 * The service answers ``200`` with a decision, or ``202`` while a person decides; the
   approver then asks ``GET <url>/<request_id>`` every ``poll_seconds`` until a decision or
   the deadline, which is a timeout.
@@ -65,6 +66,7 @@ import math
 import secrets
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -326,31 +328,56 @@ def pending_response(secret: bytes, request: Mapping[str, Any]) -> tuple[dict[st
 # --- the agent's side: the approver ---------------------------------------------------
 
 
+#: Characters ``str.isprintable`` accepts that draw as nothing: combining and enclosing
+#: marks (variation selectors, the grapheme joiner) by category, and the blank letters.
+_DRAWN_AS_NOTHING_CATEGORIES = frozenset({"Mn", "Me"})
+_BLANK_LETTERS = frozenset("\u115f\u1160\u3164\uffa0\u2800")
+
+
+def _escaped(ch: str) -> bool:
+    return (
+        not ch.isprintable()
+        or ch == "\\"
+        or ch in _BLANK_LETTERS
+        or unicodedata.category(ch) in _DRAWN_AS_NOTHING_CATEGORIES
+    )
+
+
 def _shown(value: object) -> str:
     """``value`` as text a terminal or chat client cannot be steered by, one way only.
 
     Every character ``str.isprintable`` refuses (controls, escape sequences, bidi
-    overrides, zero-width characters, line breaks) is written as its escape, so the person
-    reads what the argument holds rather than what it draws. A backslash is written as two,
-    so no two texts are shown alike: otherwise an argument named ``Bcc`` plus a zero-width
-    space and one named ``Bcc\\u200b`` would show as one name, and the person would see
-    one value where the tool gets two.
+    overrides, zero-width characters, line breaks), and every one it accepts that draws as
+    nothing (combining marks, variation selectors, blank letters such as U+3164), is
+    written as its escape, so the person reads what the argument holds rather than what it
+    draws. A backslash is written as two, so no two texts are written alike: otherwise an
+    argument named ``Bcc`` plus a zero-width space and one named ``Bcc\\u200b`` would show
+    as one name, and the person would see one value where the tool gets two. Letters of
+    other scripts that look like Latin ones (a Cyrillic ``a``) are written as they are.
     """
     text = str(value)
-    if text.isprintable() and "\\" not in text:
+    if not any(_escaped(ch) for ch in text):
         return text
-    return "".join(
-        ch if ch.isprintable() and ch != "\\" else ch.encode("unicode_escape").decode()
-        for ch in text
-    )
+    return "".join(ch.encode("unicode_escape").decode() if _escaped(ch) else ch for ch in text)
 
 
 def _optional_shown(value: str | None) -> str | None:
     return None if value is None else _shown(value)
 
 
+def _timeout_of(request: OversightRequest) -> float:
+    """The request's timeout as a float: an int no float holds is infinite."""
+    value: object = request.timeout_seconds
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise WebhookApprovalError("the request's timeout is not a number")
+    try:
+        return float(value)
+    except OverflowError:
+        return math.inf if value > 0 else -math.inf
+
+
 def _request_body(request: OversightRequest) -> bytes:
-    timeout = float(request.timeout_seconds)
+    timeout = _timeout_of(request)
     preview = {_shown(k): _shown(v) for k, v in request.args_preview.items()}
     if len(preview) != len(request.args_preview):
         # _shown writes no two texts alike, so this cannot happen; if it did, the person
@@ -484,7 +511,11 @@ class WebhookApprover:
             # Airlock refuses a call it cannot digest before it asks; a host that builds
             # its own request without one gets a refusal, not a grant that binds nothing
             raise WebhookApprovalError("the request has no args_digest to bind a decision to")
-        timeout = float(request.timeout_seconds)
+        try:
+            request.request_id.encode("utf-8")
+        except (AttributeError, UnicodeEncodeError):
+            raise WebhookApprovalError("the request id is not text a signature covers") from None
+        timeout = _timeout_of(request)
         # a timeout the request cannot hold (NaN, below 0) is no time at all
         deadline = time.monotonic() + (timeout if timeout >= 0 else 0.0)
         body = _request_body(request)
@@ -497,7 +528,7 @@ class WebhookApprover:
                 answer = None
                 break
             # never sleep past the deadline: near it, poll sooner (at least 50 ms apart)
-            time.sleep(min(self._poll, max(left / 2, 0.05)))
+            time.sleep(min(self._poll, max(left / 2, 0.05), left))
             answer = self._poll_once(request, deadline)
         if answer is None:
             return OversightResponse(
@@ -520,7 +551,45 @@ class WebhookApprover:
         body: bytes | None,
         deadline: float,
     ) -> _Answer | None:
-        """One HTTP exchange, or None when the deadline passed before it finished."""
+        """One HTTP exchange, or None when the deadline passed before it finished.
+
+        The exchange runs in a daemon thread this call waits for until the deadline, and at
+        most ``request_timeout_seconds``: urllib's timeout bounds each read, not the
+        exchange, so a service that sent its answer a byte at a time held the approver past
+        both. Such a thread ends at its next read timeout.
+        """
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return None
+        box: list[_Answer | None | BaseException] = []
+
+        def run() -> None:
+            try:
+                box.append(self._exchange_now(method, url, headers, body, deadline))
+            except BaseException as exc:  # noqa: BLE001 - handed back to the asking thread
+                box.append(exc)
+
+        worker = threading.Thread(target=run, name="webhook-approver-exchange", daemon=True)
+        worker.start()
+        bound = min(left, self._exchange_timeout)
+        worker.join(bound)
+        if not box:
+            if bound == left:
+                return None  # the deadline passed while the service was still answering
+            raise WebhookApprovalError("the webhook did not answer in time")
+        outcome = box[0]
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    def _exchange_now(
+        self,
+        method: str,
+        url: str,
+        headers: Mapping[str, str],
+        body: bytes | None,
+        deadline: float,
+    ) -> _Answer | None:
         left = deadline - time.monotonic()
         if left <= 0:
             return None
