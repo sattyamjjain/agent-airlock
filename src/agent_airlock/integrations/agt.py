@@ -79,6 +79,7 @@ import contextlib
 import copy
 import dataclasses
 import json
+import os
 import time
 import warnings
 from collections.abc import Mapping, Sequence
@@ -90,6 +91,7 @@ from .._arg_walk import without_arguments
 from .._log import structlog
 from ..config import AirlockConfig
 from ..context import AirlockContext
+from ..core import _chain_roles
 from ..doors.contract import ContractError, ToolContract
 from ..doors.engine import DecisionEngine, PolicySource
 from ..doors.schema import Verdict
@@ -149,9 +151,19 @@ class _Checking:
 #: Set around one check by the backend (``_decide``), read by the engine's policy read.
 _CHECKING: ContextVar[_Checking | None] = ContextVar("agent_airlock_agt_checking", default=None)
 
-#: ``AirlockConfig`` settings that act around a tool's execution (the network airgap):
-#: the backend never runs the tool, so each one set warns when the backend is built.
-_EXECUTION_SETTINGS: tuple[str, ...] = ("network_policy",)
+#: ``AirlockConfig`` settings that act around a tool's execution (the network airgap, the
+#: sandbox): the backend never runs the tool, so each one set away from its default warns
+#: when the backend is built.
+_EXECUTION_SETTINGS: tuple[str, ...] = (
+    "network_policy",
+    "e2b_api_key",
+    "sandbox_timeout",
+    "sandbox_pool_size",
+)
+
+#: A default ``AirlockConfig`` reads from the environment when none is given: a value taken
+#: from there was not set for the backend, so it does not warn.
+_ENVIRONMENT_DEFAULTS: dict[str, str] = {"e2b_api_key": "E2B_API_KEY"}
 
 #: ``AirlockConfig`` settings that act on a tool's result: the toolkit never hands a
 #: backend the result, so each one set away from its default warns when the backend is
@@ -346,25 +358,34 @@ def _settings(config: AirlockConfig) -> tuple[Any, ...]:
     return tuple(getattr(config, name) for name in AirlockConfig.__dataclass_fields__)
 
 
+def _set_away(config: AirlockConfig, name: str) -> bool:
+    """Whether ``config`` sets ``name`` away from the field's own default (a config built
+    here would read the environment), or from the environment variable it is read from."""
+    spec = AirlockConfig.__dataclass_fields__[name]
+    factory: Any = spec.default_factory
+    default = spec.default if factory is dataclasses.MISSING else factory()
+    value = getattr(config, name)
+    variable = _ENVIRONMENT_DEFAULTS.get(name)
+    if variable is not None and value == os.environ.get(variable):
+        return False
+    return not (value == default or (not value and not default))
+
+
 def _warn_unapplied_settings(config: AirlockConfig) -> None:
     """Warn of each execution and output setting (:data:`_EXECUTION_SETTINGS`,
-    :data:`_OUTPUT_SETTINGS`) set away from its default."""
+    :data:`_OUTPUT_SETTINGS`) set away from its default. A warning names the setting,
+    never its value."""
     for name in _EXECUTION_SETTINGS:
-        if getattr(config, name) is not None:
+        if _set_away(config, name):
             warnings.warn(
                 f"AirlockConfig.{name} does nothing through the Agent Governance Toolkit "
-                "backend: it applies around the tool's execution, and the backend never "
-                "runs the tool",
+                "backend: it applies to the tool's execution, and the backend never runs "
+                "the tool",
                 UserWarning,
                 stacklevel=3,
             )
     for name in _OUTPUT_SETTINGS:
-        # The field's own default: a config built here would read the environment.
-        spec = AirlockConfig.__dataclass_fields__[name]
-        factory: Any = spec.default_factory
-        default = spec.default if factory is dataclasses.MISSING else factory()
-        value = getattr(config, name)
-        if value == default or (not value and not default):
+        if not _set_away(config, name):
             continue
         still = (
             "; it still masks Airlock's audit previews and log lines"
@@ -544,10 +565,11 @@ class AirlockPolicyBackend:
         """
         schema = _contract_schema(tool, contract, strict)
         try:
-            built, _proxy = self._gate.engine._tool(tool, schema)
+            _built, proxy = self._gate.engine._tool(tool, schema)
         except Exception as exc:  # noqa: BLE001 - Pydantic's SchemaError, among others
             raise _unbuilt(tool, exc) from exc
-        self._secret_ok[tool] = names_with(built.roles, "secret_ok")
+        # The arguments step 2.76 leaves out, read from the proxy as core reads them.
+        self._secret_ok[tool] = names_with(_chain_roles(proxy), "secret_ok")
         return schema
 
     @property

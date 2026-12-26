@@ -30,9 +30,10 @@ the call, and says what it cannot see:
   apply, and that a policy relying on run state or delegation should set it. A backend's
   own `agent_id` gives a call an identity, never a run.
 - Each `AirlockConfig` setting that acts on a tool's result warns when the backend is
-  built, one warning per setting set away from its default, and so does a
-  `network_policy`, which acts around the execution the backend never runs; the docs
-  list them.
+  built, one warning per setting set away from its default, and so does each setting
+  that acts on the execution the backend never runs (the airgap, the sandbox); the docs
+  list them. Every `SecurityPolicy` and `AirlockConfig` field is classified as applied,
+  warned of or refused, and a test fails on a field nobody classified.
   `known_secrets` and `known_secret_env` still mask the audit previews, and the warning
   says so.
 - A call the kernel refuses after the backend admitted it still counts in the run: the

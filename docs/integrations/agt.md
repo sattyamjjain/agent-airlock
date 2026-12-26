@@ -177,11 +177,9 @@ run's state is shared with the `@Airlock` tools the host calls in it:
 - a sequence guard's trace and an amplification budget's ledger, kept for the context's
   agent and session as under `@Airlock`.
 
-The run counts a call as `@Airlock` counts it: a call refused before a gate records it is
-not counted there, and a call refused after has already taken its step, its place on the
-budget and its rate-limited use: a wrong type at validation or a path outside the
-filesystem policy's roots, as under `@Airlock`, and a value the schema's root `enum` does
-not list, as at every door. A
+The run counts a call as `@Airlock` counts it: a call refused at the filesystem check or
+at validation (a path outside the roots, a wrong type) has already been counted on an
+amplification budget's ledger, under `@Airlock` too. A
 call the kernel refuses after the backend admitted it (its own `blocked_patterns`, say)
 still counts in the run, as a step of a sequence guard's trace and a call on an
 amplification budget's ledger (see Limits). A call whose arguments the checks would change
@@ -304,8 +302,10 @@ real-SDK tests:
   its default: `sanitize_output`, `mask_pii`, `mask_secrets`, `max_output_chars`,
   `pii_locales`, `strip_hidden_html`, `withhold_unmaskable_output`, `output_policy`,
   `output_trust_guard`, and `known_secrets` and `known_secret_env`, which still mask
-  Airlock's audit previews and log lines. A `network_policy` warns too: the airgap
-  applies around the tool's execution, which the backend never runs. The toolkit's own `PolicyDecision.audit_entry`
+  Airlock's audit previews and log lines. So do `network_policy`, `sandbox_timeout`,
+  `sandbox_pool_size` and an `e2b_api_key` not read from `E2B_API_KEY`: they apply to the
+  tool's execution, which the backend never runs. Every `SecurityPolicy` and
+  `AirlockConfig` field is applied, warned of or refused, and a test holds each to one. The toolkit's own `PolicyDecision.audit_entry`
   keeps a deep copy of the whole context (`context_snapshot`), arguments included,
   unmasked: that is the toolkit's record, not Airlock's.
 - **`govern()` does not consult it.** The toolkit's quick-start API runs its own

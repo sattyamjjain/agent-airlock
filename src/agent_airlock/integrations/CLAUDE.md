@@ -124,9 +124,11 @@ vaccination in `../vaccine.py`; neither imports from here.
   sent and received as JSON) are refused before the check. The refusal after an allow carrying
   `updated_arguments` stays as a backstop, after the engine's not-blocked "checked, not
   run" record. `require_run=True` refuses a call `ToolCallGate.host_run()` finds no run for
-  (`agt_no_run`), and each `_OUTPUT_SETTINGS` field set away from its default, and each
-  `_EXECUTION_SETTINGS` one set (`network_policy`), warns at build, since no result
-  reaches the backend and it never runs the tool. The toolkit's evaluator asks a
+  (`agt_no_run`), and each `_OUTPUT_SETTINGS` and `_EXECUTION_SETTINGS` field set away
+  from its default (`_set_away`; `e2b_api_key` read from `E2B_API_KEY` does not count)
+  warns at build, since no result reaches the backend and it never runs the tool. A new
+  `SecurityPolicy` or `AirlockConfig` field fails `TestEveryFieldIsClassified` until the
+  stub test's `_POLICY_FIELDS` / `_CONFIG_FIELDS` name it applied, warned or refused. The toolkit's evaluator asks a
   backend only when no YAML rule matches and asks only the first one (5.0.0 source); a
   kernel's `pre_execute` and `LangGraphKernel.before_tool_call` hand it a tool call's
   arguments when the host calls them, while the toolkit's own integrations do not (a

@@ -1116,6 +1116,21 @@ class TestArgumentsTheGatesWouldChange:
             )
         assert hidden.raw_result["rule_id"] == "agt_arguments_changed"
         assert (clean.allowed, exempt.allowed) == (True, True)
+        # As @Airlock admits it: the secret_ok value reaches the tool unchanged.
+        from agent_airlock import Airlock
+        from agent_airlock.roles import argument_roles
+
+        seen: list[str] = []
+
+        @Airlock(policy=policy, config=AirlockConfig(audit_log_path=tmp_path / "direct.jsonl"))
+        @argument_roles(token="secret_ok")
+        def use(*, token: str, note: str) -> str:
+            seen.append(token)
+            return "ran"
+
+        with AirlockContext(agent_id="a", session_id="s2"):
+            assert use(token=_TOKEN, note="hello") == "ran"
+        assert seen == [_TOKEN]
 
     @pytest.mark.parametrize(
         "value",
@@ -1181,9 +1196,15 @@ class TestArgumentsTheGatesWouldChange:
             bound = backend.evaluate(
                 {"tool_name": "read", "tool_args": {"path": str(root / "a.txt")}}
             )
+            config.filesystem_policy = None
+            config.expected_token_audience = "https://api.example.com"
+            config.token_audience_mode = "deny"
+            audience = backend.evaluate(context)
         assert before.allowed
         assert (after.allowed, after.raw_result.get("block_reason")) == (False, "path_violation")
         assert bound.raw_result["rule_id"] == "agt_bound_paths"
+        assert audience.allowed is False
+        assert "token_audience" in str(audience.raw_result.get("rule_id"))
         assert config.unknown_args == UnknownArgsMode(mode)
 
 
@@ -1318,16 +1339,37 @@ class TestOutputSettings:
             said.append(secret in log.read_text())
         assert said == [True, False]
 
-    def test_a_network_policy_warns(self, toolkit: None, tmp_path: Path) -> None:
-        """The airgap applies around the tool's execution, which the backend never runs."""
+    def test_each_execution_setting_warns_by_name(
+        self, toolkit: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The airgap and the sandbox apply to the tool's execution, which the backend
+        never runs. A warning names the setting, never its value."""
         from agent_airlock.network import NetworkPolicy
 
-        with pytest.warns(UserWarning, match=r"AirlockConfig\.network_policy does nothing"):
-            _run_backend(
-                tmp_path,
-                SecurityPolicy(allowed_tools=["*"]),
-                network_policy=NetworkPolicy(allow_egress=False),
-            )
+        monkeypatch.delenv("E2B_API_KEY", raising=False)
+        settings: dict[str, Any] = {
+            "network_policy": NetworkPolicy(allow_egress=False),
+            "e2b_api_key": "e2b-key-value",
+            "sandbox_timeout": 5,
+            "sandbox_pool_size": 1,
+        }
+        assert sorted(settings) == sorted(agt._EXECUTION_SETTINGS)
+        for name, value in settings.items():
+            with pytest.warns(UserWarning) as caught:
+                _run_backend(tmp_path, SecurityPolicy(allowed_tools=["*"]), **{name: value})
+            said = [str(w.message) for w in caught]
+            assert any(m.startswith(f"AirlockConfig.{name} does nothing") for m in said), name
+            assert not any("e2b-key-value" in m for m in said)
+
+    def test_a_sandbox_key_from_the_environment_warns_of_nothing(
+        self, toolkit: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import warnings
+
+        monkeypatch.setenv("E2B_API_KEY", "from-the-environment")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            _run_backend(tmp_path, SecurityPolicy(allowed_tools=["*"]))
 
     def test_the_defaults_warn_of_nothing(self, toolkit: None, tmp_path: Path) -> None:
         import warnings
@@ -1335,6 +1377,150 @@ class TestOutputSettings:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             _run_backend(tmp_path, SecurityPolicy(allowed_tools=["*"]))
+
+
+#: Every public field of the two settings classes, as the backend treats it, so a new field
+#: fails :class:`TestEveryFieldIsClassified` until someone decides. ``applied``: it reaches
+#: the gates as under ``@Airlock`` (the engine hands them the host's own policy and a copy
+#: of its config that differs only in reading ghost arguments as ``BLOCK``; a carrier for a
+#: named consumer, such as ``stdio_mode``, ``trace_redaction`` or ``credential_scopes``,
+#: counts here, as it does under ``@Airlock``). ``warned``: building the backend says so (a
+#: ``UserWarning``, or the door's not-applied log for ``capability_policy``). ``refused``:
+#: building the backend raises, and a resolver's policy is refused per call.
+_POLICY_FIELDS: dict[str, frozenset[str]] = {
+    "applied": frozenset(
+        {
+            "allowed_tools",
+            "denied_tools",
+            "time_restrictions",
+            "rate_limits",
+            "rate_limit_mode",
+            "rate_limit_scope",
+            "require_agent_id",
+            "allowed_roles",
+            "reauth_on_untrusted_reinvocation",
+            "untrusted_reinvocation_threshold",
+            "default_deny",
+            "stdio_mode",
+            "model_tier_budget",
+            "sequence_guard",
+            "action_contradiction_gate",
+            "deserialization_guard",
+            "tool_arg_sink_guard",
+            "argument_secret_guard",
+            "trace_redaction",
+            "amplification_budget",
+            "escalate_tools",
+            "approver",
+            "escalation_channel",
+            "escalation_timeout_seconds",
+            "standing_grants",
+            "approval_ledger",
+            "run_guard",
+            "shell_command_policy",
+            "require_pq_key_exchange",
+            "identity_keys",
+            "guards",
+            "enforcement",
+        }
+    ),
+    "warned": frozenset({"capability_policy"}),
+    "refused": frozenset({"data_flow_policy", "effect_guard"}),
+}
+_CONFIG_FIELDS: dict[str, frozenset[str]] = {
+    "applied": frozenset(
+        {
+            "unknown_args",
+            "enable_audit_log",
+            "audit_log_path",
+            "on_validation_error",
+            "on_blocked",
+            "on_rate_limit",
+            "filesystem_policy",
+            "honeypot_config",
+            "endpoint_policies",
+            "decision_log",
+            "audit_max_bytes",
+            "audit_backup_count",
+            "audit_retention_days",
+            "credential_scopes",
+            "expected_token_audience",
+            "token_audience_mode",
+            "startup_hook_check",
+            "startup_hook_allowlist",
+            "startup_hook_import_owners",
+            "telemetry",
+        }
+    ),
+    "warned": frozenset({*agt._OUTPUT_SETTINGS, *agt._EXECUTION_SETTINGS, "capability_policy"}),
+    "refused": frozenset(),
+}
+
+
+class TestEveryFieldIsClassified:
+    """Each ``SecurityPolicy`` and ``AirlockConfig`` field is applied, warned of or refused
+    through the backend: none does nothing in silence."""
+
+    @pytest.mark.parametrize(
+        ("settings", "table"),
+        [(SecurityPolicy, _POLICY_FIELDS), (AirlockConfig, _CONFIG_FIELDS)],
+        ids=["SecurityPolicy", "AirlockConfig"],
+    )
+    def test_every_public_field_is_classified_once(self, settings: type, table: Any) -> None:
+        import dataclasses
+
+        public = {f.name for f in dataclasses.fields(settings) if not f.name.startswith("_")}
+        classes = list(table.values())
+        assert set().union(*classes) == public
+        assert sum(len(names) for names in classes) == len(public)
+
+    def test_the_applied_fields_reach_the_gates_as_given(
+        self, toolkit: None, tmp_path: Path
+    ) -> None:
+        import dataclasses
+
+        from agent_airlock import UnknownArgsMode
+
+        policy = SecurityPolicy(allowed_tools=["*"])
+        config = AirlockConfig(audit_log_path=tmp_path / "audit.jsonl")
+        backend = AirlockPolicyBackend(policy, {"tool": _X}, config=config)
+        engine = backend._gate.engine
+        assert engine._resolve(None) is policy
+        placed = engine.config
+        assert placed is not config
+        assert placed.unknown_args == UnknownArgsMode.BLOCK
+        differ = [
+            f.name
+            for f in dataclasses.fields(AirlockConfig)
+            if getattr(placed, f.name) is not getattr(config, f.name)
+        ]
+        assert differ == ["unknown_args"]
+
+    @pytest.mark.parametrize("where", ["policy", "config"])
+    def test_a_capability_policy_is_warned_of(
+        self, toolkit: None, tmp_path: Path, where: str
+    ) -> None:
+        from agent_airlock.capabilities import Capability, CapabilityPolicy
+
+        capabilities = CapabilityPolicy(denied=Capability.PROCESS_SHELL)
+        policy = SecurityPolicy(
+            allowed_tools=["*"],
+            **({"capability_policy": capabilities} if where == "policy" else {}),
+        )
+        extra = {"capability_policy": capabilities} if where == "config" else {}
+        backend = _run_backend(tmp_path, policy, **extra)
+        assert backend._gate.engine.not_applied() == ("capability_policy",)
+
+    @pytest.mark.parametrize("name", sorted(_POLICY_FIELDS["refused"]))
+    def test_each_refused_policy_field_raises_when_built(
+        self, toolkit: None, tmp_path: Path, name: str
+    ) -> None:
+        from agent_airlock import DataFlowPolicy
+        from agent_airlock.effect_guard import EffectGuard
+
+        value = {"data_flow_policy": DataFlowPolicy(), "effect_guard": EffectGuard()}[name]
+        with pytest.raises(AirlockError, match=name):
+            _run_backend(tmp_path, SecurityPolicy(allowed_tools=["*"], **{name: value}))
 
 
 class TestAnEffectGuard:
