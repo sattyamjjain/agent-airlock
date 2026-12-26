@@ -18,6 +18,7 @@
 **Test suite:** 33,762 tests · **Coverage:** 92.47% · **v1.3.13**<br>
 <sub>Coverage runs 33,743 of 33,762; the 19 excluded are 8 benchmark tests (not correctness tests), 5 docker-marked (need a daemon — they run in CI's `docker-sandbox` job, against the image built from the Dockerfile at the repo root) and 6 live API contract tests (need an Anthropic API key and spend API credit; `make test-live`).</sub>
 <!-- TEST-BADGE-END -->
+By [Sattyam Jain](https://www.sattyamjjain.in) · [airlock.sattyamjjain.in](https://airlock.sattyamjjain.in)<br>
 [Quickstart](#quickstart) · [Benchmarks](#benchmarks) · [Limitations](#limitations) · [Frameworks](#framework-support) · [Docs](https://sattyamjjain.github.io/agent-airlock/) · [How numbers are reported](#how-numbers-are-reported-here)
 
 </div>
@@ -372,7 +373,7 @@ Citation metadata: [`CITATION.cff`](CITATION.cff).
 
 <div align="center">
 
-If this is useful, a ⭐ helps other people find it.
+A ⭐ helps others find it.
 
 [Report a bug](https://github.com/sattyamjjain/agent-airlock/issues) ·
 [Request a feature](https://github.com/sattyamjjain/agent-airlock/issues) ·
