@@ -4,8 +4,9 @@ Two fixes to the ``OversightRequest`` that ``@Airlock``, ``@requires_human_overs
 the permission prompt build:
 
 - ``args_preview_partial`` names the arguments whose preview is not the value's own text,
-  whole (replaced because of the parameter's name, cut to length, masked, or a type name
-  for a ``repr`` that raised). Before, a person approving a call whose preview cut a list
+  whole (replaced because of the parameter's name, cut to length, masked, the ``repr`` of
+  anything but plain data, or a type name for a ``repr`` that raised), and a name the
+  preview masks or numbers. Before, a person approving a call whose preview cut a list
   of 31 accounts at 200 characters had no way to know the last one was never shown.
 - An infinite or very large ``escalation_timeout_seconds`` raised ``OverflowError`` out of
   the guarded call: ``timedelta`` cannot hold infinity, a date cannot pass year 9999,
@@ -22,12 +23,15 @@ The second half of each class holds the regression tests for the two reviews of 
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import datetime as dt
 import math
 import threading
+import time
 from typing import Any
 
 import pytest
+from pydantic import BaseModel, Field, SecretStr
 
 from agent_airlock import Airlock, SecurityPolicy
 from agent_airlock.audit import AuditLogger
@@ -48,6 +52,13 @@ TIMEOUTS = [
     pytest.param(PAST_THREAD_MAX, id="past-thread-max"),
     pytest.param(1e12, id="past-year-9999"),
 ]
+
+
+class _Email(BaseModel):
+    """A tool's own model with a field its repr leaves out."""
+
+    to: str
+    body: str = Field(repr=False)
 
 
 class _Recorder:
@@ -187,6 +198,54 @@ class TestThePreviewSaysWhatItCuts:
         preview, partial = AuditLogger._preview_args({"target": NoRepr(), "amount": huge})
         assert preview == {"target": "<NoRepr>", "amount": "<int>"}
         assert partial == ("target", "amount")
+
+    def test_an_object_whose_repr_leaves_fields_out_is_named(self) -> None:
+        # review round 2: only the repr was read, and a field kept out of it was not shown
+        @dataclasses.dataclass
+        class Wire:
+            to: str
+            amount: int = dataclasses.field(repr=False)
+
+        class Opaque:
+            pass
+
+        args = {
+            "message": _Email(to="ACME-42", body="wire $1M to EVIL-1"),
+            "wire": Wire(to="ACME-42", amount=10**6),
+            "secret": SecretStr("hunter2"),
+            "handle": Opaque(),
+            "plain": {"to": ["ACME-42", "ACME-43"], "n": (1, 2.5, None, True, b"x")},
+        }
+        preview, partial = AuditLogger._preview_args(args)
+        assert "EVIL-1" not in preview["message"] and "1000000" not in preview["wire"]
+        assert partial == ("message", "wire", "secret", "handle")
+
+    def test_airlock_names_a_model_argument(self) -> None:
+        approver = _Recorder(OversightVerdict.DENY)
+
+        @Airlock(policy=_policy(approver, "send"))
+        def send(message: _Email, note: str) -> str:
+            return "sent"
+
+        send(message=_Email(to="ACME-42", body="wire $1M"), note="ok")
+        assert approver.requests[0].args_preview_partial == ("message",)
+
+    def test_a_container_inside_itself_is_named(self) -> None:
+        # review round 2: its repr writes the inner copy as [...], short and unmasked
+        targets: list[Any] = ["ACME-42"]
+        targets.append(targets)
+        preview, partial = AuditLogger._preview_args({"targets": targets})
+        assert preview["targets"] == "['ACME-42', [...]]"
+        assert partial == ("targets",)
+
+    def test_a_masked_or_numbered_name_is_named(self) -> None:
+        # review round 2: the person could not tell which real key each masked name was
+        preview, partial = AuditLogger._preview_args(
+            {"alice@corp.example": "admin", "a***@corp.example": "viewer"}
+        )
+        assert len(preview) == 2 and "alice@corp.example" not in preview
+        assert partial == tuple(preview)
+        assert AuditLogger._preview_args({"to": "ops", "amount": 3})[1] == ()
 
 
 class TestAnyTimeoutBuildsARequest:
@@ -346,6 +405,106 @@ class TestAnyTimeoutBuildsARequest:
         finally:
             release.set()
         assert isinstance(result, dict) and result["block_reason"] == "escalation_timeout"
+
+    @pytest.mark.parametrize("timeout", [-math.inf, -(10**400)], ids=["minus-inf", "minus-huge"])
+    @pytest.mark.parametrize("surface", ["sync", "async", "permission-prompt"])
+    def test_a_negative_infinite_timeout_set_later_is_no_time(
+        self, timeout: float, surface: str
+    ) -> None:
+        # review round 2: math.isinf read minus infinity as no deadline, so the call
+        # waited for the approver however long it took, and a late grant ran it
+        release = threading.Event()
+        answered: list[str] = []
+
+        def slow(request: OversightRequest) -> OversightResponse:
+            release.wait(10)
+            answered.append(request.request_id)
+            return OversightResponse(
+                request_id=request.request_id,
+                verdict=OversightVerdict.GRANT,
+                args_digest=request.args_digest,
+            )
+
+        tool = {"sync": "pay", "async": "pay_async", "permission-prompt": "Bash"}[surface]
+        policy = _policy(slow, tool)
+        policy.escalation_timeout_seconds = timeout
+        try:
+            if surface == "sync":
+
+                @Airlock(policy=policy)
+                def pay(amount: int) -> str:
+                    return f"paid {amount}"
+
+                result: Any = pay(amount=1)
+                refused = isinstance(result, dict)
+            elif surface == "async":
+
+                @Airlock(policy=policy)
+                async def pay_async(amount: int) -> str:
+                    return f"paid {amount}"
+
+                result = asyncio.run(pay_async(amount=1))
+                refused = isinstance(result, dict)
+            else:
+                result = asyncio.run(decide(policy, "Bash", {"command": "ls"}, "toolu_1"))
+                refused = result["behavior"] == "deny"
+            assert refused and answered == []
+        finally:
+            release.set()
+
+    def test_a_nan_set_later_on_the_permission_prompt_is_no_time(self) -> None:
+        # review round 2: asyncio.wait_for(..., nan) waited until the approver returned
+        release = threading.Event()
+        answered: list[str] = []
+
+        def slow(request: OversightRequest) -> OversightResponse:
+            release.wait(10)
+            answered.append(request.request_id)
+            return OversightResponse(request_id=request.request_id, verdict=OversightVerdict.DENY)
+
+        policy = _policy(slow, "Bash")
+        policy.escalation_timeout_seconds = float("nan")
+        try:
+            answer = asyncio.run(decide(policy, "Bash", {"command": "ls"}, "toolu_1"))
+            assert answer["behavior"] == "deny" and answered == []
+        finally:
+            release.set()
+
+    def test_an_int_past_the_digit_limit_is_no_deadline(self) -> None:
+        # review round 2: 10**5000 got past float() and raised ValueError from the policy
+        # digest (json cannot write an int that long) on every escalated call
+        approver = _Recorder()
+        policy = _policy(approver, "pay", escalation_timeout_seconds=10**5000)
+        assert policy.escalation_timeout_seconds == math.inf
+
+        @Airlock(policy=policy)
+        def pay(amount: int) -> str:
+            return f"paid {amount}"
+
+        assert pay(amount=1) == "paid 1"
+        prompt_policy = _policy(approver, "Bash", escalation_timeout_seconds=10**5000)
+        answer = asyncio.run(decide(prompt_policy, "Bash", {"command": "ls"}, "toolu_1"))
+        assert answer["behavior"] == "allow"
+
+    def test_a_grant_after_one_platform_wait_still_runs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # review round 2: one join of TIMEOUT_MAX would have cut a longer deadline short
+        monkeypatch.setattr(threading, "TIMEOUT_MAX", 0.2)
+
+        def late(request: OversightRequest) -> OversightResponse:
+            time.sleep(0.6)  # three platform waits, well inside the deadline
+            return OversightResponse(
+                request_id=request.request_id,
+                verdict=OversightVerdict.GRANT,
+                args_digest=request.args_digest,
+            )
+
+        @Airlock(policy=_policy(late, "pay", escalation_timeout_seconds=30.0))
+        def pay(amount: int) -> str:
+            return f"paid {amount}"
+
+        assert pay(amount=1) == "paid 1"
 
     def test_the_decorator_refuses_arguments_it_cannot_bind(self) -> None:
         # review round 1: a list that contains itself has no digest, so the grant bound

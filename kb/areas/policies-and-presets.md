@@ -61,16 +61,21 @@ and the guard protocol are on [call path](call-path.md).
   ([why](../decisions/2026-12-26-webhook-approver-is-an-example.md)). Its tests are
   `tests/test_example_webhook_approver.py`.
 - The request names the arguments its preview does not show whole
-  (`args_preview_partial`, 1.4.0: replaced by name, cut to length, masked, or a type name
-  for a `repr` that raised; a mask counts as not shown, since it can cover more than a
-  secret). An infinite or very large escalation timeout is no deadline, and `expires_at`
-  stops at `datetime.max`: until 1.4.0 it raised `OverflowError` out of the call. All three
+  (`args_preview_partial`, 1.4.0: replaced by name, cut to length, masked, a `repr` of
+  anything but plain data (`audit._plain_data`), or a type name for a `repr` that raised,
+  and a masked or numbered name; a mask counts as not shown, since it can cover more than
+  a secret, and a model's `repr` can leave a field out). An infinite or very large
+  escalation timeout is no deadline, and `expires_at` stops at `datetime.max`: until 1.4.0
+  it raised `OverflowError` out of the call. Only positive infinity is no deadline; a
+  negative timeout, minus infinity and a NaN set on a policy after it was built are no
+  time at all, and `SecurityPolicy` stores an int no float holds as infinity. All three
   request builders (`core._oversight_request`, `oversight._decorator_request`, the
   permission prompt's `_escalate`) share `AuditLogger._preview_args`, `oversight._seconds`
-  and `oversight._expires_at`; a fourth must too. A sync wait is joined in pieces of at
-  most `threading.TIMEOUT_MAX` (`_join_within`), never read as no deadline: Windows' limit
-  is about 49.7 days. `@requires_human_oversight` refuses arguments it cannot digest
-  before it asks, since a grant with no digest binds nothing.
+  and `oversight._expires_at`, and every wait reads its bound through
+  `oversight._deadline`; a fourth must too. A sync wait is joined in pieces of at most
+  `threading.TIMEOUT_MAX` (`_join_within`), never read as no deadline: Windows' limit is
+  about 49.7 days. `@requires_human_oversight` refuses arguments it cannot digest before
+  it asks, since a grant with no digest binds nothing.
 - In process, a matched escalation with no approver refuses. The doors answer "ask"
   instead ([doors](doors.md)).
 - An approval binds to the call it approves. The request carries `args_digest`, one-shot

@@ -66,6 +66,7 @@ from ..oversight import (
     OversightRequest,
     OversightResponse,
     OversightVerdict,
+    _deadline,
     _expires_at,
     _seconds,
 )
@@ -242,10 +243,14 @@ async def _ask(approver: Any, request: OversightRequest) -> Any:
         asyncio.TimeoutError: The deadline passed first.
     """
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + request.timeout_seconds
-    answer = await asyncio.wait_for(asyncio.to_thread(approver, request), request.timeout_seconds)
+    # read as @Airlock reads it (1.4.0): until then a NaN set on the policy waited for the
+    # approver, however long it took
+    bound = _deadline(request.timeout_seconds)
+    deadline = None if bound is None else loop.time() + bound
+    answer = await asyncio.wait_for(asyncio.to_thread(approver, request), bound)
     if inspect.isawaitable(answer):
-        answer = await asyncio.wait_for(answer, max(0.0, deadline - loop.time()))
+        left = None if deadline is None else max(0.0, deadline - loop.time())
+        answer = await asyncio.wait_for(answer, left)
     return answer
 
 

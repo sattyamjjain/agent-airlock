@@ -112,9 +112,12 @@ class OversightRequest:
             timeout reaches past it, an infinite one included).
         args_preview_partial: The ``args_preview`` names whose preview is not the value's
             own text, whole (1.4.0): replaced because of the name, cut to length, masked by
-            the sanitizer, or a type name standing in for a ``repr`` that raised. A person
-            approving the call has not seen these values; the arguments that run are
-            bound by ``args_digest`` all the same.
+            the sanitizer, the ``repr`` of anything but plain data (strings, numbers,
+            bools, None, bytes, and lists, tuples, sets and dicts of them), whose ``repr``
+            can leave a field out, or a type name standing in for a ``repr`` that raised;
+            and a name the preview masks or numbers. A person approving the call has not
+            seen these values; the arguments that run are bound by ``args_digest`` all the
+            same.
 
     The six fields from ``args_digest`` to ``expires_at`` arrived in 0.10.29, and
     ``args_preview_partial`` in 1.4.0, with defaults, so an approver written for 0.10.28
@@ -178,8 +181,12 @@ class _ApproverOutcome:
 
 
 def _deadline(timeout_seconds: float) -> float | None:
-    """``timeout_seconds`` as a wait bound: None for no bound, never below 0."""
-    if math.isinf(timeout_seconds):
+    """``timeout_seconds`` as a wait bound: None (no bound) only for positive infinity.
+
+    Never below 0: a negative timeout, negative infinity and NaN (which a policy refuses
+    when built, but a field set afterwards can hold) are no time at all.
+    """
+    if timeout_seconds == math.inf:
         return None
     return max(0.0, timeout_seconds)
 
@@ -193,7 +200,7 @@ def _seconds(timeout: float) -> float:
     try:
         return float(timeout)
     except OverflowError:
-        return math.inf
+        return math.inf if timeout > 0 else -math.inf
 
 
 def _expires_at(now: _dt.datetime, timeout_seconds: float) -> str:
@@ -275,7 +282,8 @@ async def _await_with_deadline(
     of the deadline and cancelled when it runs out.
     """
     loop = asyncio.get_running_loop()
-    ends = None if math.isinf(timeout_seconds) else loop.time() + max(0.0, timeout_seconds)
+    bound = _deadline(timeout_seconds)
+    ends = None if bound is None else loop.time() + bound
     try:
         if inspect.iscoroutinefunction(approver):
             outcome = _ApproverOutcome("answered", value=approver(request))

@@ -855,6 +855,12 @@ class SecurityPolicy:
             raise ValueError(
                 f"SecurityPolicy.escalation_timeout_seconds must be >= 0, got {timeout!r}"
             )
+        try:
+            float(timeout)
+        except OverflowError:
+            # (1.4.0) an int no float holds is no deadline; kept as given, it made every
+            # escalated call raise while its request or the policy digest was built
+            self.escalation_timeout_seconds = math.inf
         # Parse time windows
         for pattern, window_str in self.time_restrictions.items():
             self._time_windows[pattern] = TimeWindow.parse(window_str)

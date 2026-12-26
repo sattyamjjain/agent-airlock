@@ -382,6 +382,31 @@ def _safe_repr(value: Any) -> str:
     return _read_repr(value)[0]
 
 
+#: The types whose ``repr`` writes every part of the value (1.4.0), exact types only: a
+#: subclass may override ``__repr__``.
+_PLAIN_SCALARS = (str, int, float, bool, type(None), bytes)
+_PLAIN_CONTAINERS = (list, tuple, set, frozenset, dict)
+
+
+def _plain_data(value: Any) -> bool:
+    """Whether ``repr(value)`` shows all of it: scalars of ``_PLAIN_SCALARS`` and lists,
+    tuples, sets and dicts of them, at most 32 levels deep, containing nothing twice over
+    (a container inside itself is written ``[...]``). Anything else, a model, a dataclass or
+    an object whose ``repr`` leaves a field out, is not plain."""
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    seen: set[int] = set()
+    while stack:
+        item, depth = stack.pop()
+        if type(item) in _PLAIN_SCALARS:
+            continue
+        if type(item) not in _PLAIN_CONTAINERS or depth >= 32 or id(item) in seen:
+            return False
+        seen.add(id(item))
+        children = [part for pair in item.items() for part in pair] if type(item) is dict else item
+        stack.extend((child, depth + 1) for child in children)
+    return True
+
+
 def _read_repr(value: Any) -> tuple[str, bool]:
     """:func:`_safe_repr`'s text, and whether it is ``repr(value)`` (not the type name)."""
     try:
@@ -753,10 +778,13 @@ class AuditLogger:
 
         A preview shows a value whole only when it is the value's own text, unchanged: not
         replaced because of the parameter's name, not cut to length, not masked (a mask
-        can cover more than a secret, a whole PEM block with a command inside it), and not
-        the type name standing in for a ``repr`` that raised. An approval request passes
-        these names on (``OversightRequest.args_preview_partial``), so the person deciding
-        knows which arguments the preview does not show them. The previews are the ones
+        can cover more than a secret, a whole PEM block with a command inside it), and the
+        ``repr`` of plain data (:func:`_plain_data`), since another object's ``repr`` can
+        leave fields out. A name the preview masks, or numbers apart from another that
+        masks the same, is listed too: the person cannot tell which argument it stands
+        for. An approval request passes these names on
+        (``OversightRequest.args_preview_partial``), so the person deciding knows which
+        arguments the preview does not show them. The previews are the ones
         :meth:`_redact_args` has always written.
         """
         result: dict[str, str] = {}
@@ -773,10 +801,11 @@ class AuditLogger:
                 # Convert to string representation
                 text, read = _read_repr(value)
                 shown = _masked(text)
-                preview, whole = shown[:200], read and len(text) <= 200 and shown == text
+                preview = shown[:200]
+                whole = read and len(text) <= 200 and shown == text and _plain_data(value)
             name = _unique_key(result, masked_name(str(key)))
             result[name] = preview
-            if not whole:
+            if not whole or name != str(key):
                 partial.append(name)
         return result, tuple(partial)
 
