@@ -40,6 +40,11 @@ def approver(request: OversightRequest) -> OversightResponse:
 A response that echoes another digest is refused as `policy_indeterminate`. A response
 with no `args_digest` is read as before.
 
+Airlock ships no approval channel: the approver is yours.
+[`examples/webhook_approver.py`](https://github.com/sattyamjjain/agent-airlock/blob/main/examples/webhook_approver.py)
+is one to copy and adapt, an approver that posts the request to an HTTPS approval service
+and checks its HMAC-signed answer, with a loopback service that asks at the terminal.
+
 Two more refusals close the gap between the decision and the call:
 
 - If the call's arguments change while the approver decides (a shared dict another task

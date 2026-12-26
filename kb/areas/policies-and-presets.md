@@ -53,8 +53,20 @@ and the guard protocol are on [call path](call-path.md).
 ## Approvals
 
 - The operator supplies the approval channel (`approver`, `oversight.py`). Airlock ships no
-  Slack, PagerDuty or CLI approver. A request/response channel grafted onto the audit
-  emitter was proposed and rejected: it would have put a transport inside Airlock.
+  Slack, PagerDuty, CLI or webhook approver. A request/response channel grafted onto the
+  audit emitter was proposed and rejected: it would have put a transport inside Airlock.
+- `examples/webhook_approver.py` is a webhook approver on that hook (HMAC-SHA256 both ways,
+  poll on 202, no redirects, 64 KiB strict-JSON answers, anything unreadable refuses), kept
+  an example, never an `agent_airlock` module
+  ([why](../decisions/2026-12-26-webhook-approver-is-an-example.md)). Its tests are
+  `tests/test_example_webhook_approver.py`.
+- The request names the arguments its preview does not show whole
+  (`args_preview_partial`, 1.4.0: replaced by name or cut to length; a sanitizer mask counts
+  as shown). An infinite or very large escalation timeout is no deadline, and `expires_at`
+  stops at `datetime.max`: until 1.4.0 it raised `OverflowError` out of the call. All three
+  request builders (`core._oversight_request`, `oversight._decorator_request`, the
+  permission prompt's `_escalate`) share `AuditLogger._preview_args` and
+  `oversight._expires_at`; a fourth must too.
 - In process, a matched escalation with no approver refuses. The doors answer "ask"
   instead ([doors](doors.md)).
 - An approval binds to the call it approves. The request carries `args_digest`, one-shot

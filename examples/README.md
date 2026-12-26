@@ -54,6 +54,7 @@ Agent-Airlock preserves `__signature__` and `__annotations__` so frameworks can 
 | [`conversation_tracking.py`](conversation_tracking.py) | Multi-agent conversation validation |
 | [`workspace_pii.py`](workspace_pii.py) | Workspace-specific PII masking |
 | [`error_hooks.py`](error_hooks.py) | Error recovery hooks (on_validation_error, on_blocked, on_rate_limit) |
+| [`webhook_approver.py`](webhook_approver.py) | An approver for `SecurityPolicy(approver=...)` that asks a person through an HTTPS webhook (HMAC-SHA256 both ways, poll on 202), with a loopback approval service; Airlock ships no approval channel, so this is yours to adapt (`--auto grant` / `--auto deny` for CI) |
 | [`hr_dismissal_escalation.py`](hr_dismissal_escalation.py) | Dismissal and discipline run only after a person approves that exact call, once (approval ledger; EU Quality Jobs Act proposal, not yet law) |
 | [`agt_policy_backend.py`](agt_policy_backend.py) | Airlock's argument contract as a policy backend inside Microsoft's Agent Governance Toolkit (`PolicyEvaluator.add_backend`). An example, not a shipped adapter; it needs the toolkit's pinned environment (`benchmarks/vs_agt/requirements-agt.txt`) |
 
