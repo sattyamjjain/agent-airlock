@@ -16,11 +16,13 @@ An escalated call (`SecurityPolicy.escalate_tools`) asks `policy.approver` with 
 | `agent_id`, `session_id` | the call's identity, when it carries one |
 | `policy_digest` | the digest of the policy that escalated, frozen or not, so a stored decision can be checked against the policy in force on resume |
 | `expires_at` | `requested_at` plus `escalation_timeout_seconds`, or the last time a datetime holds when the timeout reaches past it (an infinite one included; 1.4.0) |
-| `args_preview_partial` | the `args_preview` names whose preview is not the value's own text, whole: replaced because of the name, cut to length, masked, the `repr` of anything but plain data (a model or dataclass `repr` can leave a field out), or a type name standing in for a `repr` that raised; and a name the preview masks or numbers (1.4.0). Show them to the person deciding: they have not seen those values, though the call stays bound to `args_digest` |
+| `args_preview_partial` | the `args_preview` names whose preview is not the value's own text, whole: replaced because of the name, cut to length, masked, the `repr` of anything but plain data (a model or dataclass `repr` can leave a field out, a subclass can write any `repr`), a string holding a character a terminal draws as nothing, or a type name standing in for a `repr` that raised; and a name the preview masks, numbers or writes beside a name it shadows, or one a terminal would not draw as written (1.4.0). Show them to the person deciding: they have not seen those values, though the call stays bound to `args_digest` |
 
 The fields have defaults, so an approver written for 0.10.28 keeps working. Until 1.4.0 an
 infinite or very large `escalation_timeout_seconds` raised `OverflowError` out of the
-guarded call while the request was built; now such a timeout is no deadline.
+guarded call while the request was built; now such a timeout is no deadline. A timeout
+of 0, or a negative or NaN one set on the policy after it was built, is no time at all:
+the call is refused as `escalation_timeout` whatever the approver answers.
 
 To bind its decision, the approver echoes the digest:
 

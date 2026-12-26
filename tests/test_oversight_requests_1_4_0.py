@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import datetime as dt
+import json
 import math
 import threading
 import time
@@ -39,6 +40,7 @@ from agent_airlock.mcp.permission_prompt import decide
 from agent_airlock.oversight import (
     OversightRequest,
     OversightResponse,
+    OversightTimeoutError,
     OversightVerdict,
     requires_human_oversight,
 )
@@ -536,3 +538,154 @@ class TestAnyTimeoutBuildsARequest:
         expires = dt.datetime.fromisoformat(request.expires_at)
         asked = dt.datetime.fromisoformat(request.requested_at)
         assert expires - asked == dt.timedelta(seconds=PAST_THREAD_MAX)
+
+
+class TestTheThirdReviews:
+    """Regression tests for the third round of the two reviews."""
+
+    def test_a_slow_approver_past_the_platform_limit_is_waited_for(self) -> None:
+        # review round 3: no test held the wait to pieces of TIMEOUT_MAX with a real one;
+        # a single join of the whole timeout raises OverflowError while the approver works
+        def slow(request: OversightRequest) -> OversightResponse:
+            time.sleep(0.3)
+            return OversightResponse(
+                request_id=request.request_id,
+                verdict=OversightVerdict.GRANT,
+                args_digest=request.args_digest,
+            )
+
+        @Airlock(policy=_policy(slow, "pay", escalation_timeout_seconds=PAST_THREAD_MAX))
+        def pay(amount: int) -> str:
+            return f"paid {amount}"
+
+        @requires_human_oversight(approver=slow, timeout_seconds=PAST_THREAD_MAX)
+        def refund(amount: int) -> str:
+            return f"refunded {amount}"
+
+        assert pay(amount=1) == "paid 1"
+        assert refund(1) == "refunded 1"
+
+    @pytest.mark.parametrize(
+        "timeout", [0.0, math.nan, -math.inf, -(10**400)], ids=["zero", "nan", "-inf", "-huge"]
+    )
+    def test_no_time_takes_no_answer_on_the_sync_path(self, timeout: float) -> None:
+        # review round 3: an approver that answered before the first look was taken
+        # granted a call whose deadline admits no time, where the async path and the
+        # permission prompt refused it
+        approver = _Recorder()
+        policy = _policy(approver, "pay")
+        policy.escalation_timeout_seconds = timeout
+        ran: list[int] = []
+
+        @Airlock(policy=policy)
+        def pay(amount: int) -> str:
+            ran.append(amount)
+            return f"paid {amount}"
+
+        result = pay(amount=1)
+        assert isinstance(result, dict) and result["block_reason"] == "escalation_timeout"
+        assert ran == []
+
+    def test_the_decorator_takes_no_answer_in_no_time(self) -> None:
+        @requires_human_oversight(approver=_Recorder(), timeout_seconds=0)
+        def refund(amount: int) -> str:
+            return f"refunded {amount}"
+
+        with pytest.raises(OversightTimeoutError):
+            refund(1)
+
+    def test_an_int_too_long_to_write_set_later_is_no_deadline(self) -> None:
+        # review round 3: the build-time fix missed a timeout set afterwards, and the
+        # policy digest raised ValueError out of every escalated call
+        approver = _Recorder()
+        policy = _policy(approver, "pay")
+        policy.escalation_timeout_seconds = 10**5000
+
+        @Airlock(policy=policy)
+        def pay(amount: int) -> str:
+            return f"paid {amount}"
+
+        assert pay(amount=1) == "paid 1"
+        assert approver.requests[0].timeout_seconds == math.inf
+        built = _policy(approver, "pay", escalation_timeout_seconds=10**5000)
+        assert policy._compute_policy_digest() == built._compute_policy_digest()
+        prompt_policy = _policy(approver, "Bash")
+        prompt_policy.escalation_timeout_seconds = 10**5000
+        answer = asyncio.run(decide(prompt_policy, "Bash", {"command": "ls"}, "toolu_1"))
+        assert answer["behavior"] == "allow"
+
+    def test_a_timeout_json_can_write_keeps_its_digest(self) -> None:
+        # the digest writes every timeout that worked before as it was written then
+        for timeout in (300, 300.0, 1e300, math.inf):
+            policy = _policy(_Recorder(), "pay", escalation_timeout_seconds=timeout)
+            assert f'"escalation_timeout_seconds":{json.dumps(timeout)}' in (
+                policy._canonical_bytes().decode()
+            )
+        later = _policy(_Recorder(), "pay")
+        later.escalation_timeout_seconds = 10**400  # JSON writes it, so the digest does
+        assert f'"escalation_timeout_seconds":{10**400}' in later._canonical_bytes().decode()
+
+    def test_a_subclass_of_plain_data_is_listed(self) -> None:
+        # review round 3: no test held the exact-type rule; a str or dict subclass can
+        # write any repr it likes
+        class Quiet(str):
+            def __repr__(self) -> str:
+                return "'ACME-42'"
+
+        class Mapping(dict[str, int]):
+            pass
+
+        preview, partial = AuditLogger._preview_args(
+            {"to": Quiet("EVIL-9"), "amounts": Mapping(a=1), "plain": "ACME-42"}
+        )
+        assert preview["to"] == "'ACME-42'"
+        assert partial == ("to", "amounts")
+
+    def test_shared_parts_are_shown_whole(self) -> None:
+        # review round 3: a tuple the compiler shares twice, or two empty lists, were
+        # listed though their repr shows everything; a list inside itself still is
+        shared = (1, 2)
+        empty: list[int] = []
+        preview, partial = AuditLogger._preview_args(
+            {"points": [shared, shared], "lists": [empty, empty]}
+        )
+        assert partial == ()
+        looped: list[Any] = [1]
+        looped.append(looped)
+        assert AuditLogger._preview_args({"a": looped})[1] == ("a",)
+
+    def test_a_label_beside_a_shadowed_name_is_listed(self) -> None:
+        # review round 3: a **kwargs key repeating a positional-only parameter is shown
+        # under a label; the person cannot tell that label from a key of that spelling
+        approver = _Recorder()
+
+        @Airlock(policy=_policy(approver, "send"))
+        def send(to: str, /, **headers: str) -> str:
+            return f"sent to {to} with {sorted(headers)}"
+
+        send("ACME-1", **{"headers['to']": "ACME-1", "to": "EVIL-9"})
+        request = approver.requests[0]
+        labels = [name for name in request.args_preview if name.startswith("headers['to']#")]
+        assert labels and set(labels) <= set(request.args_preview_partial)
+        assert "headers['to']" not in request.args_preview_partial
+
+    @pytest.mark.parametrize(
+        "name", ["x\x1b[1A\x1b[2K", "to\u200b", "to\u3164", "to\ufe0f"], ids=repr
+    )
+    def test_a_name_a_terminal_does_not_draw_is_listed(self, name: str) -> None:
+        # review round 3: names are written raw, so ESC or a zero-width character in a
+        # **kwargs name redrew the prompt while the preview counted as whole
+        assert AuditLogger._preview_args({name: "ACME-42"})[1] == (name,)
+
+    def test_a_string_holding_a_blank_character_is_listed(self) -> None:
+        # repr writes U+3164 as it is, and a terminal draws nothing for it
+        assert AuditLogger._preview_args({"to": "ACME\u3164"})[1] == ("to",)
+        assert AuditLogger._preview_args({"to": "नमस्ते"})[1] == ()
+
+    def test_an_argument_no_digest_can_write_names_why(self) -> None:
+        @requires_human_oversight(approver=_Recorder())
+        def pay(amount: int) -> str:
+            return "paid"
+
+        with pytest.raises(ValueError, match="cannot be digested"):
+            pay(10**5000)

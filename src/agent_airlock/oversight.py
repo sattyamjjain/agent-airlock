@@ -113,11 +113,13 @@ class OversightRequest:
         args_preview_partial: The ``args_preview`` names whose preview is not the value's
             own text, whole (1.4.0): replaced because of the name, cut to length, masked by
             the sanitizer, the ``repr`` of anything but plain data (strings, numbers,
-            bools, None, bytes, and lists, tuples, sets and dicts of them), whose ``repr``
-            can leave a field out, or a type name standing in for a ``repr`` that raised;
-            and a name the preview masks or numbers. A person approving the call has not
-            seen these values; the arguments that run are bound by ``args_digest`` all the
-            same.
+            bools, None, bytes, and lists, tuples, sets and dicts of them, exact types
+            only), whose ``repr`` can leave a field out, a string holding a character a
+            terminal draws as nothing, or a type name standing in for a ``repr`` that
+            raised; and a name the preview masks, numbers or writes beside a name it
+            shadows, or one a terminal would not draw as written. A person approving the
+            call has not seen these values; the arguments that run are bound by
+            ``args_digest`` all the same.
 
     The six fields from ``args_digest`` to ``expires_at`` arrived in 0.10.29, and
     ``args_preview_partial`` in 1.4.0, with defaults, so an approver written for 0.10.28
@@ -192,7 +194,7 @@ def _deadline(timeout_seconds: float) -> float | None:
 
 
 def _seconds(timeout: float) -> float:
-    """``timeout`` as a float; an int too large for one is infinite (1.4.0).
+    """``timeout`` as a float; an int too large for one is infinite, with its sign (1.4.0).
 
     ``float()`` raises ``OverflowError`` on an int past about 1.8e308, and until 1.4.0 that
     escaped the guarded call while its request was built.
@@ -262,7 +264,9 @@ def _call_with_deadline(
     worker = threading.Thread(target=context.run, args=(run,), name="airlock-approver", daemon=True)
     worker.start()
     _join_within(worker, timeout_seconds)
-    if not box:
+    if not box or _deadline(timeout_seconds) == 0.0:
+        # (1.4.0) no time at all takes no answer, as on the async path and the permission
+        # prompt: until then an approver that answered before the first look was taken
         return _ApproverOutcome("timeout")
     outcome = box[0]
     if outcome.kind == "answered" and inspect.iscoroutine(outcome.value):
@@ -420,8 +424,9 @@ def requires_human_oversight(
                 # (1.4.0) asked anyway, a grant bound nothing: the call ran with whatever
                 # the arguments had become, as @Airlock refuses to let happen
                 raise ValueError(
-                    "the call's arguments nest too deep or contain themselves, so no "
-                    "approval can be bound to them"
+                    "the call's arguments cannot be digested (they nest too deep, contain "
+                    "themselves or hold a number too long to write), so no approval can be "
+                    "bound to them"
                 )
             _emit(
                 audit_emitter,
