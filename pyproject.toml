@@ -357,7 +357,7 @@ airlock-hook = "airlock_hook_client:main"
 [project.urls]
 # One row per destination. Homepage/Repository/Source previously pointed at the same
 # GitHub URL, rendering as three identical "GitHub" links in the PyPI sidebar.
-Homepage = "https://sattyamjjain.github.io/agent-airlock/"
+Homepage = "https://airlock.sattyamjjain.in"
 Documentation = "https://sattyamjjain.github.io/agent-airlock/"
 Repository = "https://github.com/sattyamjjain/agent-airlock"
 Changelog = "https://github.com/sattyamjjain/agent-airlock/blob/main/CHANGELOG.md"
