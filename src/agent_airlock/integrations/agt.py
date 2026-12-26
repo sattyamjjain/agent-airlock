@@ -8,7 +8,10 @@ toolkit's context and decides it through
 :class:`~agent_airlock.doors.engine.DecisionEngine`, the decision the doors and the hook
 adapters run: the tool's contract, its input JSON Schema, is checked strictly, a key the
 contract does not declare is a ghost argument (at the top level, and in a nested object that
-declares ``properties``), and the policy runs as it does at the doors. The tool never runs
+declares ``properties``), a ``pattern`` is read as ECMA-262 reads it and as pydantic does (a
+value must match both), and the policy runs as it does at the doors: ``data_flow_policy``,
+which reads the ``@source`` / ``@sink`` tags of a tool's own function, is refused, and
+``capability_policy``, which reads its ``@requires``, is not applied. The tool never runs
 here; the backend only says allow or deny. A function or a class is not taken as a contract:
 its validators, format types (``SafePath``, ``HttpUrl``), argument roles and ``@requires``
 do not travel through a JSON Schema, so a schema made from it would admit calls the function
@@ -37,6 +40,14 @@ too: the evaluator hands a backend's decision on without its arguments, so the h
 run the call as it was sent. Each refusal the engine did not audit itself gets an audit
 record of its own; for a call whose arguments the engine would change, the engine's own
 record of the check (not blocked) stays before it.
+
+**The run.** A call is decided inside the run of the ``AirlockContext`` around the
+evaluation, as the hook adapters decide one (``ToolCallGate``): a ``RunGuard``'s halt latch
+and loop history, a sequence guard's trace, an amplification budget's ledger and the other
+run state are that run's, shared with the ``@Airlock`` tools called in it, and a refusal the
+backend makes itself halts the run when the policy's ``RunGuard`` says so. The toolkit's
+context names no session, so with no ``AirlockContext`` around the evaluation a call belongs
+to no run, as an ``@Airlock`` call with none: a policy with a ``RunGuard`` refuses it.
 
 **When it is asked** (read from ``PolicyEvaluator._evaluate_flat`` in
 agent-governance-toolkit-core 5.0.0): only when no YAML rule matches the context. A matching
@@ -233,11 +244,13 @@ def _has_effect_guard(policy: Any) -> bool:
 class _NoEffectGuard:
     """A policy resolver whose policy for a call must set no ``effect_guard``.
 
-    The call path asks the resolver at its policy check (step 2); a policy with an effect
-    guard raises here, so ``@Airlock`` refuses the call (``policy_resolver_error``) before
-    step 6.5 could store anything under its call id. Asked with no context (the engine
-    reloading a policy file, or a digest), it answers as the resolver does. ``config`` is the resolver's, so a policy file's ``[airlock]`` table is
-    still followed.
+    Inside the backend's check (``_EFFECT_GUARD_SEEN`` set), the call path asks the resolver
+    at its policy check (step 2); a policy with an effect guard raises here, so ``@Airlock``
+    refuses the call (``policy_resolver_error``) before step 6.5 could store anything under
+    its call id. Asked outside that check (the engine reloading a policy file, a digest, or
+    deciding whether the backend's own refusal halts the run, which reads the policy's
+    ``RunGuard``), it answers as the resolver does. ``config`` is the resolver's, so a
+    policy file's ``[airlock]`` table is still followed.
     """
 
     def __init__(self, resolver: Callable[..., SecurityPolicy | None]) -> None:
@@ -249,10 +262,9 @@ class _NoEffectGuard:
 
     def __call__(self, context: Any = None) -> SecurityPolicy | None:
         policy = self._resolver(context)
-        if context is not None and _has_effect_guard(policy):
-            seen = _EFFECT_GUARD_SEEN.get()
-            if seen is not None:
-                seen.append("effect_guard")
+        seen = _EFFECT_GUARD_SEEN.get()
+        if seen is not None and _has_effect_guard(policy):
+            seen.append("effect_guard")
             raise AirlockError(_EFFECT_GUARD)
         return policy
 
@@ -281,6 +293,10 @@ class AirlockPolicyBackend:
     Raises:
         AgtMissingError: The toolkit is not installed.
         AirlockError: A tool name or contract cannot be used, or ``name`` is empty.
+        DoorPolicyError: The policy or config sets ``data_flow_policy``, which reads the
+            ``@source`` / ``@sink`` tags of a tool's own function: the backend holds only a
+            schema, so it refuses the setting as a door does (a resolver's policy that sets
+            it refuses each call instead). ``capability_policy`` is logged as not applied.
     """
 
     def __init__(
@@ -307,6 +323,9 @@ class AirlockPolicyBackend:
             source: PolicySource = policy
         else:
             source = _NoEffectGuard(policy)
+        # A contract is a JSON Schema, never a function: no declaration of the tool's own
+        # function reaches the check, so the gates that read them are refused or warned of
+        # as at a door, and a pattern is read as a door reads it (ECMA-262 and pydantic).
         self._gate = ToolCallGate(
             source,
             host="agt",
@@ -315,6 +334,8 @@ class AirlockPolicyBackend:
             agent_roles=tuple(agent_roles),
             strict_contracts=strict_contracts,
             defer_to_host=False,
+            sees_declarations=False,
+            ecma_patterns=True,
         )
         self._schemas: Mapping[str, dict[str, Any]] = {
             tool: self._built(tool, contract, strict_contracts)
@@ -435,6 +456,8 @@ class AirlockPolicyBackend:
             _log("info", "agt_call_refused", tool=tool, decision=verdict.decision)
             if verdict.decision != "deny" or verdict.rule_id == "door_not_admitted":
                 # Refusals the engine saw are audited; these two never reached a gate's log.
+                # A honeypot answered a refusal the engine's check already applied to the
+                # run (door_not_admitted), so its record halts nothing again.
                 self._gate.record(
                     tool,
                     blocked=True,
@@ -442,6 +465,7 @@ class AirlockPolicyBackend:
                     block_reason=verdict.block_reason or "policy_indeterminate",
                     rule_id=verdict.rule_id or "agt_not_admitted",
                     session_id=None,
+                    halts=verdict.rule_id != "door_not_admitted",
                 )
             return False, message(verdict), verdict
         if verdict.updated_arguments is not None:

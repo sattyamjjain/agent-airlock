@@ -30,8 +30,9 @@ changing an adapter.
   argument. The `ToolCallGate` adapters read a `pattern` there as pydantic does only, as in
   1.3.9 (a Python tool's schema is pydantic's own), an MCP server's schema they hand on
   (Strands' hooks, Agno's MCP toolkit, Haystack's `MCPTool`, DSPy's `Tool.from_mcp_tool`)
-  included, until 1.4.0 reads those as ECMA-262; the LiteLLM guardrail, like the doors, also
-  reads it as ECMA-262 ([why](../decisions/2026-12-21-door-patterns-read-as-ecma-262.md)).
+  included, until 1.4.0 reads those as ECMA-262; the LiteLLM guardrail and the Agent
+  Governance Toolkit backend, like the doors, also read it as ECMA-262
+  ([why](../decisions/2026-12-21-door-patterns-read-as-ecma-262.md)).
 - **The rest** fit neither shape. LangGraph's ToolNode hooks and `create_agent` middleware
   build an `@Airlock` from each tool's `tool_call_schema`. The OpenAI Agents adapter and
   `google_adk_plugin` wrap no tool (approvals, run budgets, run naming). smolagents runs
@@ -221,7 +222,12 @@ frameworks" line is gated by `_ADAPTER_SHIPPED_MODULES` in
   types, roles and `@requires` do not survive a schema. The check reads `oneOf` as `anyOf`
   and refuses `5.0` for an `integer`; a nested object with no `properties` takes any key.
   A policy with an `effect_guard` is refused (at build, or per call from a resolver): the
-  backend never runs the tool, so it has no result to store. The backend denies a call the
+  backend never runs the tool, so it has no result to store, and an in-process engine
+  commits its stand-in under a bare call id. A contract is read as a door reads it: a
+  `pattern` as ECMA-262 and pydantic, `data_flow_policy` refused, `capability_policy` not
+  applied; a call is decided in the run of the `AirlockContext` around the evaluation, and
+  the backend's own refusals halt it as a door's do
+  ([why](../decisions/2026-12-26-agt-backend-reads-contracts-as-a-door.md)). The backend denies a call the
   gates would change, since the evaluator drops `raw_result`, and the engine's not-blocked
   record of that check stays before the refusal; its deny never rests on
   `BackendDecision.error`; and

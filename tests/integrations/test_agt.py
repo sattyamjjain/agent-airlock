@@ -19,10 +19,13 @@ from typing import Any, TypedDict
 import pytest
 from pydantic import BaseModel, HttpUrl
 
-from agent_airlock import AirlockConfig, SecurityPolicy
+from agent_airlock import AirlockConfig, AirlockContext, SecurityPolicy
+from agent_airlock.amplification import AmplificationBudget
 from agent_airlock.exceptions import AirlockError
 from agent_airlock.integrations import agt
 from agent_airlock.integrations.agt import AgtMissingError, AirlockPolicyBackend
+from agent_airlock.run_guard import RunGuard
+from agent_airlock.sequence_guard import SequenceGuard
 
 SCHEMA = {
     "type": "object",
@@ -192,9 +195,23 @@ class TestWhatIsRefusedWhenBuilt:
     def test_a_pattern_the_check_cannot_compile_is_refused_when_built(
         self, toolkit: None, tmp_path: Path, properties: dict[str, Any]
     ) -> None:
-        """The check compiles each ``pattern`` with Pydantic's regex engine, which has no
-        lookaround; until the 1.4.0 review such a contract was built and every call to its
-        tool refused, or (nested) raised Pydantic's ``SchemaError``."""
+        """The check reads each ``pattern`` as ECMA-262 reads it and compiles it with
+        Pydantic's regex engine, which has no lookaround; until the 1.4.0 review such a
+        contract was built and every call to its tool refused, or (nested) raised Pydantic's
+        ``SchemaError``. The contract's own reading names the construct."""
+        with pytest.raises(AirlockError, match="has a pattern"):
+            AirlockPolicyBackend(
+                SecurityPolicy(allowed_tools=["*"]),
+                {"lookup": {"type": "object", "properties": properties}},
+                config=AirlockConfig(audit_log_path=tmp_path / "audit.jsonl"),
+            )
+
+    def test_a_pattern_only_pydantic_cannot_build_is_refused_when_built(
+        self, toolkit: None, tmp_path: Path
+    ) -> None:
+        """ECMA-262 reads ``[\\w-]{1,300}``; Pydantic's engine refuses to compile it (its
+        Unicode ``\\w`` repeated 300 times passes the compiled size limit)."""
+        properties = {"q": {"type": "string", "pattern": "[\\w-]{1,300}"}}
         with pytest.raises(AirlockError, match="does not build into the check"):
             AirlockPolicyBackend(
                 SecurityPolicy(allowed_tools=["*"]),
@@ -613,3 +630,279 @@ class TestWhatTheContractChecks:
         """JSON Schema admits ``5.0`` as an integer; the strict check does not."""
         assert self._decide(tmp_path, {"n": {"type": "integer"}}, {"n": 5.0}).allowed is False
         assert self._decide(tmp_path, {"n": {"type": "integer"}}, {"n": 5}).allowed is True
+
+
+_X = {"type": "object", "properties": {"x": {"type": "string"}}, "required": ["x"]}
+
+
+def _run_backend(
+    tmp_path: Path, policy: Any, tools: tuple[str, ...] = ("tool",), **config: Any
+) -> AirlockPolicyBackend:
+    return AirlockPolicyBackend(
+        policy,
+        dict.fromkeys(tools, _X),
+        config=AirlockConfig(audit_log_path=tmp_path / "audit.jsonl", **config),
+    )
+
+
+def _says(decision: Any) -> str:
+    """``allow``, else the refusal's block reason."""
+    return "allow" if decision.allowed else str(decision.raw_result.get("block_reason"))
+
+
+def _ask(backend: AirlockPolicyBackend, tool: str = "tool", **context: Any) -> str:
+    return _says(backend.evaluate({"tool_name": tool, "tool_args": {"x": "v"}, **context}))
+
+
+def _direct(tmp_path: Path, policy: Any, name: str = "tool", **config: Any) -> Any:
+    """The same tool under ``@Airlock``, whose refusal is a dict."""
+    from agent_airlock import Airlock
+
+    def tool(x: str) -> str:
+        return "ran"
+
+    tool.__name__ = tool.__qualname__ = name
+    log = tmp_path / "direct.jsonl"
+    return Airlock(policy=policy, config=AirlockConfig(audit_log_path=log, **config))(tool)
+
+
+def _direct_says(result: Any) -> str:
+    if isinstance(result, dict) and result.get("success") is False:
+        return str(result["block_reason"])
+    return "allow"
+
+
+class TestTheRunAroundTheEvaluation:
+    """A call is decided inside the run of the ``AirlockContext`` around the evaluation, as
+    ``@Airlock`` decides one there (``ToolCallGate``, as the hook adapters since 1.3.10).
+    Each case is decided both ways."""
+
+    def test_a_loop_in_the_run_is_refused_then_halts_it(
+        self, toolkit: None, tmp_path: Path
+    ) -> None:
+        guard = RunGuard(loop_repeats=3, max_loop_period=1)
+        policy = SecurityPolicy(allowed_tools=["*"], run_guard=guard)
+        backend = _run_backend(tmp_path, policy)
+        with AirlockContext(agent_id="a"):
+            said = [_ask(backend) for _ in range(5)]
+        direct_policy = SecurityPolicy(allowed_tools=["*"], run_guard=guard)
+        with AirlockContext(agent_id="a"):
+            tool = _direct(tmp_path, direct_policy)
+            direct = [_direct_says(tool(x="v")) for _ in range(5)]
+        assert said == direct
+        assert said == ["allow", "allow", "policy_violation", "run_halted", "run_halted"]
+
+    def test_a_halted_run_refuses(self, toolkit: None, tmp_path: Path) -> None:
+        policy = SecurityPolicy(allowed_tools=["*"])
+        with AirlockContext(agent_id="a") as run:
+            run.halt("operator stop")
+            assert _ask(_run_backend(tmp_path, policy)) == "run_halted"
+            assert _direct_says(_direct(tmp_path, policy)(x="v")) == "run_halted"
+
+    def test_a_refusal_through_the_backend_halts_the_run(
+        self, toolkit: None, tmp_path: Path
+    ) -> None:
+        policy = SecurityPolicy(
+            allowed_tools=["read"], run_guard=RunGuard(irreversible_tools=["wipe"])
+        )
+        backend = _run_backend(tmp_path, policy, ("read", "wipe"))
+        with AirlockContext(agent_id="a"):
+            assert _ask(backend, "wipe") == "policy_violation"
+            assert _ask(backend, "read") == "run_halted"
+            assert _direct_says(_direct(tmp_path, policy, "read")(x="v")) == "run_halted"
+
+    def test_a_refusal_under_airlock_halts_the_backends_next_call(
+        self, toolkit: None, tmp_path: Path
+    ) -> None:
+        policy = SecurityPolicy(
+            allowed_tools=["read"], run_guard=RunGuard(irreversible_tools=["wipe"])
+        )
+        with AirlockContext(agent_id="a"):
+            assert _direct_says(_direct(tmp_path, policy, "wipe")(x="v")) == "policy_violation"
+            assert _ask(_run_backend(tmp_path, policy, ("read",)), "read") == "run_halted"
+
+    def test_the_backends_own_refusal_halts_the_run(self, toolkit: None, tmp_path: Path) -> None:
+        """A tool the backend holds no contract for (``agt_no_contract``) is a refusal the
+        engine never saw; it halts the run as the engine's own refusals do."""
+        policy = SecurityPolicy(
+            allowed_tools=["*"], run_guard=RunGuard(irreversible_tools=["wipe"])
+        )
+        backend = _run_backend(tmp_path, policy, ("read",))
+        with AirlockContext(agent_id="a"):
+            decision = backend.evaluate({"tool_name": "wipe", "tool_args": {"x": "v"}})
+            assert decision.raw_result["rule_id"] == "agt_no_contract"
+            assert _ask(backend, "read") == "run_halted"
+
+    def test_another_action_does_not_halt_the_run_and_an_unreadable_one_does(
+        self, toolkit: None, tmp_path: Path
+    ) -> None:
+        """Under the default ``halt_on``: an action Airlock does not decide (a LangGraph
+        node, ``agt_not_a_tool_call``) halts as ``policy_violation``, as a door's AuthZEN
+        action it does not decide; a context with no arguments halts as
+        ``policy_indeterminate``, as arguments a door cannot read."""
+        policy = SecurityPolicy(allowed_tools=["*"], run_guard=RunGuard())
+        backend = _run_backend(tmp_path, policy)
+        with AirlockContext(agent_id="a"):
+            assert _ask(backend, action_type="node_execution") == "policy_indeterminate"
+            assert _ask(backend) == "allow"
+            decision = backend.evaluate({"tool_name": "tool"})
+            assert decision.raw_result["rule_id"] == "agt_context_unreadable"
+            assert _ask(backend) == "run_halted"
+
+    def test_a_honeypots_answer_halts_no_more_than_under_airlock(
+        self, toolkit: None, tmp_path: Path
+    ) -> None:
+        from agent_airlock.honeypot import BlockStrategy, HoneypotConfig
+
+        honeypot = {"honeypot_config": HoneypotConfig(strategy=BlockStrategy.HONEYPOT)}
+        policy = SecurityPolicy(allowed_tools=["read"], run_guard=RunGuard())
+        backend = _run_backend(tmp_path, policy, ("read", "other"), **honeypot)
+        with AirlockContext(agent_id="a"):
+            refused = backend.evaluate({"tool_name": "other", "tool_args": {"x": "v"}})
+            assert refused.raw_result["rule_id"] == "door_not_admitted"
+            assert _ask(backend, "read") == "allow"
+        with AirlockContext(agent_id="a"):
+            _direct(tmp_path, policy, "other", **honeypot)(x="v")
+            assert _direct_says(_direct(tmp_path, policy, "read", **honeypot)(x="v")) == "allow"
+
+    def test_the_sequence_guard_reads_the_runs_trace(self, toolkit: None, tmp_path: Path) -> None:
+        def policy() -> SecurityPolicy:
+            dag = {"__entry__": ["Read"], "Read": ["Bash"]}
+            guard = SequenceGuard(mode="declared", dag=dag)
+            return SecurityPolicy(allowed_tools=["*"], sequence_guard=guard)
+
+        mixed = policy()
+        backend = _run_backend(tmp_path, mixed, ("Read", "Bash", "Write"))
+        with AirlockContext(agent_id="a", session_id="s1"):
+            assert _direct_says(_direct(tmp_path, mixed, "Read")(x="v")) == "allow"
+            assert [_ask(backend, "Bash"), _ask(backend, "Write")] == ["allow", "policy_violation"]
+        alone = policy()
+        with AirlockContext(agent_id="a", session_id="s1"):
+            direct = [_direct_says(_direct(tmp_path, alone, n)(x="v")) for n in ("Bash", "Read")]
+        backend = _run_backend(tmp_path, policy(), ("Read", "Bash"))
+        with AirlockContext(agent_id="a", session_id="s1"):
+            assert [_ask(backend, "Bash"), _ask(backend, "Read")] == direct
+
+    def test_the_amplification_budget_counts_the_runs_calls(
+        self, toolkit: None, tmp_path: Path
+    ) -> None:
+        policy = SecurityPolicy(
+            allowed_tools=["*"], amplification_budget=AmplificationBudget(max_calls_per_run=2)
+        )
+        backend = _run_backend(tmp_path, policy)
+        with AirlockContext(agent_id="a", session_id="s1"):
+            assert _direct_says(_direct(tmp_path, policy)(x="v")) == "allow"
+            assert [_ask(backend), _ask(backend)] == ["allow", "amplification_exceeded"]
+
+    def test_with_no_context_around_a_run_guard_refuses(
+        self, toolkit: None, tmp_path: Path
+    ) -> None:
+        """The toolkit's context names no session: a call belongs to no run, as an
+        ``@Airlock`` call with no context around it."""
+        policy = SecurityPolicy(allowed_tools=["*"], run_guard=RunGuard())
+        decision = _run_backend(tmp_path, policy).evaluate(
+            {"tool_name": "tool", "tool_args": {"x": "v"}}
+        )
+        assert decision.allowed is False
+        assert _direct_says(_direct(tmp_path, policy)(x="v")) == _says(decision)
+
+
+class TestAnEffectGuard:
+    """At most once: the backend never runs a tool, so it has no result to store for a
+    repeated call id, and a policy with an ``effect_guard`` is refused. On 1.3.10's engine a
+    check under an explicit call id still commits its stand-in result under that id in the
+    policy's store, so admitting it would make the host's own guarded tool answer a replay
+    with the stand-in."""
+
+    @staticmethod
+    def _policy(**fields: Any) -> SecurityPolicy:
+        from agent_airlock.effect_guard import EffectGuard
+
+        return SecurityPolicy(allowed_tools=["*"], effect_guard=EffectGuard(), **fields)
+
+    def test_the_store_is_left_alone_and_the_hosts_tool_runs_once(
+        self, toolkit: None, tmp_path: Path
+    ) -> None:
+        from agent_airlock import Airlock
+        from agent_airlock.context import tool_call_scope
+
+        policy = self._policy()
+        backend = _run_backend(tmp_path, lambda _context: policy)
+        ran: list[str] = []
+
+        @Airlock(policy=policy, config=AirlockConfig(audit_log_path=tmp_path / "d.jsonl"))
+        def tool(x: str) -> str:
+            ran.append(x)
+            return "ran"
+
+        with AirlockContext(agent_id="a", session_id="s1"), tool_call_scope("call-1"):
+            decision = backend.evaluate({"tool_name": "tool", "tool_args": {"x": "v"}})
+            stored = dict(policy.effect_guard.store._records)  # type: ignore[union-attr]
+            first, again = tool(x="v"), tool(x="v")
+        assert decision.raw_result["rule_id"] == "agt_effect_guard"
+        assert stored == {}
+        assert (first, again, ran) == ("ran", "ran", ["v"])
+
+    def test_its_refusal_halts_the_run(self, toolkit: None, tmp_path: Path) -> None:
+        """Until this pass the resolver wrapper also raised when the engine asked it whether
+        the refusal halts the run, so the policy's ``RunGuard`` was never read."""
+        policy = self._policy(run_guard=RunGuard(irreversible_tools=["tool"]))
+        backend = _run_backend(tmp_path, lambda _context: policy)
+        with AirlockContext(agent_id="a") as run:
+            decision = backend.evaluate({"tool_name": "tool", "tool_args": {"x": "v"}})
+            assert decision.raw_result["rule_id"] == "agt_effect_guard"
+            assert run._run_state.halted
+            plain = SecurityPolicy(allowed_tools=["*"])
+            assert _direct_says(_direct(tmp_path, plain, "other")(x="v")) == "run_halted"
+
+
+class TestWhatOnlyAFunctionDeclares:
+    """A contract is a JSON Schema, never a function: the gates that read a tool function's
+    declarations are refused or not applied, as at a door. On the rebase onto 1.3.10,
+    ``ToolCallGate`` applied them as ``@Airlock`` does, and with no declaration ever handed
+    on a ``data_flow_policy`` admitted every call."""
+
+    def test_a_data_flow_policy_is_refused(self, toolkit: None, tmp_path: Path) -> None:
+        from agent_airlock import DataFlowPolicy
+        from agent_airlock.doors import DoorPolicyError
+
+        policy = SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy())
+        with pytest.raises(DoorPolicyError, match="data_flow_policy"):
+            _run_backend(tmp_path, policy)
+        decision = _run_backend(tmp_path, lambda _context: policy).evaluate(
+            {"tool_name": "tool", "tool_args": {"x": "v"}}
+        )
+        assert decision.allowed is False
+        assert decision.raw_result["rule_id"] == "door_policy_unapplied"
+
+    def test_a_capability_policy_is_built_and_not_applied(
+        self, toolkit: None, tmp_path: Path
+    ) -> None:
+        from agent_airlock.capabilities import Capability, CapabilityPolicy
+
+        capabilities = CapabilityPolicy(denied=Capability.PROCESS_SHELL)
+        policy = SecurityPolicy(allowed_tools=["*"], capability_policy=capabilities)
+        backend = _run_backend(tmp_path, policy)
+        assert backend._gate.engine.not_applied() == ("capability_policy",)
+        assert _ask(backend) == "allow"
+
+
+class TestAPatternIsReadAsADoorReadsIt:
+    """A contract's ``pattern`` is read as ECMA-262 reads it and as pydantic does, and a
+    value must match both, as at the doors. ``ToolCallGate`` keeps pydantic's reading only
+    for the hook adapters, whose schema pydantic made from a Python tool."""
+
+    def test_a_value_only_pydantic_admits_is_refused(self, toolkit: None, tmp_path: Path) -> None:
+        from agent_airlock.integrations._engine_hooks import ToolCallGate
+
+        word = {"type": "object", "properties": {"x": {"type": "string", "pattern": "^\\w+$"}}}
+        policy = SecurityPolicy(allowed_tools=["*"])
+        backend = AirlockPolicyBackend(
+            policy, {"tool": word}, config=AirlockConfig(audit_log_path=tmp_path / "a.jsonl")
+        )
+        assert backend.evaluate({"tool_name": "tool", "tool_args": {"x": "Muller"}}).allowed
+        decision = backend.evaluate({"tool_name": "tool", "tool_args": {"x": "Müller"}})
+        assert decision.allowed is False
+        assert decision.raw_result["block_reason"] == "validation_error"
+        hook = ToolCallGate(policy, host="test", config=AirlockConfig(audit_log_path=None))
+        assert hook.check("tool", word, {"x": "Müller"}).decision == "allow"

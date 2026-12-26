@@ -377,6 +377,142 @@ class TestTheAsyncEvaluator:
         assert asyncio.run(run(None)).allowed is False
 
 
+def _direct(tmp_path: Path, policy: Any, name: str) -> Any:
+    """``name`` as a tool under ``@Airlock`` on ``policy``, called in the same run."""
+    from agent_airlock import Airlock
+
+    def tool(path: str) -> str:
+        return "ran"
+
+    tool.__name__ = tool.__qualname__ = name
+    return Airlock(policy=policy, config=_config(tmp_path))(tool)
+
+
+def _refused_as(result: Any) -> str:
+    """An ``@Airlock`` call's refusal's block reason, else ``allow``."""
+    if isinstance(result, dict) and result.get("success") is False:
+        return str(result["block_reason"])
+    return "allow"
+
+
+class TestTheRunThroughTheEvaluator:
+    """The toolkit's evaluator decides each call inside the run of the ``AirlockContext``
+    around it, which the ``@Airlock`` tools the host calls in that run share
+    (``ToolCallGate``, as the hook adapters since 1.3.10)."""
+
+    _READ = _call("read_file", {"path": "a.txt"})
+
+    def _says(self, evaluator: PolicyEvaluator, context: dict[str, Any] | None = None) -> str:
+        decision = evaluator.evaluate(context or self._READ)
+        if decision.allowed:
+            return "allow"
+        return "run_halted" if "halted" in decision.reason else "refused"
+
+    def test_a_loop_is_refused_then_halts_the_run(self, tmp_path: Path) -> None:
+        from agent_airlock.run_guard import RunGuard
+
+        guard = RunGuard(loop_repeats=3, max_loop_period=1)
+        policy = SecurityPolicy(allowed_tools=["*"], run_guard=guard)
+        evaluator = _evaluator(_backend(tmp_path, policy))
+        with AirlockContext(agent_id="a"):
+            said = [self._says(evaluator) for _ in range(4)]
+            after = _refused_as(_direct(tmp_path, policy, "read_file")(path="a.txt"))
+        assert said == ["allow", "allow", "refused", "run_halted"]
+        assert after == "run_halted"
+        assert "repeat" in str(_blocked(tmp_path)[0]["error"])
+
+    def test_a_refusal_halts_the_run_both_ways(self, tmp_path: Path) -> None:
+        from agent_airlock.run_guard import RunGuard
+
+        policy = SecurityPolicy(
+            allowed_tools=["read_file"], run_guard=RunGuard(irreversible_tools=["transfer"])
+        )
+        evaluator = _evaluator(_backend(tmp_path, policy))
+        with AirlockContext(agent_id="a"):
+            assert self._says(evaluator, _call("transfer", GOOD)) == "refused"
+            assert _refused_as(_direct(tmp_path, policy, "read_file")(path="a")) == "run_halted"
+        with AirlockContext(agent_id="a"):
+            assert _refused_as(_direct(tmp_path, policy, "transfer")(path="a")) != "allow"
+            assert self._says(evaluator) == "run_halted"
+
+    def test_the_sequence_guard_reads_the_runs_trace(self, tmp_path: Path) -> None:
+        from agent_airlock.sequence_guard import SequenceGuard
+
+        dag = {"__entry__": ["read_file"], "read_file": ["read_file"]}
+        guard = SequenceGuard(mode="declared", dag=dag)
+        policy = SecurityPolicy(allowed_tools=["*"], sequence_guard=guard)
+        evaluator = _evaluator(_backend(tmp_path, policy))
+        with AirlockContext(agent_id="a", session_id="s1"):
+            assert _refused_as(_direct(tmp_path, policy, "read_file")(path="a")) == "allow"
+            assert self._says(evaluator) == "allow"
+            refused = evaluator.evaluate(_call("transfer", GOOD))
+        assert refused.allowed is False and "'read_file' -> 'transfer'" in refused.reason
+
+    def test_the_amplification_budget_counts_the_runs_calls(self, tmp_path: Path) -> None:
+        from agent_airlock.amplification import AmplificationBudget
+
+        budget = AmplificationBudget(max_calls_per_run=2)
+        policy = SecurityPolicy(allowed_tools=["*"], amplification_budget=budget)
+        evaluator = _evaluator(_backend(tmp_path, policy))
+        with AirlockContext(agent_id="a", session_id="s1"):
+            assert _refused_as(_direct(tmp_path, policy, "read_file")(path="a")) == "allow"
+            assert [self._says(evaluator), self._says(evaluator)] == ["allow", "refused"]
+        assert [r["block_reason"] for r in _blocked(tmp_path)] == ["amplification_exceeded"]
+
+    def test_an_effect_guard_is_refused_and_the_hosts_guard_keeps_at_most_once(
+        self, tmp_path: Path
+    ) -> None:
+        from agent_airlock import Airlock
+        from agent_airlock.context import tool_call_scope
+        from agent_airlock.effect_guard import EffectGuard
+
+        policy = SecurityPolicy(allowed_tools=["*"], effect_guard=EffectGuard())
+        backend = AirlockPolicyBackend(lambda _ctx: policy, CONTRACTS, config=_config(tmp_path))
+        evaluator = _evaluator(backend)
+        ran: list[str] = []
+
+        @Airlock(policy=policy, config=_config(tmp_path))
+        def read_file(path: str) -> str:
+            ran.append(path)
+            return "contents"
+
+        with AirlockContext(agent_id="a", session_id="s1"), tool_call_scope("call-1"):
+            refused = evaluator.evaluate(self._READ)
+            results = [read_file(path="a.txt"), read_file(path="a.txt")]
+        assert refused.allowed is False and "no result to store" in refused.reason
+        assert (results, ran) == (["contents", "contents"], ["a.txt"])
+
+    def test_to_thread_with_evaluate_sync_carries_the_run(self, tmp_path: Path) -> None:
+        """``AsyncPolicyEvaluator.evaluate`` runs the backend where the run is not seen;
+        ``asyncio.to_thread`` with ``evaluate_sync`` carries it, halt latch included."""
+        from agent_os.policies import AsyncPolicyEvaluator
+
+        evaluator = AsyncPolicyEvaluator(_evaluator(_backend(tmp_path)))
+
+        async def run(carried: bool) -> Any:
+            with AirlockContext(agent_id="a") as context:
+                context.halt("operator stop")
+                if carried:
+                    return await asyncio.to_thread(evaluator.evaluate_sync, self._READ)
+                return await evaluator.evaluate(self._READ)
+
+        assert asyncio.run(run(carried=True)).allowed is False
+        assert asyncio.run(run(carried=False)).allowed is True
+
+    def test_a_data_flow_policy_is_refused(self, tmp_path: Path) -> None:
+        """No tool function's ``@source`` / ``@sink`` tags reach a schema contract, so the
+        setting could never apply: refused as at a door."""
+        from agent_airlock import DataFlowPolicy
+        from agent_airlock.doors import DoorPolicyError
+
+        policy = SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy())
+        with pytest.raises(DoorPolicyError, match="data_flow_policy"):
+            _backend(tmp_path, policy)
+        backend = AirlockPolicyBackend(lambda _ctx: policy, CONTRACTS, config=_config(tmp_path))
+        assert _evaluator(backend).evaluate(self._READ).allowed is False
+        assert [r["rule_id"] for r in _blocked(tmp_path)] == ["door_policy_unapplied"]
+
+
 class TestWhatTheBackendCannotReadIsADeny:
     @pytest.mark.parametrize(
         "context",

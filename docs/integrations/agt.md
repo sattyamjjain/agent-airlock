@@ -114,9 +114,20 @@ required keys), and `x-airlock-role` and `x-airlock` work as at the
 [doors](../doors/decision-api.md). Two readings differ from JSON Schema's: `oneOf` is read
 as `anyOf`, so a value that matches two members is admitted, and an `integer` refuses
 `5.0`, which JSON Schema admits. As JSON Schema reads it by default, `format` is an
-annotation and is not checked. The policy runs as it does for those adapters; the
-real-SDK tests cover its allowlist, an argument secret guard, an escalation and a required
-caller identity.
+annotation and is not checked. A `pattern` is read as at the doors: as ECMA-262 reads it
+without the `u` flag and as pydantic does, and a value must match both, so `^\w+$` refuses
+`Müller` ([the tool contract](../doors/decision-api.md#the-tool-contract) lists what each
+reading changes). The Strands and Agent Framework adapters read a pattern as pydantic does
+only, since their schema is the one pydantic made from a Python tool.
+
+The policy runs as it does for those adapters, with one difference: the backend holds a
+schema, never the tool's function, so the two settings that read the function's own
+declarations work as at a [door](../doors/index.md). A policy that sets `data_flow_policy`
+(`@source` / `@sink`) raises `DoorPolicyError` when the backend is built, and a resolver's
+policy that sets it refuses each call (`door_policy_unapplied`); one that sets
+`capability_policy` (`@requires`) is built and runs without it, and the backend logs once
+that it is not applied. The real-SDK tests cover the allowlist, an argument secret guard,
+an escalation, a required caller identity and the run state below.
 
 A key the contract does not declare is a ghost argument at the top level and in a nested
 object that declares `properties`, unless that object sets `additionalProperties: true`.
@@ -145,6 +156,30 @@ refused it), `backend` (the name, `airlock` by default), `evaluation_ms`, and `r
 Airlock's verdict without any changed arguments. The evaluator copies the first five into
 its `PolicyDecision` and drops `raw_result`.
 
+## The run
+
+A call is decided inside the run of the `AirlockContext` around the evaluation, as
+`@Airlock` decides one there and as the [Strands](strands-agents.md) adapter does. That
+run's state is shared with the `@Airlock` tools the host calls in it:
+
+- a `RunGuard`'s halt latch: a halted run refuses every call through the backend as
+  `run_halted`, and a refusal through the backend halts the run when the policy's
+  `RunGuard` says so (`halt_on`, `irreversible_tools`), the backend's own refusals below
+  included. A context the backend cannot read and a check that failed halt as
+  `policy_indeterminate`; an action that is not a tool call halts as `policy_violation`, so
+  the default `halt_on` does not halt on it; a honeypot's answer halts only as the refusal
+  it answered did;
+- a `RunGuard`'s loop history: the call that completes a repeated block is refused and the
+  next one halts the run, counting calls made through the backend and under `@Airlock`;
+- a sequence guard's trace and an amplification budget's ledger, kept for the context's
+  agent and session as under `@Airlock`.
+
+The toolkit's context names no session. With no `AirlockContext` around the evaluation a
+call belongs to no run, as an `@Airlock` call with no context around it: a policy with a
+`RunGuard` refuses it. `AsyncPolicyEvaluator.evaluate` runs the backend in an executor
+thread, where the run is not seen either; `await asyncio.to_thread(evaluator.evaluate_sync,
+context)` carries it (see Limits).
+
 ## What it denies
 
 Each of these is a deny, never an allow, and each has an Airlock audit record:
@@ -160,6 +195,7 @@ Each of these is a deny, never an allow, and each has an Airlock audit record:
   another reason (`door_not_admitted`), such as one a configured honeypot answered;
 - a call whose policy, from a resolver, sets an `effect_guard` (`agt_effect_guard`). A
   `SecurityPolicy` with one raises `AirlockError` when the backend is built (see Limits);
+- a call whose policy, from a resolver, sets `data_flow_policy` (`door_policy_unapplied`);
 - a call whose arguments the checks would change (a stripped ghost argument, a masked
   secret, a rebound path): the evaluator hands a backend's decision on without arguments,
   so the host would run the call as it was sent (`agt_arguments_changed`). Under
@@ -205,10 +241,10 @@ real-SDK tests:
   identity is the backend's `agent_id`, else the `AirlockContext` around the evaluation;
   a policy that needs one (`require_agent_id=True`) refuses without it. The toolkit's
   `AsyncPolicyEvaluator.evaluate` runs the backend in an executor thread, which does not
-  carry context variables, so an `AirlockContext` set around the `await` is not seen and
-  such a policy refuses. Give the backend its `agent_id`, or call
-  `await asyncio.to_thread(async_evaluator.evaluate_sync, context)`, which copies the
-  caller's context into the thread.
+  carry context variables, so an `AirlockContext` set around the `await` is not seen:
+  such a policy refuses, and the call is decided in no run. Give the backend its
+  `agent_id`, or call `await asyncio.to_thread(async_evaluator.evaluate_sync, context)`,
+  which copies the caller's context, and its run, into the thread.
 - **A kernel's `pre_execute` hands on only `tool_args`.** Called by the host with
   `{"tool_name": ..., "tool_args": ...}`, it asks the evaluator with those arguments; input
   under any other key reaches the evaluator as `tool_args: {}`, and Airlock checks that
@@ -218,7 +254,9 @@ real-SDK tests:
 - **No at-most-once dispatch.** An `effect_guard` stores a call's result under its call
   id and answers a repeat of the id with it. This backend never runs the tool, so it has no
   result to store: a policy with an `effect_guard` raises `AirlockError` when the backend
-  is built, and a resolver's policy with one refuses the call.
+  is built, and a resolver's policy with one refuses the call. The refusal stores nothing,
+  so a tool the host guards with `@Airlock` on the same policy still runs once under the
+  call id and answers a repeat from its own record.
 - **It decides before the tool runs and never sees a result,** so output masking does not
   apply. The toolkit's own `PolicyDecision.audit_entry` keeps a deep copy of the whole
   context (`context_snapshot`), arguments included, unmasked: that is the toolkit's record,

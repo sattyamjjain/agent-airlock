@@ -92,7 +92,15 @@ vaccination in `../vaccine.py`; neither imports from here.
   and `@requires`, and a class becomes all-`Any` (both 1.4.0 reviews). A policy with an
   `effect_guard` is refused at build; a resolver is wrapped (`_NoEffectGuard`) so a call
   whose policy has one is refused at step 2 (`policy_resolver_error`, then the backend's
-  `agt_effect_guard`) before step 6.5 could store the engine's stand-in under its call id.
+  `agt_effect_guard`) before step 6.5 could store the engine's stand-in under its call id
+  (still so on 1.3.10's engine); the wrapper raises only inside the backend's check, so the
+  refusal's halt reads the policy's `RunGuard`. Its `ToolCallGate` is built with
+  `sees_declarations=False` (`data_flow_policy` refused, `capability_policy` warned, as a
+  door: no tool function ever reaches it) and `ecma_patterns=True` (a `pattern` read as a
+  door reads it). A call is decided in the run of the `AirlockContext` around the
+  evaluation (the toolkit's context names no session); `agt_not_a_tool_call` halts as
+  `policy_violation` (`_engine_hooks._HALTS_AS`), and the `door_not_admitted` record
+  halts nothing (`record(halts=False)`: the proxy halted on the honeypot's refusal).
   It reads `tool_name`, `tool_args` or `arguments` (both present must be the same JSON
   value, `_same_arguments`: Python's `==` equates `1` and `True`, and `0.0` and `-0.0`)
   and `action_type` (absent or `tool_call`); never the context's `agent_id`. Every refusal
