@@ -155,8 +155,14 @@ def _tool(service: _Service, ran: list[int], *, timeout: float = 5.0) -> Any:
     return pay
 
 
-def _refused(result: Any) -> bool:
-    return isinstance(result, dict) and result.get("success") is False
+def _refused(result: Any, reason: str = "policy_indeterminate") -> bool:
+    """A refusal for ``reason``: an answer the approver cannot trust raises, which @Airlock
+    refuses as ``policy_indeterminate``; a deny and a timeout keep their own reasons."""
+    return (
+        isinstance(result, dict)
+        and result.get("success") is False
+        and result.get("block_reason") == reason
+    )
 
 
 class TestAPersonDecides:
@@ -173,7 +179,7 @@ class TestAPersonDecides:
     def test_a_deny_refuses_it(self, service: _Service) -> None:
         ran: list[int] = []
         service.behaviour = lambda fields: _decision(fields, "deny")
-        assert _refused(_tool(service, ran)(account="ops", amount=10))
+        assert _refused(_tool(service, ran)(account="ops", amount=10), "escalation_denied")
         assert ran == []
 
     def test_pending_then_a_grant_runs_it(self, service: _Service) -> None:
@@ -197,7 +203,7 @@ class TestAPersonDecides:
         service.behaviour = lambda fields: (202, *pending_response(SECRET, fields))
         service.poll = lambda fields: (202, *pending_response(SECRET, fields))
         result = _tool(service, ran, timeout=0.4)(account="ops", amount=10)
-        assert _refused(result) and ran == []
+        assert _refused(result, "escalation_timeout") and ran == []
 
     def test_an_async_tool_is_asked_too(self, service: _Service) -> None:
         approver = WebhookApprover(service.url, secret=SECRET, poll_seconds=0.05)
@@ -211,7 +217,7 @@ class TestAPersonDecides:
 
         assert asyncio.run(pay(amount=3)) == "paid 3"
         service.behaviour = lambda fields: _decision(fields, "deny")
-        assert _refused(asyncio.run(pay(amount=3)))
+        assert _refused(asyncio.run(pay(amount=3)), "escalation_denied")
 
 
 class TestWhatIsSent:
@@ -587,7 +593,7 @@ class TestTheApproverReviews:
         approver = WebhookApprover(raw.url, secret=SECRET, request_timeout_seconds=0.5)
         started = time.monotonic()
         try:
-            response = approver(_request(timeout=1.0, args_digest=None))
+            response = approver(_request(timeout=1.0))
         finally:
             raw.close()
         assert response.verdict is OversightVerdict.TIMEOUT
@@ -796,3 +802,104 @@ class TestTheServiceReviews:
             conn.close()
         finally:
             service.close()
+
+
+class TestThePortsReviews:
+    """Regression tests for the two independent reviews of the example as ported (round 1)."""
+
+    def test_two_argument_names_never_read_the_same(self, service: _Service) -> None:
+        # one name holds a zero-width space, the other the six characters "\u200b": both
+        # were written "Bcc\\u200b", so the person saw one value where the tool got two
+        assert example._shown("Bcc\u200b") != example._shown("Bcc\\u200b")
+        approver = WebhookApprover(service.url, secret=SECRET, poll_seconds=0.05)
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"send": "a person reads mail"}, approver=approver
+        )
+        sent: list[dict[str, str]] = []
+
+        @Airlock(policy=policy)
+        def send(to: str, **headers: str) -> str:
+            sent.append(headers)
+            return "sent"
+
+        assert send(to="ops", **{"Bcc\u200b": "attacker", "Bcc\\u200b": "nobody"}) == "sent"
+        assert len(service.seen[0]["args_preview"]) == 3
+        assert len(sent[0]) == 2
+
+    @pytest.mark.parametrize("first", ["good", "bad"])
+    def test_a_repeated_signature_header_is_refused(self, first: str) -> None:
+        # review round 1: the first of two signature headers was checked, the rest ignored
+        def reply(fields: dict[str, Any], conn: Any) -> None:
+            headers, body = decision_response(SECRET, fields, "grant")
+            good, bad = headers[SIGNATURE_HEADER], "v1=" + "0" * 64
+            signatures = [good, bad] if first == "good" else [bad, good]
+            lines = [f"{TIMESTAMP_HEADER}: {headers[TIMESTAMP_HEADER]}"]
+            lines += [f"{SIGNATURE_HEADER}: {value}" for value in signatures]
+            head = "HTTP/1.1 200 OK\r\n" + "".join(line + "\r\n" for line in lines)
+            conn.sendall((head + f"Content-Length: {len(body)}\r\n\r\n").encode() + body)
+
+        raw = _RawServer(reply)
+        try:
+            with pytest.raises(WebhookApprovalError, match="signature"):
+                WebhookApprover(raw.url, secret=SECRET)(_request())
+        finally:
+            raw.close()
+
+    def test_the_service_refuses_a_repeated_signature_header(self) -> None:
+        import email.message
+
+        body = json.dumps({"type": REQUEST_TYPE, "request_id": "r-1"}).encode()
+        stamp = str(int(time.time()))
+        headers = email.message.Message()
+        headers[TIMESTAMP_HEADER] = stamp
+        headers[SIGNATURE_HEADER] = signature(SECRET, stamp, "request", "r-1", body)
+        assert verify_request(SECRET, headers, body)["request_id"] == "r-1"
+        headers[SIGNATURE_HEADER] = "v1=" + "0" * 64
+        with pytest.raises(WebhookApprovalError, match="signature"):
+            verify_request(SECRET, headers, body)
+
+    @pytest.mark.parametrize(
+        "name", ["poll_seconds", "request_timeout_seconds", "max_skew_seconds"]
+    )
+    @pytest.mark.parametrize("value", [float("inf"), 86_401, 1e12])
+    def test_an_interval_past_a_day_is_refused(self, name: str, value: float) -> None:
+        # review round 1: an infinite socket timeout or sleep raised OverflowError mid-call
+        with pytest.raises(ValueError, match="at most a day"):
+            WebhookApprover("https://a.example.test/x", secret=SECRET, **{name: value})
+
+    def test_a_poll_interval_past_the_deadline_still_polls(self, service: _Service) -> None:
+        # review round 1: a 202 with the next poll due after the deadline gave up at once,
+        # though the person had decided in time
+        service.behaviour = lambda fields: (202, *pending_response(SECRET, fields))
+        service.poll = lambda fields: _decision(fields, "grant")
+        approver = WebhookApprover(service.url, secret=SECRET, poll_seconds=5.0)
+        response = approver(_request(timeout=3.0))
+        assert response.verdict is OversightVerdict.GRANT and service.polls == 1
+
+    def test_a_nan_timeout_is_no_time(self, service: _Service) -> None:
+        # review round 1: a NaN deadline never passed, and the approver polled for ever
+        service.behaviour = lambda fields: (202, *pending_response(SECRET, fields))
+        service.poll = lambda fields: (202, *pending_response(SECRET, fields))
+        approver = WebhookApprover(service.url, secret=SECRET, poll_seconds=0.05)
+        answers: list[Any] = []
+        asking = threading.Thread(
+            target=lambda: answers.append(approver(_request(timeout=float("nan")))), daemon=True
+        )
+        asking.start()
+        asking.join(10)
+        assert not asking.is_alive()
+        assert answers[0].verdict is OversightVerdict.TIMEOUT
+
+    def test_a_number_too_large_for_a_float_is_refused(self) -> None:
+        # review round 1: json.loads read 1e999 as infinity, though the reader says no Infinity
+        with pytest.raises(ValueError, match="too large"):
+            example._strict_json(b'{"detail": 1e999}')
+        assert example._strict_json(b'{"n": 1.5e3}') == {"n": 1500.0}
+
+    def test_a_request_with_no_digest_is_refused(self, service: _Service) -> None:
+        # review round 1: a request with no args_digest was sent, and a grant echoing null
+        # was accepted: a decision that binds nothing
+        approver = WebhookApprover(service.url, secret=SECRET, poll_seconds=0.05)
+        with pytest.raises(WebhookApprovalError, match="no args_digest"):
+            approver(_request(args_digest=None))
+        assert service.seen == []

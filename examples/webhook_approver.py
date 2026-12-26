@@ -24,9 +24,10 @@ The wire format, ``airlock.approval/v1``:
 * The approver sends ``POST <url>`` with a JSON body naming the call: the tool, the
   channel, the masked argument preview, ``args_preview_partial`` (the arguments the
   preview does not show whole), the argument digest, the agent and session, the policy
-  digest and the deadline. The raw arguments are never sent. Control and other
-  unprintable characters in the text fields arrive escaped (``\\x1b``, ``\\u202e``), so a
-  value cannot redraw what the person reads.
+  digest and the deadline. The raw arguments are never sent, and a request with no
+  argument digest is refused rather than sent. Control and other unprintable characters
+  in the text fields arrive escaped (``\\x1b``, ``\\u202e``), and a backslash as two, so a
+  value cannot redraw what the person reads and no two names read the same.
 * The service answers ``200`` with a decision, or ``202`` while a person decides; the
   approver then asks ``GET <url>/<request_id>`` every ``poll_seconds`` until a decision or
   the deadline, which is a timeout.
@@ -38,7 +39,8 @@ The wire format, ``airlock.approval/v1``:
   ``WebhookApprovalError``, and ``@Airlock`` refuses the call.
 
 Redirects are refused, an answer is read up to 64 KiB as strict JSON (no duplicate keys,
-no ``NaN``), and a decision that arrives after the deadline is a timeout. The URL must be
+no ``NaN`` or infinity), a signature or timestamp header sent twice is refused, and a
+decision that arrives after the deadline is a timeout. The URL must be
 ``https://`` (``http://`` only to a loopback host); a loopback URL never goes through a
 proxy. Standard library only.
 
@@ -94,6 +96,8 @@ Headers = Mapping[str, str] | email.message.Message
 
 _VERDICTS = {verdict.value: verdict for verdict in OversightVerdict}
 _LOOPBACK_NAMES = frozenset({"localhost"})
+#: Longest interval WebhookApprover takes (a socket or sleep refuses an endless one).
+_MAX_INTERVAL_SECONDS = 86_400.0
 
 
 class WebhookApprovalError(Exception):
@@ -154,8 +158,8 @@ def _signed(
     *,
     max_skew_seconds: float,
 ) -> bool:
-    timestamp = headers.get(TIMESTAMP_HEADER)
-    given = headers.get(SIGNATURE_HEADER)
+    timestamp = _one_header(headers, TIMESTAMP_HEADER)
+    given = _one_header(headers, SIGNATURE_HEADER)
     if not _fresh(timestamp, max_skew_seconds, time.time()):
         return False
     if not isinstance(given, str) or timestamp is None or not isinstance(request_id, str):
@@ -165,6 +169,19 @@ def _signed(
         return hmac.compare_digest(given.encode("ascii"), expected.encode("ascii"))
     except UnicodeEncodeError:  # a lone surrogate in the id, or a header past ASCII
         return False
+
+
+def _one_header(headers: Headers, name: str) -> str | None:
+    """The header's value when it is sent once; None when it is missing or repeated.
+
+    Two signatures or two timestamps are not a message anyone signed: a reader that took
+    the first and a proxy that took the last would check different ones.
+    """
+    if isinstance(headers, email.message.Message):
+        values = headers.get_all(name) or []
+    else:
+        values = [value for key, value in headers.items() if key.lower() == name.lower()]
+    return values[0] if len(values) == 1 and isinstance(values[0], str) else None
 
 
 def _signed_headers(secret: bytes, direction: str, request_id: str, body: bytes) -> dict[str, str]:
@@ -177,7 +194,11 @@ def _signed_headers(secret: bytes, direction: str, request_id: str, body: bytes)
 
 
 def _strict_json(body: bytes) -> Any:
-    """``body`` as JSON, refusing duplicate keys and ``NaN`` / ``Infinity`` (ValueError)."""
+    """``body`` as JSON, refusing duplicate keys and non-finite numbers (ValueError).
+
+    ``NaN`` and ``Infinity`` are not JSON, and neither is a number too large for a float
+    (``1e999``), which Python's reader would otherwise turn into infinity.
+    """
 
     def no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         keys = [key for key, _ in pairs]
@@ -188,8 +209,16 @@ def _strict_json(body: bytes) -> Any:
     def no_constant(name: str) -> Any:
         raise ValueError(f"{name} is not JSON")
 
+    def finite(text: str) -> float:
+        number = float(text)
+        if not math.isfinite(number):
+            raise ValueError("a number too large for a float")
+        return number
+
     try:
-        return json.loads(body, object_pairs_hook=no_duplicates, parse_constant=no_constant)
+        return json.loads(
+            body, object_pairs_hook=no_duplicates, parse_constant=no_constant, parse_float=finite
+        )
     except RecursionError:
         raise ValueError("nested too deeply") from None
 
@@ -298,17 +327,22 @@ def pending_response(secret: bytes, request: Mapping[str, Any]) -> tuple[dict[st
 
 
 def _shown(value: object) -> str:
-    """``value`` as text a terminal or chat client cannot be steered by.
+    """``value`` as text a terminal or chat client cannot be steered by, one way only.
 
     Every character ``str.isprintable`` refuses (controls, escape sequences, bidi
     overrides, zero-width characters, line breaks) is written as its escape, so the person
-    reads what the argument holds rather than what it draws. A preview of 100 characters or
-    fewer is ``repr()`` text already; a longer string arrives raw, cut to length.
+    reads what the argument holds rather than what it draws. A backslash is written as two,
+    so no two texts are shown alike: otherwise an argument named ``Bcc`` plus a zero-width
+    space and one named ``Bcc\\u200b`` would show as one name, and the person would see
+    one value where the tool gets two.
     """
     text = str(value)
-    if text.isprintable():
+    if text.isprintable() and "\\" not in text:
         return text
-    return "".join(ch if ch.isprintable() else ch.encode("unicode_escape").decode() for ch in text)
+    return "".join(
+        ch if ch.isprintable() and ch != "\\" else ch.encode("unicode_escape").decode()
+        for ch in text
+    )
 
 
 def _optional_shown(value: str | None) -> str | None:
@@ -317,6 +351,11 @@ def _optional_shown(value: str | None) -> str | None:
 
 def _request_body(request: OversightRequest) -> bytes:
     timeout = float(request.timeout_seconds)
+    preview = {_shown(k): _shown(v) for k, v in request.args_preview.items()}
+    if len(preview) != len(request.args_preview):
+        # _shown writes no two texts alike, so this cannot happen; if it did, the person
+        # would see fewer arguments than the tool gets
+        raise WebhookApprovalError("two argument names read the same once escaped")
     return _dumps(
         {
             "type": REQUEST_TYPE,
@@ -324,7 +363,7 @@ def _request_body(request: OversightRequest) -> bytes:
             "tool_name": _shown(request.tool_name),
             "channel": _shown(request.channel),
             "args_digest": request.args_digest,
-            "args_preview": {_shown(k): _shown(v) for k, v in request.args_preview.items()},
+            "args_preview": preview,
             "args_preview_partial": [_shown(name) for name in request.args_preview_partial],
             "agent_id": _optional_shown(request.agent_id),
             "session_id": _optional_shown(request.session_id),
@@ -395,8 +434,10 @@ class WebhookApprover:
         request_timeout_seconds: The longest one HTTP exchange may take.
         max_skew_seconds: How far a decision's timestamp may be from this clock.
 
+    Each interval is a number of seconds above 0 and at most a day.
+
     Raises:
-        ValueError: A bad URL, a short secret or a non-positive interval.
+        ValueError: A bad URL, a short secret or an interval out of range.
         TypeError: A secret that is not bytes.
     """
 
@@ -415,8 +456,10 @@ class WebhookApprover:
             ("request_timeout_seconds", request_timeout_seconds),
             ("max_skew_seconds", max_skew_seconds),
         ):
-            if isinstance(value, bool) or not isinstance(value, int | float) or not value > 0:
-                raise ValueError(f"WebhookApprover {name} must be a positive number")
+            if isinstance(value, bool) or not isinstance(value, int | float):
+                raise ValueError(f"WebhookApprover {name} must be a number of seconds")
+            if not 0 < value <= _MAX_INTERVAL_SECONDS:  # NaN and infinity fail too
+                raise ValueError(f"WebhookApprover {name} must be above 0 and at most a day")
         self._url = _check_url(url)
         self._poll = float(poll_seconds)
         self._exchange_timeout = float(request_timeout_seconds)
@@ -434,18 +477,27 @@ class WebhookApprover:
         """Ask the service about ``request`` and return its decision.
 
         Raises:
-            WebhookApprovalError: No readable, signed decision about this call.
+            WebhookApprovalError: No readable, signed decision about this call, or a
+                request with no ``args_digest``, which no decision could be bound to.
         """
-        deadline = time.monotonic() + max(float(request.timeout_seconds), 0.0)
+        if not isinstance(request.args_digest, str):
+            # Airlock refuses a call it cannot digest before it asks; a host that builds
+            # its own request without one gets a refusal, not a grant that binds nothing
+            raise WebhookApprovalError("the request has no args_digest to bind a decision to")
+        timeout = float(request.timeout_seconds)
+        # a timeout the request cannot hold (NaN, below 0) is no time at all
+        deadline = time.monotonic() + (timeout if timeout >= 0 else 0.0)
         body = _request_body(request)
         headers = _signed_headers(self._secret, "request", request.request_id, body)
         answer = self._exchange("POST", self._url, headers, body, deadline)
         while answer is not None and answer.status == 202:
             self._pending(answer, request)
-            if time.monotonic() + self._poll >= deadline:
+            left = deadline - time.monotonic()
+            if left <= 0:
                 answer = None
                 break
-            time.sleep(self._poll)
+            # never sleep past the deadline: near it, poll sooner (at least 50 ms apart)
+            time.sleep(min(self._poll, max(left / 2, 0.05)))
             answer = self._poll_once(request, deadline)
         if answer is None:
             return OversightResponse(
