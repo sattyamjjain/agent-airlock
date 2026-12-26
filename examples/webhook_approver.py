@@ -28,7 +28,9 @@ The wire format, ``airlock.approval/v1``:
   argument digest is refused rather than sent. Control and other unprintable characters
   in the text fields arrive escaped (``\\x1b``, ``\\u202e``), and so do characters that
   draw as nothing and a backslash (as two), so a value cannot redraw what the person
-  reads and no two names are written the same.
+  reads and no two names are written the same. A value shown whole is its Python
+  ``repr``, written as it is; every other value is escaped the same way and listed in
+  ``args_preview_partial``.
 * The service answers ``200`` with a decision, or ``202`` while a person decides; the
   approver then asks ``GET <url>/<request_id>`` every ``poll_seconds`` until a decision or
   the deadline, which is a timeout.
@@ -39,7 +41,7 @@ The wire format, ``airlock.approval/v1``:
   away, is refused, and so is anything else unexpected: the approver raises
   ``WebhookApprovalError``, and ``@Airlock`` refuses the call.
 
-Redirects are refused, an answer is read up to 64 KiB as strict JSON (no duplicate keys,
+Redirects are refused, an answer's body is read up to 64 KiB as strict JSON (no duplicate keys,
 no ``NaN`` or infinity), a signature or timestamp header sent twice is refused, and a
 decision that arrives after the deadline is a timeout. The URL must be
 ``https://`` (``http://`` only to a loopback host); a loopback URL never goes through a
@@ -328,19 +330,24 @@ def pending_response(secret: bytes, request: Mapping[str, Any]) -> tuple[dict[st
 # --- the agent's side: the approver ---------------------------------------------------
 
 
-#: Characters ``str.isprintable`` accepts that draw as nothing: combining and enclosing
-#: marks (variation selectors, the grapheme joiner) by category, and the blank letters.
-_DRAWN_AS_NOTHING_CATEGORIES = frozenset({"Mn", "Me"})
-_BLANK_LETTERS = frozenset("\u115f\u1160\u3164\uffa0\u2800")
+#: Printable characters that draw as nothing: the grapheme joiner, the Hangul fillers, the
+#: Khmer inherent vowels, the variation selectors (Unicode's printable default-ignorable
+#: code points) and the blank braille pattern.
+_BLANK_CHARACTERS = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0")
+_BLANK_RANGES = ((0x180B, 0x180F), (0xFE00, 0xFE0F), (0xE0100, 0xE01EF))
 
 
-def _escaped(ch: str) -> bool:
-    return (
-        not ch.isprintable()
-        or ch == "\\"
-        or ch in _BLANK_LETTERS
-        or unicodedata.category(ch) in _DRAWN_AS_NOTHING_CATEGORIES
-    )
+def _unreadable(ch: str) -> bool:
+    """Whether a terminal would not draw ``ch`` as itself."""
+    if not ch.isprintable():
+        return True
+    code = ord(ch)
+    return ch in _BLANK_CHARACTERS or any(low <= code <= high for low, high in _BLANK_RANGES)
+
+
+def _verbatim(text: str) -> bool:
+    """Whether ``text`` reads as it is: composed (NFC) and holding nothing unreadable."""
+    return unicodedata.is_normalized("NFC", text) and not any(_unreadable(ch) for ch in text)
 
 
 def _shown(value: object) -> str:
@@ -348,17 +355,47 @@ def _shown(value: object) -> str:
 
     Every character ``str.isprintable`` refuses (controls, escape sequences, bidi
     overrides, zero-width characters, line breaks), and every one it accepts that draws as
-    nothing (combining marks, variation selectors, blank letters such as U+3164), is
-    written as its escape, so the person reads what the argument holds rather than what it
-    draws. A backslash is written as two, so no two texts are written alike: otherwise an
-    argument named ``Bcc`` plus a zero-width space and one named ``Bcc\\u200b`` would show
-    as one name, and the person would see one value where the tool gets two. Letters of
-    other scripts that look like Latin ones (a Cyrillic ``a``) are written as they are.
+    nothing (variation selectors, U+3164 and the other fillers), is written as its escape,
+    and so is every character past ASCII in text that is not composed (NFC): ``cafe`` with
+    a combining accent reads as ``café``. A backslash is written as two, so no two texts
+    are written alike: otherwise ``Bcc`` plus a zero-width space and ``Bcc\\u200b`` would
+    show as one name, and the person would see one value where the tool gets two. Letters
+    of other scripts, Cyrillic ``a`` included, are written as they are.
     """
     text = str(value)
-    if not any(_escaped(ch) for ch in text):
+    spelled = not unicodedata.is_normalized("NFC", text)
+
+    def escaped(ch: str) -> bool:
+        return ch == "\\" or _unreadable(ch) or (spelled and not ch.isascii())
+
+    if not any(escaped(ch) for ch in text):
         return text
-    return "".join(ch.encode("unicode_escape").decode() if _escaped(ch) else ch for ch in text)
+    return "".join(ch.encode("unicode_escape").decode() if escaped(ch) else ch for ch in text)
+
+
+def _preview_shown(request: OversightRequest) -> tuple[dict[str, str], list[str]]:
+    """The preview the person reads, and the names of the values it does not show whole.
+
+    A value shown whole is Airlock's preview of it, a Python ``repr``, written as it is, so
+    ``'echo hi\\nrm'`` holds a line break and ``'echo hi\\\\nrm'`` a backslash. Any other
+    value, one in ``args_preview_partial`` (raw text cut to length, masked, an object's
+    ``repr``) or one that would not read as it is, is written by :func:`_shown` and listed:
+    there each backslash is doubled, so ``\\n`` is a line break the text holds.
+    """
+    partial = set(request.args_preview_partial)
+    preview: dict[str, str] = {}
+    listed = [_shown(name) for name in request.args_preview_partial]
+    for name, value in request.args_preview.items():
+        text = str(value)
+        whole = name not in partial and _verbatim(text)
+        preview[_shown(name)] = text if whole else _shown(text)
+        if not whole and _shown(name) not in listed:
+            listed.append(_shown(name))
+    if len(preview) != len(request.args_preview):
+        # _shown writes no two texts alike, so this cannot happen; if it did, the person
+        # would see fewer arguments than the tool gets
+        raise WebhookApprovalError("two argument names read the same once escaped")
+    return preview, listed
 
 
 def _optional_shown(value: str | None) -> str | None:
@@ -378,11 +415,7 @@ def _timeout_of(request: OversightRequest) -> float:
 
 def _request_body(request: OversightRequest) -> bytes:
     timeout = _timeout_of(request)
-    preview = {_shown(k): _shown(v) for k, v in request.args_preview.items()}
-    if len(preview) != len(request.args_preview):
-        # _shown writes no two texts alike, so this cannot happen; if it did, the person
-        # would see fewer arguments than the tool gets
-        raise WebhookApprovalError("two argument names read the same once escaped")
+    preview, partial = _preview_shown(request)
     return _dumps(
         {
             "type": REQUEST_TYPE,
@@ -391,7 +424,7 @@ def _request_body(request: OversightRequest) -> bytes:
             "channel": _shown(request.channel),
             "args_digest": request.args_digest,
             "args_preview": preview,
-            "args_preview_partial": [_shown(name) for name in request.args_preview_partial],
+            "args_preview_partial": partial,
             "agent_id": _optional_shown(request.agent_id),
             "session_id": _optional_shown(request.session_id),
             "policy_digest": request.policy_digest,
@@ -556,7 +589,9 @@ class WebhookApprover:
         The exchange runs in a daemon thread this call waits for until the deadline, and at
         most ``request_timeout_seconds``: urllib's timeout bounds each read, not the
         exchange, so a service that sent its answer a byte at a time held the approver past
-        both. Such a thread ends at its next read timeout.
+        both. Such a thread holds its connection while the service keeps sending, or until
+        a read waits longer than ``request_timeout_seconds``; the approver's answer is a
+        timeout or an error all the same.
         """
         left = deadline - time.monotonic()
         if left <= 0:

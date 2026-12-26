@@ -29,6 +29,7 @@ from typing import Any
 import pytest
 
 from agent_airlock import Airlock, AirlockContext, SecurityPolicy
+from agent_airlock.audit import AuditLogger
 from agent_airlock.oversight import OversightRequest, OversightVerdict
 
 _EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
@@ -964,3 +965,54 @@ class TestThePortsSecondReviews:
         # an int no float holds is no deadline, sent as null like infinity
         assert approver(_request(timeout=10**400)).verdict is OversightVerdict.GRANT
         assert service.seen[0]["timeout_seconds"] is None
+
+
+class TestThePortsThirdReviews:
+    """Regression tests for the two independent reviews of the example (round 3)."""
+
+    @staticmethod
+    def _shown(arguments: dict[str, Any]) -> tuple[dict[str, str], list[str]]:
+        preview, partial = AuditLogger._preview_args(arguments)
+        return example._preview_shown(_request(args_preview=preview, args_preview_partial=partial))
+
+    def test_a_value_shown_whole_reads_as_python(self) -> None:
+        # review round 3: doubling the backslashes of a repr showed a line break as a
+        # backslash and an n, the harmless reading of "echo hi" then "rm -rf ~"
+        broken, _ = self._shown({"cmd": "echo hi\nrm -rf ~"})
+        literal, partial = self._shown({"cmd": "echo hi\\nrm -rf ~"})
+        assert broken == {"cmd": "'echo hi\\nrm -rf ~'"}
+        assert literal == {"cmd": "'echo hi\\\\nrm -rf ~'"}
+        assert partial == []
+
+    def test_cut_text_is_escaped_and_listed(self) -> None:
+        # a value over 100 characters is previewed as raw text, not as a repr: a line
+        # break and a backslash-n in it must not read the same
+        tail = " " + "x" * 120
+        broken, listed = self._shown({"cmd": "echo hi\nrm" + tail})
+        literal, _ = self._shown({"cmd": "echo hi\\nrm" + tail})
+        assert broken["cmd"].startswith("echo hi\\nrm ")
+        assert literal["cmd"].startswith("echo hi\\\\nrm ")
+        assert listed == ["cmd"]
+
+    def test_marks_of_composed_text_are_written_as_they_are(self) -> None:
+        # review round 3: escaping every combining mark made Hindi, Hebrew and Thai
+        # unreadable to the person; composed text reads as it is
+        for text in ("नमस्ते", "שָׁלוֹם", "สวัสดี", "café"):
+            assert example._shown(text) == text
+        preview, listed = self._shown({"payee": "नमस्ते"})
+        assert preview == {"payee": "'नमस्ते'"} and listed == []
+
+    def test_text_that_is_not_composed_is_escaped(self) -> None:
+        # "cafe" with a combining accent and "café" read the same on a terminal
+        assert example._shown("cafe\u0301") == "cafe\\u0301"
+        assert example._shown("cafe\u0301") != example._shown("café")
+        preview, listed = self._shown({"payee": "cafe\u0301"})
+        assert preview == {"payee": "'cafe\\u0301'"} and listed == ["payee"]
+
+    def test_a_value_a_host_says_is_whole_is_escaped_when_it_would_not_read(self) -> None:
+        # a request a host builds itself may claim a raw value is whole
+        request = _request(args_preview={"to": "ACME\u3164", "cc": "a\nb"})
+        preview, listed = example._preview_shown(request)
+        assert preview == {"to": "ACME\\u3164", "cc": "a\\nb"} and listed == ["to", "cc"]
+        body = json.loads(example._request_body(request))
+        assert body["args_preview"] == preview and body["args_preview_partial"] == listed
