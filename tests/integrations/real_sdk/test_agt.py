@@ -20,10 +20,10 @@ import pytest
 
 pytest.importorskip("agent_os.policies")
 
-from agent_os.integrations.crewai_adapter import CrewAIKernel  # noqa: E402
-from agent_os.policies import PolicyEvaluator  # noqa: E402
-from agent_os.policies.backends import BackendDecision, ExternalPolicyBackend  # noqa: E402
-from agent_os.policies.schema import (  # noqa: E402
+from agent_os.integrations.crewai_adapter import CrewAIKernel
+from agent_os.policies import PolicyEvaluator
+from agent_os.policies.backends import BackendDecision, ExternalPolicyBackend
+from agent_os.policies.schema import (
     PolicyAction,
     PolicyCondition,
     PolicyDefaults,
@@ -32,17 +32,17 @@ from agent_os.policies.schema import (  # noqa: E402
     PolicyRule,
 )
 
-from agent_airlock import (  # noqa: E402
+from agent_airlock import (
     AirlockConfig,
     AirlockContext,
     SecurityPolicy,
     UnknownArgsMode,
 )
-from agent_airlock.argument_secret_guard import ArgumentSecretGuard  # noqa: E402
-from agent_airlock.audit_summary import iter_audit_records  # noqa: E402
-from agent_airlock.exceptions import AirlockError  # noqa: E402
-from agent_airlock.integrations.agt import AirlockPolicyBackend  # noqa: E402
-from agent_airlock.oversight import (  # noqa: E402
+from agent_airlock.argument_secret_guard import ArgumentSecretGuard
+from agent_airlock.audit_summary import iter_audit_records
+from agent_airlock.exceptions import AirlockError
+from agent_airlock.integrations.agt import AirlockPolicyBackend
+from agent_airlock.oversight import (
     OversightRequest,
     OversightResponse,
     OversightVerdict,
@@ -125,7 +125,7 @@ class _Counting:
 class _AllowEverything:
     name = "allow-everything"
 
-    def evaluate(self, context: dict[str, Any]) -> BackendDecision:  # noqa: ARG002
+    def evaluate(self, context: dict[str, Any]) -> BackendDecision:
         return BackendDecision(allowed=True, action="allow", reason="allowed", backend=self.name)
 
 
@@ -481,6 +481,34 @@ class TestTheRunThroughTheEvaluator:
             results = [read_file(path="a.txt"), read_file(path="a.txt")]
         assert refused.allowed is False and "no result to store" in refused.reason
         assert (results, ran) == (["contents", "contents"], ["a.txt"])
+
+    def test_a_call_the_kernel_refuses_after_the_backend_still_counts(self, tmp_path: Path) -> None:
+        """The documented limit: the kernel's own ``blocked_patterns`` refuse a call the
+        backend admitted, and the run's sequence trace keeps it as a step."""
+        from agent_os.integrations.base import GovernancePolicy
+
+        from agent_airlock.sequence_guard import SequenceGuard
+
+        dag = {"__entry__": ["read_file"], "read_file": ["transfer"]}
+        policy = SecurityPolicy(
+            allowed_tools=["*"], sequence_guard=SequenceGuard(mode="declared", dag=dag)
+        )
+        kernel = CrewAIKernel(
+            policy=GovernancePolicy(blocked_patterns=["DROP"]),
+            evaluator=_evaluator(_backend(tmp_path, policy)),
+        )
+        with AirlockContext(agent_id="a", session_id="s1"):
+            context = kernel.create_context("a")
+            read = kernel.pre_execute(
+                context, {"tool_name": "read_file", "tool_args": {"path": "DROP"}}
+            )
+            transfer = kernel.pre_execute(context, {"tool_name": "transfer", "tool_args": GOOD})
+            other = kernel.create_context("a")
+        with AirlockContext(agent_id="a", session_id="s2"):
+            first = kernel.pre_execute(other, {"tool_name": "transfer", "tool_args": GOOD})
+        assert read[0] is False and "DROP" in str(read[1])
+        assert transfer == (True, None)
+        assert first[0] is False  # transfer first is out of sequence
 
     def test_to_thread_with_evaluate_sync_carries_the_run(self, tmp_path: Path) -> None:
         """``AsyncPolicyEvaluator.evaluate`` runs the backend where the run is not seen;
@@ -889,7 +917,7 @@ class TestWhatOtherKernelsHandOn:
         class _Crew:
             agents = [_Agent()]
 
-            def kickoff(self, inputs: Any = None) -> str:  # noqa: ARG002
+            def kickoff(self, inputs: Any = None) -> str:
                 return self.agents[0].execute_task(object())
 
         governed = CrewAIKernel(evaluator=_evaluator(backend)).wrap(_Crew())
@@ -989,12 +1017,12 @@ class TestWhatItIsNot:
         from agentmesh.governance.advisory import AdvisoryCheck
 
         class _Down(AdvisoryCheck):
-            def check(self, context: dict[str, Any]) -> Any:  # noqa: ARG002
+            def check(self, context: dict[str, Any]) -> Any:
                 raise RuntimeError("classifier down")
 
         ran: list[dict[str, Any]] = []
 
-        def tool(action: str, **kwargs: Any) -> str:  # noqa: ARG001
+        def tool(action: str, **kwargs: Any) -> str:
             ran.append(kwargs)
             return "ran"
 

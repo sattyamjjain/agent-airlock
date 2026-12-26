@@ -139,7 +139,7 @@ Pydantic model, a dataclass, a `TypedDict`) or any other callable raises `Airloc
 when the backend is built, and the error names what was passed. A schema made from one
 drops its validators, its format types (`SafePath`, `SafeURL`, `HttpUrl`), its argument
 roles and its `@requires`, and would admit calls the function itself refuses. A schema you
-generate from one yourself (`model_json_schema()`) has the same gaps: write the bounds you
+generate from one yourself (`model_json_schema()`) drops the same things: write the bounds you
 need into it (`pattern`, `maxLength`, `enum`), and give a path or URL argument its role
 (`x-airlock-role: path` or `url`).
 
@@ -164,8 +164,8 @@ run's state is shared with the `@Airlock` tools the host calls in it:
 
 - a `RunGuard`'s halt latch: a halted run refuses every call through the backend as
   `run_halted`, and a refusal through the backend halts the run when the policy's
-  `RunGuard` says so (`halt_on`, `irreversible_tools`), the backend's own refusals below
-  included. A context the backend cannot read and a check that failed halt as
+  `RunGuard` says so (`halt_on`, `irreversible_tools`), whatever step made it, the
+  backend's own refusals below included. A context the backend cannot read and a check that failed halt as
   `policy_indeterminate`; an action that is not a tool call halts as `policy_violation`, so
   the default `halt_on` does not halt on it; a honeypot's answer halts only as the refusal
   it answered did;
@@ -173,6 +173,17 @@ run's state is shared with the `@Airlock` tools the host calls in it:
   next one halts the run, counting calls made through the backend and under `@Airlock`;
 - a sequence guard's trace and an amplification budget's ledger, kept for the context's
   agent and session as under `@Airlock`.
+
+A backend built with its own `agent_id` decides a call in that run only when the context
+names the same agent or none: under a context naming another agent the call belongs to no
+run, as an `@Airlock` call whose context names another agent.
+
+The run counts a call when the checks admit it. A call the kernel refuses after the backend
+admitted it (its own `blocked_patterns`, say) still counts in the run, as a step of a
+sequence guard's trace and a call on an amplification budget's ledger, and so does a call
+the backend refuses only because the checks would change its arguments
+(`agt_arguments_changed`). Under `unknown_args=UnknownArgsMode.BLOCK` a ghost argument is
+refused before either counts it.
 
 The toolkit's context names no session. With no `AirlockContext` around the evaluation a
 call belongs to no run, as an `@Airlock` call with no context around it: a policy with a
@@ -193,8 +204,9 @@ Each of these is a deny, never an allow, and each has an Airlock audit record:
 - a tool the backend holds no contract for;
 - a call the contract or the policy refuses, and a call the engine did not admit for
   another reason (`door_not_admitted`), such as one a configured honeypot answered;
-- a call whose policy, from a resolver, sets an `effect_guard` (`agt_effect_guard`). A
-  `SecurityPolicy` with one raises `AirlockError` when the backend is built (see Limits);
+- a call whose policy sets an `effect_guard` (`agt_effect_guard`): a resolver's, or a
+  policy given as is that gained one after the backend was built. A `SecurityPolicy` with
+  one raises `AirlockError` when the backend is built (see Limits);
 - a call whose policy, from a resolver, sets `data_flow_policy` (`door_policy_unapplied`);
 - a call whose arguments the checks would change (a stripped ghost argument, a masked
   secret, a rebound path): the evaluator hands a backend's decision on without arguments,
@@ -214,8 +226,8 @@ with `policy_layer` `agt` and the rule above; read the backend's record as the d
   `airlock door: checked, not run`. It stays in the log: changing that is a change to the
   engine, not to this backend;
 - a call a honeypot answered: the honeypot's own record, blocked;
-- a call whose resolved policy sets an `effect_guard`: the engine's refusal of the
-  resolver's answer (`policy_resolver_error`), blocked.
+- a call whose policy sets an `effect_guard`: the engine's refusal at its policy check
+  (`policy_resolver_error`), blocked.
 
 ## When it is asked
 

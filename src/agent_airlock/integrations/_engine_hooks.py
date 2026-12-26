@@ -99,6 +99,9 @@ class ToolCallGate:
             pydantic does, as the doors do, for a caller whose schemas are JSON Schemas
             written for any validator (the Agent Governance Toolkit backend). False, the
             default, keeps pydantic's reading only, as in 1.3.9.
+        engine_type: The :class:`DecisionEngine` class to build, for a caller that adds a
+            check of its own to how the engine resolves a call's policy (the Agent
+            Governance Toolkit backend). The default builds ``DecisionEngine`` itself.
     """
 
     def __init__(
@@ -113,9 +116,10 @@ class ToolCallGate:
         defer_to_host: bool = False,
         sees_declarations: bool = True,
         ecma_patterns: bool = False,
+        engine_type: type[DecisionEngine] = DecisionEngine,
     ) -> None:
         self.host = host
-        self.engine = DecisionEngine(
+        self.engine = engine_type(
             policy,
             config=config,
             agent_id=agent_id,
@@ -316,14 +320,24 @@ class ToolCallGate:
                 "tool_call_gate_unaudited", host=self.host, tool=tool, error_type=type(exc).__name__
             )
         if blocked and not ran and halts:
-            self.engine.halt_on_refusal(
-                tool,
-                _HALTS_AS.get(rule_id, block_reason),
-                principal=agent,
-                session_id=session_id,
-                run=self.host_run(),
-                ambient=get_current_context(),  # its metadata, as check() read it
-            )
+            self.halt_on_refusal(tool, _HALTS_AS.get(rule_id, block_reason), session_id=session_id)
+
+    def halt_on_refusal(
+        self, tool: str, block_reason: str | None, *, session_id: str | None = None
+    ) -> None:
+        """Halt the call's run when the policy's ``RunGuard`` says a refusal of ``tool``
+        with ``block_reason`` halts it, writing no record: the host's run
+        (:meth:`host_run`), else the engine's for the agent and session. A run already
+        halted keeps its first reason. Never raises."""
+        agent, session_id = self.identity(session_id)
+        self.engine.halt_on_refusal(
+            tool,
+            block_reason,
+            principal=agent,
+            session_id=session_id,
+            run=self.host_run(),
+            ambient=get_current_context(),  # its metadata, as check() read it
+        )
 
     def sanitized(
         self, result: Any, tool: str, *, session_id: str | None = None

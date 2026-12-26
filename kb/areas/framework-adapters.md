@@ -222,11 +222,13 @@ frameworks" line is gated by `_ADAPTER_SHIPPED_MODULES` in
   types, roles and `@requires` do not survive a schema. The check reads `oneOf` as `anyOf`
   and refuses `5.0` for an `integer`; a nested object with no `properties` takes any key.
   A policy with an `effect_guard` is refused (at build, or per call from a resolver): the
-  backend never runs the tool, so it has no result to store, and an in-process engine
-  commits its stand-in under a bare call id. A contract is read as a door reads it: a
+  backend never runs the tool, so it has no result to store; each call's policy is read
+  again, a policy given as is included. A `PolicyFile` stays the engine's own source, read
+  one load per check (the effect-guard check sits in `_BackendEngine._resolve`, never in a
+  resolver wrapper). A contract is read as a door reads it: a
   `pattern` as ECMA-262 and pydantic, `data_flow_policy` refused, `capability_policy` not
   applied; a call is decided in the run of the `AirlockContext` around the evaluation, and
-  the backend's own refusals halt it as a door's do
+  every refusal halts it as the `RunGuard` says, whatever step made it
   ([why](../decisions/2026-12-26-agt-backend-reads-contracts-as-a-door.md)). The backend denies a call the
   gates would change, since the evaluator drops `raw_result`, and the engine's not-blocked
   record of that check stays before the refusal; its deny never rests on

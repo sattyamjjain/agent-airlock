@@ -18,8 +18,8 @@ do not travel through a JSON Schema, so a schema made from it would admit calls 
 refuses. Each contract is built when the backend is, as the check builds it, so one the
 check cannot build (a ``pattern`` it cannot compile, a key that is not a string) raises then
 rather than refusing every call. A policy with an ``effect_guard`` is refused too (when
-built, or per call from a resolver): the backend never runs the tool, so it has no result to
-store for a repeated call id.
+built, and per call, since each call's policy is read again): the backend never runs the
+tool, so it has no result to store for a repeated call id.
 
 **What it reads from the context.** ``tool_name``; the arguments under ``tool_args`` (the
 key the toolkit's own integrations write, ``BaseIntegration._build_cedar_context``) or
@@ -71,14 +71,15 @@ import contextlib
 import json
 import time
 import warnings
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from contextvars import ContextVar
 from typing import Any
 
 from .._log import structlog
 from ..config import AirlockConfig
+from ..context import AirlockContext
 from ..doors.contract import ContractError, ToolContract
-from ..doors.engine import PolicySource
+from ..doors.engine import DecisionEngine, PolicySource
 from ..doors.schema import Verdict
 from ..exceptions import AirlockError
 from ..policy import SecurityPolicy
@@ -109,8 +110,8 @@ _EFFECT_GUARD = (
     "the policy sets an effect_guard, and this backend never runs the tool, so it has no "
     "result to store for a repeated call id"
 )
-#: Set around one check: the resolver wrapper appends when a call's policy has an
-#: ``effect_guard``, so the refusal can say why.
+#: Set around one check: the engine appends when a call's policy has an ``effect_guard``,
+#: so the refusal can say why (:class:`_BackendEngine`).
 _EFFECT_GUARD_SEEN: ContextVar[list[str] | None] = ContextVar(
     "agent_airlock_agt_effect_guard_seen", default=None
 )
@@ -241,27 +242,20 @@ def _has_effect_guard(policy: Any) -> bool:
     return getattr(policy, "effect_guard", None) is not None
 
 
-class _NoEffectGuard:
-    """A policy resolver whose policy for a call must set no ``effect_guard``.
+class _BackendEngine(DecisionEngine):
+    """The engine the backend checks calls with: a call whose policy sets an
+    ``effect_guard`` is refused at its policy check (step 2), before step 6.5 could store
+    anything under its call id.
 
-    Inside the backend's check (``_EFFECT_GUARD_SEEN`` set), the call path asks the resolver
-    at its policy check (step 2); a policy with an effect guard raises here, so ``@Airlock``
-    refuses the call (``policy_resolver_error``) before step 6.5 could store anything under
-    its call id. Asked outside that check (the engine reloading a policy file, a digest, or
-    deciding whether the backend's own refusal halts the run, which reads the policy's
-    ``RunGuard``), it answers as the resolver does. ``config`` is the resolver's, so a
-    policy file's ``[airlock]`` table is still followed.
+    The proxy's ``@Airlock`` resolves every call's policy here, a policy given as is
+    included, so a policy that gains an ``effect_guard`` after the backend is built is
+    refused too; a ``PolicyFile`` stays the engine's own source, read one load per check.
+    Only the proxy asks this, and only inside the backend's check (``_EFFECT_GUARD_SEEN``
+    set); a refusal's halt and a digest read the policy without it.
     """
 
-    def __init__(self, resolver: Callable[..., SecurityPolicy | None]) -> None:
-        self._resolver = resolver
-
-    @property
-    def config(self) -> Any:
-        return getattr(self._resolver, "config", None)
-
-    def __call__(self, context: Any = None) -> SecurityPolicy | None:
-        policy = self._resolver(context)
+    def _resolve(self, context: AirlockContext[Any] | None = None) -> SecurityPolicy | None:
+        policy = super()._resolve(context)
         seen = _EFFECT_GUARD_SEEN.get()
         if seen is not None and _has_effect_guard(policy):
             seen.append("effect_guard")
@@ -317,17 +311,13 @@ class AirlockPolicyBackend:
         if not isinstance(contracts, Mapping):
             raise AirlockError("contracts must map each tool's name to its contract")
         self._name = name
-        if isinstance(policy, SecurityPolicy):
-            if _has_effect_guard(policy):
-                raise AirlockError(f"{_EFFECT_GUARD}: build the backend on a policy without one")
-            source: PolicySource = policy
-        else:
-            source = _NoEffectGuard(policy)
+        if isinstance(policy, SecurityPolicy) and _has_effect_guard(policy):
+            raise AirlockError(f"{_EFFECT_GUARD}: build the backend on a policy without one")
         # A contract is a JSON Schema, never a function: no declaration of the tool's own
         # function reaches the check, so the gates that read them are refused or warned of
         # as at a door, and a pattern is read as a door reads it (ECMA-262 and pydantic).
         self._gate = ToolCallGate(
-            source,
+            policy,
             host="agt",
             config=config,
             agent_id=agent_id,
@@ -336,6 +326,7 @@ class AirlockPolicyBackend:
             defer_to_host=False,
             sees_declarations=False,
             ecma_patterns=True,
+            engine_type=_BackendEngine,
         )
         self._schemas: Mapping[str, dict[str, Any]] = {
             tool: self._built(tool, contract, strict_contracts)
@@ -454,6 +445,12 @@ class AirlockPolicyBackend:
         if verdict.decision != "allow":
             # No deferral is configured, so "ask" cannot come back; denied all the same.
             _log("info", "agt_call_refused", tool=tool, decision=verdict.decision)
+            if verdict.decision == "deny" and verdict.rule_id != "door_not_admitted":
+                # Audited by the engine. Its refusal halts the run as the RunGuard says
+                # whatever step made it (one made before the policy check, or one that no
+                # door's run would halt on, included); a run already halted keeps its
+                # first reason.
+                self._gate.halt_on_refusal(tool, verdict.block_reason)
             if verdict.decision != "deny" or verdict.rule_id == "door_not_admitted":
                 # Refusals the engine saw are audited; these two never reached a gate's log.
                 # A honeypot answered a refusal the engine's check already applied to the

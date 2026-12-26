@@ -11,7 +11,8 @@ answered, record the answer as a decision and delete the question here.
   Raised 2026-12-06 by Sattyam Jain.
 - **Should the Agent Governance Toolkit backend take the caller from the toolkit's
   context?** `AirlockPolicyBackend` (1.4.0) ignores the context's `agent_id` and uses its
-  own `agent_id` or the ambient `AirlockContext`, as the in-process adapters do
+  own `agent_id` or the ambient `AirlockContext` (in whose run it decides the call), as the
+  in-process adapters do
   ([why](decisions/2026-12-06-door-identity-never-from-the-request.md)). The toolkit's
   kernels build that context themselves from their `ExecutionContext` (the model does not
   write it), so a policy with `require_agent_id` needs the host to set an `AirlockContext`

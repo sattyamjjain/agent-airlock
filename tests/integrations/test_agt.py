@@ -765,6 +765,111 @@ class TestTheRunAroundTheEvaluation:
             _direct(tmp_path, policy, "other", **honeypot)(x="v")
             assert _direct_says(_direct(tmp_path, policy, "read", **honeypot)(x="v")) == "allow"
 
+    def test_a_backend_agent_decides_only_in_its_own_agents_run(
+        self, toolkit: None, tmp_path: Path
+    ) -> None:
+        """A context naming another agent is not the call's run, as under ``@Airlock``; one
+        naming no agent is."""
+        backend = AirlockPolicyBackend(
+            SecurityPolicy(allowed_tools=["*"]),
+            {"tool": _X},
+            config=AirlockConfig(audit_log_path=tmp_path / "audit.jsonl"),
+            agent_id="svc",
+        )
+        decided = []
+        for agent in ("agent-7", None, "svc"):
+            with AirlockContext(agent_id=agent) as run:
+                run.halt("operator stop")
+                decided.append(_ask(backend))
+        assert decided == ["allow", "run_halted", "run_halted"]
+
+    @pytest.mark.parametrize("mode", ["strip", "block"])
+    def test_a_call_refused_for_changed_arguments_counts_in_the_run(
+        self, toolkit: None, tmp_path: Path, mode: str
+    ) -> None:
+        """The documented limit: the checks admitted the stripped call, so the run counts
+        it before the backend refuses it; under ``BLOCK`` the ghost argument is refused at
+        step 1, before the sequence guard (2.5) or the budget (2.8) counts anything."""
+        from agent_airlock import UnknownArgsMode
+
+        dag = {"__entry__": ["login"], "login": ["transfer"], "transfer": ["login"]}
+        policy = SecurityPolicy(
+            allowed_tools=["*"],
+            sequence_guard=SequenceGuard(mode="declared", dag=dag),
+            amplification_budget=AmplificationBudget(max_calls_per_run=2),
+        )
+        unknown = UnknownArgsMode.BLOCK if mode == "block" else UnknownArgsMode.STRIP_AND_LOG
+        backend = _run_backend(tmp_path, policy, ("login", "transfer"), unknown_args=unknown)
+        with AirlockContext(agent_id="a", session_id="s1"):
+            login = backend.evaluate({"tool_name": "login", "tool_args": {"x": "v", "junk": 1}})
+            transfer = _ask(backend, "transfer")
+            third = _ask(backend, "login")
+        if mode == "strip":
+            assert login.raw_result["rule_id"] == "agt_arguments_changed"
+            assert (transfer, third) == ("allow", "amplification_exceeded")
+        else:
+            assert _says(login) == "ghost_arguments"
+            assert (transfer, third) == ("policy_violation", "allow")
+
+    @pytest.mark.parametrize("step", ["ghost argument", "token audience"])
+    def test_a_refusal_before_the_policy_check_halts_the_run(
+        self, toolkit: None, tmp_path: Path, step: str
+    ) -> None:
+        """A call refused before its policy is resolved (step 1, step 0.6) halts the run as
+        the ``RunGuard`` says, as ``@Airlock`` with the same policy halts it."""
+        from agent_airlock import UnknownArgsMode
+
+        audience = "https://api.example.com"
+        if step == "ghost argument":
+            config: dict[str, Any] = {"unknown_args": UnknownArgsMode.BLOCK}
+            args, metadata = {"x": "v", "junk": 1}, {}
+            later: dict[str, Any] = {}
+        else:
+            config = {"expected_token_audience": audience, "token_audience_mode": "deny"}
+            args, metadata = {"x": "v"}, {"access_token_claims": {"aud": "https://other.test"}}
+            later = {"access_token_claims": {"aud": audience}}
+
+        def run_of(decide: Any, after: Any) -> list[str]:
+            policy = SecurityPolicy(
+                allowed_tools=["*"], run_guard=RunGuard(irreversible_tools=["wipe"])
+            )
+            with AirlockContext(agent_id="a", metadata=dict(metadata)) as run:
+                first = decide(policy, "wipe", args)
+                run.metadata.clear()
+                run.metadata.update(later)
+                return [first, after(policy)]
+
+        def backend(policy: Any, tool: str, arguments: Any) -> str:
+            gate = _run_backend(tmp_path, policy, ("wipe", "tool"), **config)
+            return _says(gate.evaluate({"tool_name": tool, "tool_args": arguments}))
+
+        def backend_after(policy: Any) -> str:
+            gate = _run_backend(tmp_path, policy, ("wipe", "tool"), **config)
+            return _ask(gate)
+
+        def direct(policy: Any, tool: str, arguments: Any) -> str:
+            return _direct_says(_direct(tmp_path, policy, tool, **config)(**arguments))
+
+        def direct_after(policy: Any) -> str:
+            return _direct_says(_direct(tmp_path, policy, "tool", **config)(x="v"))
+
+        refused = "ghost_arguments" if step == "ghost argument" else "token_audience"
+        assert run_of(backend, backend_after) == [refused, "run_halted"]
+        assert run_of(direct, direct_after) == [refused, "run_halted"]
+
+    def test_a_policy_no_check_can_apply_halts_the_run(self, toolkit: None, tmp_path: Path) -> None:
+        """A resolver's policy that sets ``data_flow_policy`` refuses the call as
+        ``policy_indeterminate``, which the default ``RunGuard`` halts on."""
+        from agent_airlock import DataFlowPolicy
+
+        policy = SecurityPolicy(
+            allowed_tools=["*"], data_flow_policy=DataFlowPolicy(), run_guard=RunGuard()
+        )
+        backend = _run_backend(tmp_path, lambda _context: policy)
+        with AirlockContext(agent_id="a") as run:
+            assert _ask(backend) == "policy_indeterminate"
+            assert run._run_state.halted
+
     def test_the_sequence_guard_reads_the_runs_trace(self, toolkit: None, tmp_path: Path) -> None:
         def policy() -> SecurityPolicy:
             dag = {"__entry__": ["Read"], "Read": ["Bash"]}
@@ -809,10 +914,8 @@ class TestTheRunAroundTheEvaluation:
 
 class TestAnEffectGuard:
     """At most once: the backend never runs a tool, so it has no result to store for a
-    repeated call id, and a policy with an ``effect_guard`` is refused. On 1.3.10's engine a
-    check under an explicit call id still commits its stand-in result under that id in the
-    policy's store, so admitting it would make the host's own guarded tool answer a replay
-    with the stand-in."""
+    repeated call id, and a policy with an ``effect_guard`` is refused before step 6.5,
+    leaving the host's own guarded tool on the same policy to run once per call id."""
 
     @staticmethod
     def _policy(**fields: Any) -> SecurityPolicy:
@@ -843,9 +946,33 @@ class TestAnEffectGuard:
         assert stored == {}
         assert (first, again, ran) == ("ran", "ran", ["v"])
 
+    def test_one_set_after_the_build_is_refused(self, toolkit: None, tmp_path: Path) -> None:
+        """The check at build reads the policy as it was; each call's policy is read again,
+        a policy given as is included."""
+        from agent_airlock import Airlock
+        from agent_airlock.effect_guard import EffectGuard
+
+        policy = SecurityPolicy(allowed_tools=["*"])
+        backend = _run_backend(tmp_path, policy)
+        policy.effect_guard = EffectGuard()
+        ran: list[str] = []
+
+        @Airlock(policy=policy, config=AirlockConfig(audit_log_path=tmp_path / "d.jsonl"))
+        def tool(x: str) -> str:
+            ran.append(x)
+            return "ran"
+
+        with AirlockContext(agent_id="a", session_id="s1", metadata={"tool_call_id": "c-1"}):
+            decision = backend.evaluate({"tool_name": "tool", "tool_args": {"x": "v"}})
+            stored = dict(policy.effect_guard.store._records)  # type: ignore[attr-defined]
+            first = tool(x="v")
+        assert decision.raw_result["rule_id"] == "agt_effect_guard"
+        assert stored == {}
+        assert (first, ran) == ("ran", ["v"])
+
     def test_its_refusal_halts_the_run(self, toolkit: None, tmp_path: Path) -> None:
-        """Until this pass the resolver wrapper also raised when the engine asked it whether
-        the refusal halts the run, so the policy's ``RunGuard`` was never read."""
+        """The effect-guard check raises only inside the backend's check, so the refusal's
+        halt reads the policy's ``RunGuard``."""
         policy = self._policy(run_guard=RunGuard(irreversible_tools=["tool"]))
         backend = _run_backend(tmp_path, lambda _context: policy)
         with AirlockContext(agent_id="a") as run:
@@ -854,6 +981,62 @@ class TestAnEffectGuard:
             assert run._run_state.halted
             plain = SecurityPolicy(allowed_tools=["*"])
             assert _direct_says(_direct(tmp_path, plain, "other")(x="v")) == "run_halted"
+
+
+class TestAPolicyFile:
+    """A ``PolicyFile`` is the engine's own source, read one load per check: its policy and
+    its ``[airlock]`` table come from the same load however often the file changes."""
+
+    @staticmethod
+    def _file(tmp_path: Path, allowed: str, audience: bool) -> str:
+        table = (
+            'expected_token_audience = "https://api.example.com"\ntoken_audience_mode = "deny"\n'
+            if audience
+            else ""
+        )
+        return (
+            f"schema_version = 1\nallowed_tools = [{allowed!r}]\n\n[airlock]\n"
+            f'audit_log_path = "{tmp_path / "audit.jsonl"}"\n{table}'
+        )
+
+    def test_the_engine_reads_the_file_itself(self, toolkit: None, tmp_path: Path) -> None:
+        from agent_airlock import PolicyFile
+        from agent_airlock.doors.engine import _reads_one_load
+
+        path = tmp_path / "policy.toml"
+        path.write_text(self._file(tmp_path, "tool", audience=False))
+        policy_file = PolicyFile(path, check_interval=0)
+        backend = AirlockPolicyBackend(policy_file, {"tool": _X})
+        assert backend._gate.engine._source is policy_file
+        assert _reads_one_load(backend._gate.engine._source)
+
+    def test_a_reload_during_a_check_mixes_no_two_loads(
+        self, toolkit: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Load A admits the tool and requires a token audience; load B drops the audience
+        and admits another tool. Neither admits the call; A's policy under B's table would."""
+        import os
+
+        from agent_airlock import PolicyFile
+
+        path = tmp_path / "policy.toml"
+        path.write_text(self._file(tmp_path, "tool", audience=True))
+        policy_file = PolicyFile(path, check_interval=0)
+        backend = AirlockPolicyBackend(policy_file, {"tool": _X, "other": _X})
+        engine = backend._gate.engine
+        asked = engine._ask
+
+        def ask_then_reload(call: Any) -> Any:
+            answer = asked(call)
+            path.write_text(self._file(tmp_path, "other", audience=False))
+            os.utime(path, (0, 0))  # settled
+            assert policy_file.reload()
+            return answer
+
+        monkeypatch.setattr(engine, "_ask", ask_then_reload)
+        with AirlockContext(agent_id="a", session_id="s1"):
+            decision = backend.evaluate({"tool_name": "tool", "tool_args": {"x": "v"}})
+        assert decision.allowed is False
 
 
 class TestWhatOnlyAFunctionDeclares:
