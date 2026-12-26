@@ -740,21 +740,38 @@ class AuditLogger:
         0.10.20 only the parameter name was checked, and ``send_email(to=...)`` wrote the
         address as given into a log that lands in the working directory by default.
         """
+        return AuditLogger._preview_args(args)[0]
+
+    @staticmethod
+    def _preview_args(args: dict[str, Any]) -> tuple[dict[str, str], tuple[str, ...]]:
+        """:meth:`_redact_args`'s previews, and the names of those not shown whole (1.4.0).
+
+        A value replaced because of its parameter's name, or cut to length, is not shown
+        whole; one the sanitizer masked is (the mask is the point). An approval request
+        passes these names on (``OversightRequest.args_preview_partial``), so the person
+        deciding knows which arguments the preview does not show them. The previews are
+        the ones :meth:`_redact_args` has always written.
+        """
         result: dict[str, str] = {}
+        partial: list[str] = []
         for key, value in args.items():
             # Check if parameter name suggests sensitive data
             key_lower = key.lower()
             if any(sensitive in key_lower for sensitive in AUDIT_REDACT_PARAMS):
-                preview = "[REDACTED]"
+                preview, whole = "[REDACTED]", False
             elif isinstance(value, str) and len(value) > 100:
                 # Truncate long string arguments
-                preview = _masked(value)[:100] + "..."
+                masked = _masked(value)
+                preview, whole = masked[:100] + "...", len(masked) <= 100
             else:
                 # Convert to string representation
-                preview = _masked(_safe_repr(value))[:200]
-            result[_unique_key(result, masked_name(str(key)))] = preview
-
-        return result
+                shown = _masked(_safe_repr(value))
+                preview, whole = shown[:200], len(shown) <= 200
+            name = _unique_key(result, masked_name(str(key)))
+            result[name] = preview
+            if not whole:
+                partial.append(name)
+        return result, tuple(partial)
 
     @staticmethod
     def _preview_result(result: Any, blocked: bool) -> str:

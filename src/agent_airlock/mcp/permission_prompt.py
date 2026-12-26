@@ -54,7 +54,7 @@ import inspect
 import json
 import os
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
 
 from .._log import structlog
@@ -62,7 +62,7 @@ from ..approvals import args_digest
 from ..audit import AuditLogger
 from ..kill_switch.registry import get as _kill_switch_get
 from ..kill_switch.registry import is_frozen as _kill_switch_frozen
-from ..oversight import OversightRequest, OversightResponse, OversightVerdict
+from ..oversight import OversightRequest, OversightResponse, OversightVerdict, _expires_at
 from ..policy import AgentIdentity, PolicyEscalation, PolicyViolation, SecurityPolicy
 from ..self_heal import handle_escalation, handle_policy_violation, refusal_text
 
@@ -274,6 +274,7 @@ async def _escalate(
         return refused("indeterminate", detail), "escalation_unbindable"
     now = datetime.now(UTC)
     timeout = float(policy.escalation_timeout_seconds)
+    preview, partial = AuditLogger._preview_args(tool_input)
     request = OversightRequest(
         request_id=str(uuid.uuid4()),
         tool_name=tool,
@@ -286,10 +287,11 @@ async def _escalate(
         timeout_seconds=timeout,
         requested_at=now.isoformat(),
         args_digest=digest,
-        args_preview=AuditLogger._redact_args(tool_input),
+        args_preview=preview,
         agent_id=agent.agent_id if agent is not None else None,
         policy_digest=policy._compute_policy_digest(),
-        expires_at=(now + timedelta(seconds=timeout)).isoformat(),
+        expires_at=_expires_at(now, timeout),
+        args_preview_partial=partial,
     )
     try:
         answer = await _ask(policy.approver, request)
