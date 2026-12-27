@@ -253,6 +253,7 @@ nav:
     - Cross-tool block rate: benchmarks/blockrate.md
     - Per-call overhead: benchmarks/overhead.md
     - Benign-call cost: benchmarks/benign-cost.md
+    - Layer ablation: benchmarks/layer-ablation.md
     - Guard-suite corpus: benchmarks/full-corpus.md
     - Multi-harness prompt injection: benchmarks/injection-multi-harness.md
     - Native MCP gateway head-to-head: benchmarks/vs-native-mcp-gateway.md

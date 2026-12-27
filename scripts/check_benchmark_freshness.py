@@ -107,6 +107,10 @@ DOCS_ONLY_BENCHMARKS: dict[str, tuple[str, str]] = {
         "python -m benchmarks.benign_cost --agentdyn PATH --write  "
         "(free; about a minute; needs [bench] and an AgentDyn checkout)",
     ),
+    "layer ablation": (
+        "Layer ablation",
+        "python -m benchmarks.layer_ablation --write  (free; seconds)",
+    ),
     "vs. agent governance toolkit": (
         "vs. Agent Governance Toolkit",
         "python -m benchmarks.vs_agt run/render --write  (free; needs the pinned toolkit"
