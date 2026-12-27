@@ -7799,6 +7799,10 @@ after the call returns, so its call is recorded <code>unknown</code>.</p>
 <td>returns the stored value without running, audited with <code>effect: "replayed"</code></td>
 </tr>
 <tr>
+<td><code>committed</code>, an argument holds an object whose value cannot be read, or an attribute the key does not count</td>
+<td>refused, saying the call already ran: nothing shows the stored value is this call's</td>
+</tr>
+<tr>
 <td><code>pending</code> or <code>unknown</code>, tool not reversible</td>
 <td>refused as <code>effect_status_unknown</code>: do not retry, ask the backend about the idempotency key</td>
 </tr>
@@ -7812,6 +7816,19 @@ after the call returns, so its call is recorded <code>unknown</code>.</p>
 </tr>
 </tbody>
 </table>
+<p>A framework adapter that checks a call before the framework runs it (Strands, Microsoft
+Agent Framework, Semantic Kernel, Haystack) keeps its own record of the check, apart from
+the tool's. An <code>@Airlock</code> tool on the same policy runs once after it, under the function
+name the adapter's check saw; another tool under that <code>tool_call_id</code> is refused. The
+arguments are not compared with the checked ones, since a framework fills in defaults and
+builds types between the two: the tool's own policy judges the arguments it gets. A plain
+function that calls an <code>@Airlock</code> tool of another name hides that name from the check:
+decorate it with <code>functools.wraps</code>, or register the tool itself. A second check by an
+adapter under the same <code>tool_call_id</code> is refused, and so is a later one by a door
+(<code>airlock serve</code>, a hook) sharing the store. A door can come first: an adapter still admits
+a call that a door admitted. A check runs no tool, so what it recorded is never returned as
+a tool's result, and a <code>tool_call_id</code> spelled like the key of a check's record
+(<code>gate:in-process:...</code>) is refused.</p>
 <p>Every gate runs again on a replay, the policy and an escalation included: a policy that
 now denies the tool refuses the replay, and the first attempt's approval is never reused.</p>
 <h2 id="reversibility">Reversibility<a class="headerlink" href="#reversibility" title="Permanent link">&para;</a></h2>
@@ -7824,6 +7841,23 @@ from the capability a tool needs: a refusal from either stands.</p>
 name and its canonical arguments (<code>agent_airlock.effect_guard.idempotency_key</code>). It is the
 same for the same business input whatever the <code>tool_call_id</code>, so a tool can send it to its
 backend, which can then refuse a duplicate the guard never saw.</p>
+<p>An object whose value cannot be read (a database session passed as an argument) counts in
+the key by its type alone. Two calls that differ only inside such an object carry the same
+key, so pass what tells them apart as an argument of its own, or take the object from the
+call's context or a closure instead. The same goes for an attribute the key does not count
+(one a dataclass sets in <code>__post_init__</code>; <a href="../bound-approvals/">which ones</a>).</p>
+<p>Since 1.3.14 URLs, secrets, email addresses, durations, IP addresses, time zones, patterns,
+fractions, ranges, deques and numpy scalars count by value, so a call holding one has
+another key than under an earlier release. A <code>SQLiteEffectStore</code> file from an earlier
+release still answers for such a call: a <code>pending</code> or <code>unknown</code> record as in the table, with
+the key the earlier attempt used, and a <code>committed</code> one by refusing, since that release did
+not record the value. An adapter's check of a call has a record of its own since 1.3.14,
+which a process on an earlier release does not read: upgrade every process that shares the
+file together. That record's key is <code>gate:in-process:</code> and the <code>tool_call_id</code>, 16 characters
+longer than the bare id the earlier release used. A check an earlier release stored under the
+bare id is still found, and refuses a second check and the tool's run, as before. A store of
+your own is now asked for the longer key on every guarded call: give it a <code>get</code>, and a key
+column wide enough, or calls are refused as unreadable.</p>
 <h2 id="options">Options<a class="headerlink" href="#options" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -7837,7 +7871,7 @@ backend, which can then refuse a duplicate the guard never saw.</p>
 <tr>
 <td><code>store</code></td>
 <td><code>InMemoryEffectStore()</code></td>
-<td>Where statuses live. The default holds one process's; pass a shared <code>EffectStore</code> to cover replicas</td>
+<td>Where statuses live. The default holds one process's; pass a shared <code>EffectStore</code> to cover replicas. One of your own needs <code>begin</code>, <code>finish</code> and <code>release</code>. Give it <code>get(tool_call_id)</code> too if you can: it returns the held <code>EffectRecord</code>, or <code>None</code>. Without it, or when it raises or returns anything else, an id is looked up by claiming it (<code>begin</code>) and giving it back (<code>release</code>). A store that can answer neither way refuses the call, and one whose <code>release</code> raises keeps a pending <code>airlock look-up</code> record under that id</td>
 </tr>
 <tr>
 <td><code>require_tool_call_id</code></td>

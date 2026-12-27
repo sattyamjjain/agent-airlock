@@ -1501,6 +1501,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Guards written before the protocol">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-new-tool-under-sequenceguardmodebaseline" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A new tool under SequenceGuard(mode="baseline")
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -7668,6 +7685,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Guards written before the protocol">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-new-tool-under-sequenceguardmodebaseline" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A new tool under SequenceGuard(mode="baseline")
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -7844,6 +7878,23 @@ your own with <code>register_guard_adapter(GuardClass, adapter)</code>.</p>
 where it plugs in instead: <code>ToolOutputTrustGuard</code> goes to
 <code>AirlockConfig(output_trust_guard=...)</code>, <code>SequenceGuard</code> to
 <code>SecurityPolicy(sequence_guard=...)</code>, and so on.</p>
+<h3 id="a-new-tool-under-sequenceguardmodebaseline">A new tool under <code>SequenceGuard(mode="baseline")</code><a class="headerlink" href="#a-new-tool-under-sequenceguardmodebaseline" title="Permanent link">&para;</a></h3>
+<p>A baseline flags a step (this tool after that one) seen in fewer than
+<code>low_probability_threshold</code> of the calls that followed that tool, once
+<code>min_baseline_samples</code> of them were seen. Since 1.3.14 it does not learn a step it refused, so
+under <code>action="block"</code> a tool you add later stays refused after such a tool, however often the
+agent calls it and after a restart too. Teach the baseline in one of these ways:</p>
+<ul>
+<li>Run the same <code>baseline_path</code> with <code>action="warn"</code>, or the policy with
+  <code>enforcement="shadow"</code>, until the step is common enough. Both let the call run and learn it.</li>
+<li>Stop the process and edit the JSON file, <code>{session key: {previous tool: {tool: count}}}</code>
+  (the previous tool of a first call is <code>__none__</code>). Add a count for the new tool, or delete
+  the previous tool's row, which lets every tool follow it until the samples are in again.</li>
+<li>Start with a new <code>baseline_path</code>: the same, for every row.</li>
+</ul>
+<p><code>reset()</code> is none of them: it forgets each session's last step, not the baseline. A running
+guard keeps the file in memory, so an edit counts from the next start. To name the permitted
+steps yourself, use <code>mode="declared"</code>.</p>
 <h2 id="presets">Presets<a class="headerlink" href="#presets" title="Permanent link">&para;</a></h2>
 <p>Nineteen presets return a <code>PresetBundle</code> whose <code>attach(policy)</code> binds their guards for you;
 <a href="../../presets/attach/">Attaching presets</a> lists every preset and where it plugs in. A

@@ -1812,6 +1812,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#after-an-upgrade-to-1314" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        After an upgrade to 1.3.14
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-this-does-not-do" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7660,6 +7671,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#after-an-upgrade-to-1314" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        After an upgrade to 1.3.14
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-this-does-not-do" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7707,7 +7729,7 @@ an <code>authorize_once</code> grant admitted the next call of its tool whatever
 <tbody>
 <tr>
 <td><code>args_digest</code></td>
-<td>sha256 of the call's bound arguments in canonical JSON (<code>agent_airlock.approvals.args_digest</code>)</td>
+<td>sha256 of the call's bound arguments in canonical JSON (<code>agent_airlock.approvals.args_digest</code>), or since 1.3.14 <code>binding_digest</code>, which covers attributes that one leaves out</td>
 </tr>
 <tr>
 <td><code>args_preview</code></td>
@@ -7742,23 +7764,92 @@ an <code>authorize_once</code> grant admitted the next call of its tool whatever
 </code></pre></div>
 <p>A response that echoes another digest is refused as <code>policy_indeterminate</code>. A response
 with no <code>args_digest</code> is read as before.</p>
-<p>Two more refusals close the gap between the decision and the call:</p>
+<p>More refusals cover the time between the decision and the call:</p>
 <ul>
 <li>If the call's arguments change while the approver decides (a shared dict another task
   edits), the call is refused as <code>policy_indeterminate</code>: the digest is worked out again
   just before the tool runs.</li>
+<li>The same check runs for a call that a ledger approval, a standing grant or a one-shot
+  grant that names its arguments admitted. One nothing was matched on that waited for its
+  batch (<code>DataFlowPolicy(serialize_batch=True)</code>) is compared by its JSON alone. What the host fills is not compared: a
+  method's own object may change while the call waits, since a sibling call of the same
+  batch may move it.</li>
 <li>If the arguments cannot be read (nested deeper than 32 levels, or containing
   themselves), the call is refused as <code>policy_indeterminate</code> without asking anyone,
   since no approval can be bound to them.</li>
+<li>If an argument holds an object whose value the digest cannot read (a database session, a
+  numpy array, a dataframe, a class of your own that is no pydantic model or dataclass),
+  the call is refused the same
+  way since 1.3.14. The digest marks such a value by its type alone, so an approval of one
+  would admit another. URLs, secrets, email addresses, durations, IP addresses, dates,
+  time zones, decimals, fractions, UUIDs, paths, patterns, ranges, enums and numpy scalars
+  (<code>longdouble</code> apart) are read by value, a secret by its hash. The type counts too:
+  <code>np.int64(1)</code>, <code>1</code> and <code>True</code> are three values. A numpy scalar that is also a Python
+  <code>float</code>, <code>str</code>, <code>bytes</code> or <code>complex</code> (<code>np.float64</code>) reads as that. The refusal names the
+  argument: take the object from the run's context or a closure instead, or accept plain
+  values and build it in the tool.</li>
+<li>Also refused, since the digest reads none of them by value: a <code>pydantic.v1</code> model, an
+  <code>attrs</code> class, an ORM object or result row (SQLAlchemy, one mapped as a dataclass included),
+  <code>UserString</code>, <code>UserList</code>, <code>SimpleNamespace</code>, <code>array.array</code>, a dict's <code>keys()</code> or
+  <code>values()</code>, an iterator or a generator, an exception, a class or a function as a value, and
+  a duration that is a <code>timedelta</code> subclass (<code>pandas.Timedelta</code>, <code>pendulum.Duration</code>). Pass
+  its plain form: <code>model.dict()</code>, <code>attrs.asdict(...)</code>, the row's columns or id, <code>str(...)</code>,
+  <code>list(...)</code>, the duration's seconds. A pydantic 2 model, a dataclass, <code>UserDict</code>,
+  <code>pandas.Timestamp</code> and a pendulum date or time are read.</li>
+<li>A value may hold more than the digest writes of it: an attribute a dataclass sets in
+  <code>__post_init__</code>, one set on an instance of your own <code>Decimal</code>, <code>str</code> or <code>list</code> subclass, a
+  private attribute of a model that no longer holds its default. The tool can read those, so
+  since 1.3.14 the approval binds to them too, and the approver sees each by where it stands
+  (<code>line.total</code>) in <code>args_preview</code>, masked and shortened as an argument is. The first 50 are
+  shown and the rest counted by name under <code>and N more</code>; the digest covers all of them. An
+  argument whose own name reads so (a <code>**kwargs</code> key <code>line.total</code>) is shown as
+  <code>'line.total' (argument)</code>. A value it cannot
+  read there (a connection), or one that contains itself, refuses the call as above. So do
+  the extra keys of a pydantic dataclass that takes them (<code>extra="allow"</code>), and of a
+  standard-library dataclass inside a model or dataclass that does: declare the keys as
+  fields, or take a <code>dict</code>.</li>
+<li>The value a <code>cached_property</code> keeps counts on a dataclass that names no configuration of
+  its own, since a key of the JSON can stand under its name where the tool's schema allows
+  undeclared keys. The approver sees it, and a call whose property was read is asked about
+  again if the approval was recorded before. Reading one for the first time while the call
+  waits is no change; a value that was there and differs is. On a model, and on a class that
+  refuses or ignores undeclared keys itself, it does not count.</li>
+<li>An attribute of your own that caches a value does count: one set while the approver decides
+  reads as a change, so set it in <code>__post_init__</code>.</li>
+<li>A method's own object is told by its parameter: the first one, named <code>self</code> or <code>cls</code>, of a
+  function defined in a class body. Under another name, or on a function put on the class
+  afterwards, it is an ordinary argument, and an object there that cannot be read refuses the
+  approval. Name it <code>self</code>, or register the bound method (<code>toolkit.pay</code>).</li>
+<li>What the host or its framework fills stops no approval: a method's own <code>self</code>, a run
+  context the framework injects (a parameter annotated with the framework's own class, such
+  as FastMCP's <code>Context</code>), the parameter LangChain passes its <code>RunnableConfig</code> as
+  (annotated with that class; under <code>RunnableConfig | None</code> LangChain leaves it to the
+  model), and an object FastMCP resolved from <code>Depends(...)</code> for this call. If a dependency
+  reads an argument that the tool itself does not take (<code>CallArgument</code>), the call is
+  refused: the approver would not see what picked the object.</li>
+<li>The <code>AirlockContext</code> a run wrapper carries (a dataclass, model or named tuple passed as the
+  tool's first positional argument) stops no approval either, though the grants and the halt
+  latch it keeps for the run cannot be read. The approval binds to its ids, roles and metadata
+  and to the wrapper's other fields, so a change to any of them while the approver decides is
+  refused. Another object there that cannot be read, a second <code>AirlockContext</code> included,
+  refuses the approval.</li>
+<li>Strands' <code>ToolContext</code> and Google ADK's <code>ToolContext</code> (its <code>Context</code>) count as filled by
+  the framework in a parameter annotated <code>Any</code>, or not at all, as well. Each is made for one
+  call, and pydantic builds neither from JSON there. Annotate it so when <code>@Airlock</code> guards
+  the function itself, since pydantic has no schema for either class. Another object there
+  refuses the approval: for a Strands tool that takes <code>agent</code>, guard the agent with
+  <code>AirlockStrandsHooks</code> instead, which checks the model's arguments alone.</li>
 </ul>
 <p><code>@requires_human_oversight</code> fills the same fields, and raises <code>ValueError</code> on a decision
-about other arguments or arguments changed after the approval was asked.</p>
+about other arguments or arguments changed after the approval was asked. Since 1.3.14
+it also raises, without asking, when no approval can be bound to the arguments. It reads a
+run wrapper passed first as <code>@Airlock</code> does.</p>
 <h2 id="one-shot-grants">One-shot grants<a class="headerlink" href="#one-shot-grants" title="Permanent link">&para;</a></h2>
 <p><code>AirlockContext.authorize_once</code>, which re-opens the reauthorization guard and a tripped
 action-contradiction gate, can name the call it admits and a time to live:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.approvals</span><span class="w"> </span><span class="kn">import</span> <span class="n">args_digest</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.approvals</span><span class="w"> </span><span class="kn">import</span> <span class="n">binding_digest</span>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="n">run</span><span class="o">.</span><span class="n">authorize_once</span><span class="p">(</span><span class="s2">"pay"</span><span class="p">,</span> <span class="n">args_digest</span><span class="o">=</span><span class="n">args_digest</span><span class="p">({</span><span class="s2">"to"</span><span class="p">:</span> <span class="s2">"bob"</span><span class="p">,</span> <span class="s2">"amount"</span><span class="p">:</span> <span class="mi">10</span><span class="p">}))</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="n">run</span><span class="o">.</span><span class="n">authorize_once</span><span class="p">(</span><span class="s2">"pay"</span><span class="p">,</span> <span class="n">args_digest</span><span class="o">=</span><span class="n">binding_digest</span><span class="p">({</span><span class="s2">"to"</span><span class="p">:</span> <span class="s2">"bob"</span><span class="p">,</span> <span class="s2">"amount"</span><span class="p">:</span> <span class="mi">10</span><span class="p">}))</span>
 <a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="n">run</span><span class="o">.</span><span class="n">authorize_once</span><span class="p">(</span><span class="s2">"pay"</span><span class="p">,</span> <span class="n">ttl_seconds</span><span class="o">=</span><span class="mi">60</span><span class="p">)</span>
 </code></pre></div>
 <p>A bound grant admits only a call whose arguments hash to it, positional or keyword. A
@@ -7772,17 +7863,18 @@ example by a human approving in a dashboard, and lets exactly one call spend eac
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">time</span>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">SecurityPolicy</span>
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.approvals</span><span class="w"> </span><span class="kn">import</span> <span class="n">SQLiteApprovalLedger</span><span class="p">,</span> <span class="n">args_digest</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.approvals</span><span class="w"> </span><span class="kn">import</span> <span class="n">SQLiteApprovalLedger</span><span class="p">,</span> <span class="n">binding_digest</span>
 <a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>
 <a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="n">ledger</span> <span class="o">=</span> <span class="n">SQLiteApprovalLedger</span><span class="p">(</span><span class="s2">"approvals.db"</span><span class="p">)</span>
-<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="n">ledger</span><span class="o">.</span><span class="n">grant</span><span class="p">(</span><span class="s2">"pay"</span><span class="p">,</span> <span class="n">args_digest</span><span class="p">({</span><span class="s2">"to"</span><span class="p">:</span> <span class="s2">"bob"</span><span class="p">,</span> <span class="s2">"amount"</span><span class="p">:</span> <span class="mi">10</span><span class="p">}),</span> <span class="n">expires_at</span><span class="o">=</span><span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span> <span class="o">+</span> <span class="mi">300</span><span class="p">)</span>
-<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>
-<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="n">policy</span> <span class="o">=</span> <span class="n">SecurityPolicy</span><span class="p">(</span>
-<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a>    <span class="n">allowed_tools</span><span class="o">=</span><span class="p">[</span><span class="s2">"*"</span><span class="p">],</span>
-<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>    <span class="n">escalate_tools</span><span class="o">=</span><span class="p">{</span><span class="s2">"pay"</span><span class="p">:</span> <span class="s2">"moves money"</span><span class="p">},</span>
-<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a>    <span class="n">approver</span><span class="o">=</span><span class="n">approver</span><span class="p">,</span>
-<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a>    <span class="n">approval_ledger</span><span class="o">=</span><span class="n">ledger</span><span class="p">,</span>
-<a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a><span class="p">)</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="n">digest</span> <span class="o">=</span> <span class="n">binding_digest</span><span class="p">({</span><span class="s2">"to"</span><span class="p">:</span> <span class="s2">"bob"</span><span class="p">,</span> <span class="s2">"amount"</span><span class="p">:</span> <span class="mi">10</span><span class="p">})</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="n">ledger</span><span class="o">.</span><span class="n">grant</span><span class="p">(</span><span class="s2">"pay"</span><span class="p">,</span> <span class="n">digest</span><span class="p">,</span> <span class="n">expires_at</span><span class="o">=</span><span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span> <span class="o">+</span> <span class="mi">300</span><span class="p">)</span>
+<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>
+<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="n">policy</span> <span class="o">=</span> <span class="n">SecurityPolicy</span><span class="p">(</span>
+<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>    <span class="n">allowed_tools</span><span class="o">=</span><span class="p">[</span><span class="s2">"*"</span><span class="p">],</span>
+<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a>    <span class="n">escalate_tools</span><span class="o">=</span><span class="p">{</span><span class="s2">"pay"</span><span class="p">:</span> <span class="s2">"moves money"</span><span class="p">},</span>
+<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a>    <span class="n">approver</span><span class="o">=</span><span class="n">approver</span><span class="p">,</span>
+<a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a>    <span class="n">approval_ledger</span><span class="o">=</span><span class="n">ledger</span><span class="p">,</span>
+<a id="__codelineno-2-15" name="__codelineno-2-15" href="#__codelineno-2-15"></a><span class="p">)</span>
 </code></pre></div>
 <p>An escalated call claims a matching approval before asking the approver. The claim is
 atomic: <code>SQLiteApprovalLedger</code> runs it in a <code>BEGIN IMMEDIATE</code> transaction, so replicas
@@ -7792,6 +7884,18 @@ several accounts share yourself, with the mode and group you want; Airlock keeps
 existing file's mode. <code>InMemoryApprovalLedger</code> does the same
 within one process. An approval is expired at <code>now &gt;= expires_at</code>, and a ledger that
 raises claims nothing, so the approver is asked.</p>
+<p>Record <code>binding_digest(arguments)</code> or the <code>args_digest</code> of the request the person answered.
+<code>args_digest(arguments)</code> is the same for plain values, but leaves out the attributes named
+above, so an approval recorded under it admits no call that holds one. An attribute that
+differs each time the object is built (a time stamp, a fresh id, a cached <code>hash()</code> of a
+string in another process) matches no approval recorded for an earlier object: pass it as a
+field the caller fills, or make it in the tool.</p>
+<p>PydanticAI's deferred calls (<code>defer_escalations=True</code>) name such attributes under
+<code>metadata["airlock"]["state"]</code>, beside the call's JSON, for information: a resumed call is
+built again from its JSON, so an attribute that depends on more than the JSON may differ from
+the one shown, and the approval binds to the resumed call's. An OpenAI Agents interruption shows
+the call's JSON alone: <code>shown_state(arguments)</code> in <code>agent_airlock.approvals</code> lists them for
+arguments you build yourself.</p>
 <p><a href="https://github.com/sattyamjjain/agent-airlock/blob/main/examples/hr_dismissal_escalation.py"><code>examples/hr_dismissal_escalation.py</code></a>
 uses a ledger so that an HR agent's dismissal and warning calls run only after a person
 approves that exact call, once. Its policy gives the European Commission's Quality Jobs Act
@@ -7813,6 +7917,8 @@ proposal as the reason, an EU proposal that is not yet law
 <ul>
 <li>The tool name is exact (a glob is refused) and at least one target argument is named.
   Values compare as the digest encodes them, so <code>1</code> is not <code>True</code> or <code>1.0</code>.</li>
+<li>A value the digest cannot read (a database session, an array) raises <code>ValueError</code> when
+  the grant is built. Name the target by a plain value, such as the account's id.</li>
 <li>Only host code makes one. An approver's <code>GRANT</code> or an <code>authorize_once</code> never turns into
   a standing grant.</li>
 <li>The call's audit record names the grant (<code>standing_grant</code>).</li>
@@ -7821,13 +7927,28 @@ proposal as the reason, an EU proposal that is not yet law
   A revocation only narrows the policy, so it does not, and <code>freeze()</code> keeps it.</li>
 <li>A denied tool stays denied: escalation, and so a standing grant, is checked last.</li>
 </ul>
+<h2 id="after-an-upgrade-to-1314">After an upgrade to 1.3.14<a class="headerlink" href="#after-an-upgrade-to-1314" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Approvals of plain JSON arguments, dates, decimals, UUIDs, paths and enums still match.</li>
+<li>An approval recorded under an earlier release for a call holding a URL, a secret, an email
+  address, a duration, an IP address, a time zone, a pattern, a fraction, a range, a deque or
+  a numpy scalar no longer matches the call: record it again. A standing grant with such a
+  target gets another default <code>grant_id</code>, so revoke it by the new one.</li>
+<li>An approval of a call whose argument holds an attribute <code>args_digest</code> leaves out matches
+  only when it was recorded with <code>binding_digest</code>. The call is asked about again otherwise.</li>
+<li>An approver that works the digest out itself and answers with <code>args_digest(arguments)</code> is
+  refused for such a call, as an answer about other arguments. Echo <code>request.args_digest</code>,
+  or compute <code>binding_digest(arguments)</code>.</li>
+</ul>
 <h2 id="what-this-does-not-do">What this does not do<a class="headerlink" href="#what-this-does-not-do" title="Permanent link">&para;</a></h2>
 <ul>
 <li>A ledger approval binds to the tool and the digest, not to an agent: any agent making
   that exact call can claim it.</li>
 <li>There is no reviewer step that auto-approves below a threshold.</li>
-<li>The digest reads a host object that model JSON cannot build (a framework's injected
-  context) as its type alone, so two such objects of one type share a digest.</li>
+<li>The digest reads what the host fills (a method's <code>self</code>, a framework's context) as its
+  type alone, so two such objects of one type share a digest.</li>
+<li>It does not tell a model field that was left out from one sent as null when null is the
+  field's default: both count as the same value.</li>
 </ul>
 
 

@@ -7911,6 +7911,9 @@ rejected by Pydantic).</p>
 <p>A response echoing an <code>args_digest</code> other than the request's raises <code>ValueError</code>, and
 so does a <code>GRANT</code> for a call whose arguments changed after the request was built. See
 <a href="../../guide/bound-approvals/">Approvals bound to the call</a>.</p>
+<p>Since 1.3.14 a call whose arguments cannot be digested (nested too deep, containing
+themselves, holding a number too long to write or an object whose value cannot be read)
+raises <code>ValueError</code> before the approver is asked, since no approval could be bound to it.</p>
 <h2 id="testing-helper">Testing helper<a class="headerlink" href="#testing-helper" title="Permanent link">&para;</a></h2>
 <p><code>InProcessRecordedApprover</code> returns pre-set verdicts per tool name;
 unrecorded tools default to <code>TIMEOUT</code> so tests fail loudly:</p>

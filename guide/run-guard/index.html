@@ -7749,14 +7749,42 @@ around the calls. <code>_share_run_state</code> hands it to every call of the ru
 <p>A call under a <code>RunGuard</code> that belongs to no run is refused as <code>run_guard_outside_run</code>,
 since the guard keeps its state on the run. A thread started without the caller's context
 (a bare <code>threading.Thread</code>) is outside the run; <code>asyncio.to_thread</code> and a run wrapper
-carry it.</p>
+carry it. A tool called with no run gives the calls made inside it a run that lasts only
+for that one call.</p>
 <h2 id="hard-stops">Hard stops<a class="headerlink" href="#hard-stops" title="Permanent link">&para;</a></h2>
 <p>A refusal halts the run when:</p>
 <ul>
 <li>its block reason is in <code>halt_on</code>, which is <code>kill_switch</code> and <code>policy_indeterminate</code> by
   default: a fleet freeze, and an approval answer nobody could read as consent or refusal;</li>
-<li>or the refused call's tool matches one of <code>irreversible_tools</code>, whatever the reason.</li>
+<li>or the refused call's tool matches one of <code>irreversible_tools</code>, whatever the reason, with
+  one exception: arguments that fail the tool's strict validation. The model can correct
+  those and call again, so they halt the run only when <code>halt_on</code> names <code>validation_error</code>.</li>
 </ul>
+<p>A call refused because its arguments changed while it waited (rule <code>arguments_changed</code>) halts
+nothing, whatever <code>halt_on</code> and <code>irreversible_tools</code> say: another task changed them, and the
+call can be sent again.</p>
+<p>A door or a framework adapter also refuses some arguments itself, before the tool. For an
+irreversible tool each of these halts the run without <code>validation_error</code> in <code>halt_on</code>; for
+any other tool it has to be listed:</p>
+<ul>
+<li>the arguments could be read two ways (a number that parsers disagree on);</li>
+<li>the tool's input schema cannot be built or enforced;</li>
+<li>a property the schema does not allow, or one that does not fit what it says of extras;</li>
+<li>a limit in the schema's <code>x-airlock</code> block, such as a URL host that is not allowed;</li>
+<li>arguments that are not among the whole objects a root <code>enum</code> or <code>const</code> lists;</li>
+<li>AuthZEN and ACS: arguments the tool's pinned shape does not cover;</li>
+<li>a hook: an argument the door fills in itself;</li>
+<li>LiteLLM: a call whose every argument would be stripped;</li>
+<li>Agno: arguments the framework would not run as they were admitted.</li>
+</ul>
+<p>Refusals made before the policy step count too: a ghost argument, a token meant for another
+server, a startup hook, the kill switch. Under <code>@Airlock</code> they need a policy given as is: a
+<code>PolicyFile</code> or another resolver has not been asked yet when they are made, so they halt
+nothing there.</p>
+<p>Two refusals halt nothing through a door (<code>airlock serve</code>, a hook, a framework adapter): the
+kill switch, and a policy that no door can apply. Every call is refused while the cause lasts,
+and the session goes on once the operator lifts the freeze or fixes the policy. Under
+<code>@Airlock</code> itself a kill-switch refusal halts the run.</p>
 <p>From then on, every call in the run is refused as <code>run_halted</code>, whatever the call and
 whatever its own policy, even a tool with no <code>RunGuard</code> at all. The halt latch is step
 0.7, before any gate reads the arguments. It is checked again at the end of the gates, so
@@ -7854,7 +7882,7 @@ over 256 characters makes no run.</p>
 <tr>
 <td><code>irreversible_tools</code></td>
 <td><code>()</code></td>
-<td>tool-name globs: any refusal of a matching call halts the run</td>
+<td>tool-name globs: a refusal of a matching call halts the run (strict validation excepted, see above)</td>
 </tr>
 <tr>
 <td><code>detect_loops</code></td>

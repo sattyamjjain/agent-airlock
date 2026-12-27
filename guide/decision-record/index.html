@@ -7733,7 +7733,7 @@ decide, refused ones included, under the caller the door names. The door command
 <td><code>outcome</code></td>
 <td>after the tool returns, raises, or has its result refused</td>
 <td><code>execute</code></td>
-<td><code>allow</code> when it returned, <code>block</code> when its result or its network access was refused, <code>error</code> when it raised</td>
+<td><code>allow</code> when it returned, <code>block</code> when its result or its network access was refused or its arguments changed before it ran, <code>error</code> when it raised</td>
 </tr>
 </tbody>
 </table>
@@ -7749,6 +7749,26 @@ in a worker thread (<code>asyncio.to_thread</code>) and are awaited, never fired
 <code>policy_indeterminate</code> and the tool does not run. If the outcome cannot be written, the
 call has already run: the failure is logged as <code>decision_log_write_failed</code> and the result
 is returned.</p>
+<p>Since 1.3.14 the arguments of an admitted call are compared once its decision is written with
+what they held before. When something changed them meanwhile (another task that holds the same
+dict, say), the tool does not run: the call is refused as <code>policy_indeterminate</code>, its rate
+token and <code>tool_call_id</code> are free again, and its outcome entry says <code>arguments_changed</code>. The
+refusal's audit record has <code>arguments_changed</code> as its <code>rule_id</code>, and it halts no run.</p>
+<p>What is compared depends on what read the arguments:</p>
+<ul>
+<li>When a value gate reads the call, or an approval or a grant was matched on it, every value is
+  compared, objects included.</li>
+<li>Otherwise only JSON is: strings, numbers, and the dicts, lists and tuples that hold them. The
+  attributes of an object are not, so parallel calls may share a session object their tools
+  update.</li>
+<li>An argument the framework or the host fills, the run wrapper the call's context came from,
+  and a value that reads differently each time are never compared. Nor is a framework's own
+  object under a parameter that does not name its class (<code>Any</code>), unless an approval or a grant
+  was matched on it.</li>
+</ul>
+<p>A dict that parallel calls share and update is still compared, and so is a shared object where
+a value gate is on. Keep such state on the run's context, or on the object whose method the tool
+is, instead of passing it as an argument.</p>
 <h2 id="what-a-decision-entry-holds">What a decision entry holds<a class="headerlink" href="#what-a-decision-entry-holds" title="Permanent link">&para;</a></h2>
 <p>The entry's <code>details</code>, all hashed into its <code>record_hash</code>:</p>
 <table>
@@ -7765,7 +7785,7 @@ is returned.</p>
 </tr>
 <tr>
 <td><code>args_digest</code></td>
-<td>sha256 of the bound arguments in canonical JSON (<code>agent_airlock.approvals.args_digest</code>, the digest approvals bind to)</td>
+<td>sha256 of the bound arguments in canonical JSON (<code>agent_airlock.approvals.args_digest</code>, the digest approvals bind to, beside what it leaves out: <a href="../bound-approvals/">Approvals bound to arguments</a>)</td>
 </tr>
 <tr>
 <td><code>unserializable_args</code></td>
@@ -7857,7 +7877,8 @@ always has. The four 0.12.0 keys are left out when the call has none of them, so
 call's entry, and its hash, are as before. <code>airlock audit summarize --decision-log</code> verifies
 the chain beside a summary of the audit log (<a href="../../cli/audit-summarize/"><code>airlock audit summarize</code></a>).</p>
 <p>An outcome entry's <code>details</code> are <code>decision_hash</code> (the decision's <code>record_hash</code>), <code>outcome</code>
-(<code>returned</code>, <code>raised</code>, <code>refused_after_run</code> or <code>network_blocked</code>) and, when the call raised,
+(<code>returned</code>, <code>raised</code>, <code>refused_after_run</code>, <code>network_blocked</code> or, for a call that did not run,
+<code>arguments_changed</code>) and, when the call raised,
 <code>error_type</code>.</p>
 <h2 id="checking-the-log">Checking the log<a class="headerlink" href="#checking-the-log" title="Permanent link">&para;</a></h2>
 <p><code>DecisionLog.verify()</code> re-reads the file and checks every hash. An edited, reordered or

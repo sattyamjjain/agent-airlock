@@ -7922,7 +7922,10 @@ is refused as <code>escalation_required</code> (pydantic/pydantic-ai#9015). With
 <li>The escalated call raises pydantic-ai's <code>ApprovalRequired</code> before Airlock runs, so it
   spends nothing. The run ends with a <code>DeferredToolRequests</code> (put it in the agent's
   <code>output_type</code>), or a <code>HandleDeferredToolCalls</code> handler resolves it inline. Its metadata
-  carries <code>{"airlock": {"rule": ..., "reason": ...}}</code>.</li>
+  carries <code>{"airlock": {"rule": ..., "reason": ...}}</code>, and since 1.3.14 a <code>state</code> when the
+  built arguments hold more than the call's JSON (an attribute <code>__post_init__</code> sets). It is
+  there for information: a resumed call is built again from its JSON, so it may differ, and
+  the approval is recorded for what the resumed call holds.</li>
 <li>When a run resumes with the call approved, the adapter records one approval of exactly
   the arguments the call runs with (<code>ToolApproved(override_args=...)</code> included) in the
   policy's <code>approval_ledger</code>, and the call claims it at step 2. An approved call is not a
