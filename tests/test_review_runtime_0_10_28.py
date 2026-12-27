@@ -330,18 +330,22 @@ class TestFrameworkVerificationFollowsSymlinks:
 
         assert not arg_walk.is_framework_object(unlisted(context=None))
 
-    def test_limit_a_framework_dataclass_built_from_json_is_trusted(
+    def test_a_framework_dataclass_is_judged_by_the_tools_annotation(
         self, framework: Callable[[str], types.ModuleType]
     ) -> None:
         """Pydantic builds a standard-library dataclass from JSON, and a pydantic-built
-        instance is indistinguishable from the framework's own. A framework that built a
-        parameter typed as another framework's run-context dataclass from the model's JSON,
-        and passed it first and positionally, would let the model write the identity. No
-        shipped framework does: each injects its own and keeps it out of the schema."""
+        instance is indistinguishable from the framework's own, so the tool's annotation
+        says whose it is (1.3.14); without a tool the class alone is read."""
         tools = framework("copy")
-        built = TypeAdapter(tools.TypedRunCtx).validate_python({"context": {"agent_id": "forged"}})
+        built = TypeAdapter(tools.TypedRunCtx).validate_python({"context": {"agent_id": "a"}})
 
-        assert ContextExtractor.extract_from_args((built,), {}).agent_id == "forged"
+        def tool(ctx: Any) -> None: ...
+
+        assert ContextExtractor.extract_from_args((built,), {}).agent_id == "a"
+        assert ContextExtractor.extract_from_args((built,), {}, tool).agent_id == "a"
+        tool = lambda ctx: None  # noqa: ARG005, E731
+        tool.__annotations__ = {"ctx": tools.TypedRunCtx | None}
+        assert ContextExtractor.extract_from_args((built,), {}, tool).agent_id is None
 
 
 # ---------------------------------------------------------------------------------------
@@ -518,20 +522,20 @@ class TestAFrameworkModelIsWalkedWhereItsClassIsNamed:
 
         assert arg_walk.named_models(tool) is None  # the walk then reads every model
 
-    def test_limit_a_framework_dataclass_is_not_walked(
+    def test_a_framework_dataclass_is_walked_where_the_model_may_write_it(
         self, roots: tuple[Path, Path], framework: Callable[[str], types.ModuleType]
     ) -> None:
         """Run contexts are framework dataclasses (pydantic-ai's ``RunContext``,
         LangChain's ``ToolRuntime``): walking them would read the run's messages and the
-        host's state as if the model wrote them, so a framework dataclass is not walked,
-        even one a framework built from the model's JSON."""
+        host's state as if the model wrote them. One the tool's annotation puts in its
+        schema is the model's, and is walked (1.3.14)."""
         allowed, secret = roots
         tools = framework("copy")
 
-        assert (
-            self._tool(allowed, tools.RunCtx)(text="t", item=tools.RunCtx(str(secret)))["result"]
-            == "ran"
-        )
+        value = tools.RunCtx(str(secret))
+        assert self._tool(allowed, Any)(text="t", item=value)["result"] == "ran"
+        named = self._tool(allowed, tools.RunCtx)(text="t", item=value)
+        assert named["block_reason"] == "path_violation"
 
 
 # ---------------------------------------------------------------------------------------

@@ -17,22 +17,30 @@ import pytest
 
 pytest.importorskip("strands")
 
-from strands import Agent, tool  # noqa: E402
+from pydantic import TypeAdapter  # noqa: E402
+from strands import Agent, ToolContext, tool  # noqa: E402
 from strands.models import Model  # noqa: E402
 
 from agent_airlock import (  # noqa: E402
+    Airlock,
     AirlockConfig,
     AirlockContext,
     FilesystemPolicy,
     SecurityPolicy,
     UnknownArgsMode,
 )
+from agent_airlock.approvals import binding_digest  # noqa: E402
 from agent_airlock.audit_summary import iter_audit_records  # noqa: E402
 from agent_airlock.capabilities import Capability, CapabilityPolicy, requires  # noqa: E402
 from agent_airlock.integrations.strands_agents import (  # noqa: E402
     INTERRUPT_NAME,
     RUN_KEY_PREFIX,
     AirlockStrandsHooks,
+)
+from agent_airlock.oversight import (  # noqa: E402
+    OversightRequest,
+    OversightResponse,
+    OversightVerdict,
 )
 from agent_airlock.run_guard import RunGuard  # noqa: E402
 
@@ -361,3 +369,54 @@ class TestTheRun:
         Agent(model=model, tools=[run_shell], hooks=[hooks], callback_handler=None)("go")
         assert RAN == []
         assert "capabilit" in _text(model.results[0])
+
+
+class TestTheToolContext:
+    """``@tool(context=True)`` over ``@Airlock`` (1.3.14): Strands makes the context for each
+    call, so an approval binds to the arguments beside it."""
+
+    @staticmethod
+    def _run(annotation: Any, arguments: dict[str, Any], **options: Any) -> tuple[Any, Any, Any]:
+        asked: list[OversightRequest] = []
+        got: list[Any] = []
+
+        def approver(request: OversightRequest) -> OversightResponse:
+            asked.append(request)
+            return OversightResponse(request.request_id, OversightVerdict.GRANT)
+
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"pay": "moves money"}, approver=approver
+        )
+
+        def pay(amount: int, tool_context: Any) -> str:
+            """Pay."""
+            got.append(tool_context)
+            return "paid"
+
+        if annotation is None:
+            del pay.__annotations__["tool_context"]
+        else:
+            pay.__annotations__["tool_context"] = annotation
+        model = ScriptedModel([("pay", arguments)])
+        tools = [tool(**options)(Airlock(policy=policy)(pay))]
+        Agent(model=model, tools=tools, callback_handler=None)("go")
+        return model.results[0], asked, got
+
+    @pytest.mark.parametrize("annotation", [Any, None, object, "Any"])
+    def test_an_approver_is_asked_and_the_call_runs(self, annotation: Any) -> None:
+        result, asked, got = self._run(annotation, {"amount": 1}, context=True)
+        assert _text(result) == "paid" and len(asked) == 1
+        assert isinstance(got[0], ToolContext)
+        assert asked[0].args_digest is not None
+
+    @pytest.mark.parametrize("annotation", [Any, object])
+    def test_json_under_that_annotation_never_becomes_one(self, annotation: Any) -> None:
+        context = {"tool_use": {"toolUseId": "t", "name": "pay", "input": {}}, "agent": {}}
+        text = json.dumps({**context, "invocation_state": {}})
+        assert type(TypeAdapter(annotation).validate_json(text)) is dict
+        arguments = {"amount": 1, "tool_context": json.loads(text)}
+        _, asked, got = self._run(annotation, arguments)  # Strands leaves it to the model
+        assert type(got[0]) is dict
+        assert asked[0].args_digest == binding_digest(arguments)
+        _, _, got = self._run(annotation, arguments, context=True)
+        assert isinstance(got[0], ToolContext)

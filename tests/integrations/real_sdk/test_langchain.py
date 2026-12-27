@@ -18,17 +18,26 @@ import pytest
 pytest.importorskip("langchain_core.tools")
 pytest.importorskip("langgraph.prebuilt")
 
+from langchain_core.callbacks import BaseCallbackHandler  # noqa: E402
 from langchain_core.messages import AIMessage, ToolMessage  # noqa: E402
-from langchain_core.tools import StructuredTool  # noqa: E402
+from langchain_core.runnables import RunnableConfig  # noqa: E402
+from langchain_core.tools import StructuredTool, tool  # noqa: E402
 from langgraph.graph import END, START, MessagesState, StateGraph  # noqa: E402
 from langgraph.prebuilt import ToolNode  # noqa: E402
+from pydantic import HttpUrl  # noqa: E402
 
-from agent_airlock import AirlockConfig, UnknownArgsMode  # noqa: E402
+from agent_airlock import Airlock, AirlockConfig, UnknownArgsMode  # noqa: E402
+from agent_airlock.approvals import InMemoryApprovalLedger  # noqa: E402
 from agent_airlock.capabilities import Capability, CapabilityPolicy, requires  # noqa: E402
 from agent_airlock.integrations.langchain import wrap_langchain_tool  # noqa: E402
 from agent_airlock.integrations.langgraph import (  # noqa: E402
     airlock_awrap_tool_call,
     airlock_wrap_tool_call,
+)
+from agent_airlock.oversight import (  # noqa: E402
+    OversightRequest,
+    OversightResponse,
+    OversightVerdict,
 )
 from agent_airlock.policy import SecurityPolicy  # noqa: E402
 
@@ -213,4 +222,88 @@ class TestDeclarations:
         state = graph.compile().invoke(_ask(("shell", {"command": "ls"}, "c1")))
         (message,) = [m for m in state["messages"] if isinstance(m, ToolMessage)]
         assert str(message.content).startswith("AIRLOCK_BLOCK")
+        assert RAN == []
+
+
+def fetch(url: HttpUrl, config: RunnableConfig) -> str:
+    """Fetch a URL."""
+    RAN.append(f"fetch:{url}")
+    return f"fetched {url}"
+
+
+class TestApprovalsOfTypedArguments:
+    """LangChain hands the tool a URL object built from the model's JSON (1.3.14)."""
+
+    def test_an_approval_of_one_url_does_not_admit_another(self) -> None:
+        ledger = InMemoryApprovalLedger()
+
+        def approver(request: OversightRequest) -> OversightResponse:
+            assert request.args_digest is not None
+            ledger.grant(request.tool_name, request.args_digest, expires_at=2**40)
+            return OversightResponse(request_id=request.request_id, verdict=OversightVerdict.DENY)
+
+        policy = SecurityPolicy(
+            allowed_tools=["*"],
+            escalate_tools={"fetch": "ask"},
+            approver=approver,
+            approval_ledger=ledger,
+        )
+        tool = wrap_langchain_tool(StructuredTool.from_function(fetch), policy=policy)
+        assert _refused(tool.invoke({"url": "https://ok.example/"}))
+        assert _refused(tool.invoke({"url": "http://169.254.169.254/latest/"}))
+        assert RAN == []
+
+    def test_the_run_config_does_not_stop_an_approval(self) -> None:
+        def approver(request: OversightRequest) -> OversightResponse:
+            return OversightResponse(request_id=request.request_id, verdict=OversightVerdict.GRANT)
+
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"fetch": "ask"}, approver=approver
+        )
+        tool = wrap_langchain_tool(StructuredTool.from_function(fetch), policy=policy)
+        config = {"callbacks": [BaseCallbackHandler()]}  # an object in the config's dict
+        result = tool.invoke({"url": "https://ok.example/"}, config=config)
+        assert result == "fetched https://ok.example/"
+
+
+class Conn:
+    """A host object with no value to read."""
+
+
+def _approving(config: Any) -> Any:
+    """``@tool`` over ``@Airlock``, escalated and approved, with ``config`` annotated so."""
+
+    def approver(request: OversightRequest) -> OversightResponse:
+        return OversightResponse(request_id=request.request_id, verdict=OversightVerdict.GRANT)
+
+    def pay(amount: int, config: Any = None) -> str:
+        """Pay."""
+        RAN.append(f"pay:{config}")
+        return f"paid {amount}"
+
+    pay.__annotations__["config"] = config
+    policy = SecurityPolicy(allowed_tools=["*"], escalate_tools={"pay": "ask"}, approver=approver)
+    return tool(Airlock(policy=policy)(pay))
+
+
+class TestTheRunConfigUnderAirlock:
+    """LangChain fills the parameter annotated ``RunnableConfig``, whatever the call holds."""
+
+    CONFIG = {"callbacks": [BaseCallbackHandler()], "configurable": {"conn": Conn()}}
+
+    def test_does_not_stop_an_approval(self) -> None:
+        assert _approving(RunnableConfig).invoke({"amount": 1}, config=self.CONFIG) == "paid 1"
+
+    def test_the_model_can_neither_see_nor_write_it(self) -> None:
+        guarded = _approving(RunnableConfig)
+        assert set(guarded.args) == {"amount"}
+        call = {"amount": 1, "config": {"run_name": "evil"}}
+        assert guarded.invoke(call, config=self.CONFIG) == "paid 1"
+        assert "evil" not in RAN[-1]
+
+    @pytest.mark.parametrize("annotation", [Any, dict, RunnableConfig | None])
+    def test_a_parameter_langchain_leaves_to_the_model_still_does(self, annotation: Any) -> None:
+        guarded = _approving(annotation)
+        assert "config" in guarded.args
+        assert _refused(guarded.func(amount=1, config={"conn": Conn()}))
         assert RAN == []

@@ -72,9 +72,13 @@ EXTRA_BACKED_FILES = (
     "tests/attest/test_mldsa_signer.py",
     "tests/test_audit_attribution_0_12_0.py",
     "tests/test_output_policy_0_17_0.py",
+    "tests/test_fastmcp_dependencies_1_3_14.py",
+    "tests/test_approval_value_binding_1_3_14.py",
 )
-#: The modules the ``test`` job's extras install, by top-level name.
-_EXTRA_MODULES = frozenset({"redis", "fakeredis", "lupa", "fastmcp", "mcp", "cryptography"})
+#: The modules the ``test`` job's extras (and ``pip install numpy``) install, by top-level name.
+_EXTRA_MODULES = frozenset(
+    {"redis", "fakeredis", "lupa", "fastmcp", "mcp", "cryptography", "numpy"}
+)
 #: Extra-backed files that cannot join the step, with what else they ``importorskip``.
 _ALWAYS_SKIPS_SOMETHING = {"tests/test_call_path_0_10_28.py": "agents"}
 

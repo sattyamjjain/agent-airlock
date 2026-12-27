@@ -24,7 +24,8 @@ changing an adapter.
   Kernel and agno use the framework's hook, filter or middleware and wrap no tool, so they
   see MCP tools and built-ins too. DSPy and LlamaIndex hand back guarded tool copies. The
   LiteLLM guardrail calls the engine on each MCP `tools/call`. For all of them the tool's
-  own JSON Schema is the contract: a key it does not name is a ghost argument.
+  own JSON Schema is the contract: a key it does not name is a ghost argument. An async one
+  uses `ToolCallGate.acheck`, which refuses arguments changed while the check ran (1.3.14).
 - **The rest** fit neither shape. LangGraph's ToolNode hooks and `create_agent` middleware
   build an `@Airlock` from each tool's `tool_call_schema`. The OpenAI Agents adapter and
   `google_adk_plugin` wrap no tool (approvals, run budgets, run naming). smolagents runs

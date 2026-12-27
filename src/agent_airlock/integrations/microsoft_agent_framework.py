@@ -33,7 +33,6 @@ framework's base; the framework is imported then, so this module imports without
 
 from __future__ import annotations
 
-import asyncio
 import threading
 import warnings
 from collections.abc import Awaitable, Callable, Mapping
@@ -183,11 +182,10 @@ class AirlockFunctionMiddleware:
         session = getattr(context, "session", None)
         metadata = getattr(context, "metadata", None)
         call_id = metadata.get("call_id") if isinstance(metadata, Mapping) else None
-        verdict = await asyncio.to_thread(
-            self._gate.check,
+        verdict = await self._gate.acheck(
             name,
             _input_schema(function),
-            _arguments(context.arguments),
+            lambda: _arguments(context.arguments),
             tool_call_id=call_id if isinstance(call_id, str) else None,
             session_id=getattr(session, "session_id", None),
             tags_from=tool_objects(function, "func"),

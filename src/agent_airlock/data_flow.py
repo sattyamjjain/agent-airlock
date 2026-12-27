@@ -175,6 +175,13 @@ class _SourceTicket:
                 self._flow._taint.append(self._entry)
             self._flow._cond.notify_all()
 
+    def withdraw(self) -> None:
+        """Take back the taint :meth:`finish` left: an adapter's check admitted the call, and
+        it never ran (1.3.14)."""
+        with self._flow._cond:
+            taint = self._flow._taint
+            taint[:] = [entry for entry in taint if entry is not self._entry]
+
 
 class RunFlow:
     """A run's taint: the untrusted sources that completed in it, and those still running.

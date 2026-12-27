@@ -28,16 +28,21 @@ import contextlib
 import dataclasses
 import enum
 import numbers
-from collections.abc import Iterable, Iterator, Mapping, Sequence, Set
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 from pydantic import BaseModel
 
-from ._arg_walk import is_framework_object
+from ._arg_walk import (
+    first_positional,
+    is_framework_object,
+    is_pydantic_class,
+    model_wrote,
+)
 from ._log import structlog
-from .approvals import GrantStore
+from .approvals import NOT_IN_DIGEST, GrantStore
 from .data_flow import RunFlow, TaintEntry
 from .run_guard import RunState
 
@@ -153,11 +158,15 @@ class AirlockContext(Generic[T]):
     _door_unkept: bool = field(default=False, repr=False)
     # Set by a door (doors.engine) on the context it sets around one call, and read there
     # by step 6.5 (core._admit_effect): the scope the effect guard keeps the call's record
-    # under (its principal and session, doors.runs.effect_scope), and the refusal a replay
+    # under (its principal, doors.runs.effect_scope, or effect_guard.IN_PROCESS_SCOPE for an
+    # in-process gate), and the refusal a replay
     # of an admitted tool_call_id gets, since a door has no result to hand back. Per call:
     # never shared with a run or a with_metadata() clone.
     _effect_scope: str | None = field(default=None, repr=False)
     _replay_refusal: Any = field(default=None, repr=False)
+    # (1.3.14) Set the same way: the policy a door resolved for this one call, whose
+    # RunGuard decides whether a refusal before step 2 halts the run (core._halt_on_refusal).
+    _door_policy: Any = field(default=None, repr=False, metadata=NOT_IN_DIGEST)
     # V0.12.0: one entry per approval fact on this call (an approver's answer, a ledger
     # claim, a standing grant), in the order they happened, for the audit and decision
     # records. Per call: never shared with the run or a with_metadata() clone.
@@ -560,20 +569,21 @@ class ContextExtractor:
     USER_ID_ATTRS: tuple[str, ...] = ("user_id", "user", "end_user_id")
 
     @classmethod
-    def run_wrapper(cls, value: Any) -> RunWrapper | None:
+    def run_wrapper(cls, value: Any, func: Callable[..., Any] | None = None) -> RunWrapper | None:
         """``value`` as the host's run wrapper, or None when it is an ordinary argument.
 
         ``value`` must carry a context at one of :attr:`CONTEXT_ATTRS`, and model JSON
         must be unable to have built it:
 
         - it is an agent framework's own object, verified against the framework's
-          installed distribution (``_arg_walk.is_framework_object``), and not a pydantic
-          model, which JSON builds however the framework defines it;
+          installed distribution (``_arg_walk.is_framework_object``), and not of a class
+          pydantic builds from JSON (``_arg_walk.is_pydantic_class``, ``pydantic.v1``'s
+          models included); one of its dataclasses counts only where the tool's annotation
+          leaves the parameter to the framework (``_arg_walk.model_wrote``, 1.3.14);
         - or the context it carries is an :class:`AirlockContext`, which pydantic never
           builds from JSON or a dict;
-        - or it is a plain host object: not a pydantic model, dataclass, mapping,
-          sequence, set, named tuple, string, bytes, number or enum, and of a type that
-          defines no ``__get_pydantic_core_schema__``.
+        - or it is a plain host object: not a dataclass, mapping, sequence, set, named
+          tuple, string, bytes, number or enum, and of no class pydantic builds.
 
         Anything else, a tool author's own model, dataclass, TypedDict or named tuple with
         a ``context`` field included, is an ordinary argument: never read for identity or
@@ -581,6 +591,8 @@ class ContextExtractor:
 
         Args:
             value: The call's first positional argument.
+            func: The tool, whose annotation says who fills that argument. Without it a
+                framework's dataclass is taken for the framework's own.
 
         Returns:
             The :class:`RunWrapper`, or None.
@@ -589,13 +601,20 @@ class ContextExtractor:
         if found is None:
             return None
         attribute, carried = found
-        if (is_framework_object(value) and not isinstance(value, BaseModel)) or (
-            _model_json_cannot_build(value)
+        if not is_pydantic_class(type(value)) and (
+            (is_framework_object(value) and not cls._written_for(func, value))
+            or _model_json_cannot_build(value)
         ):
             return RunWrapper(value, attribute, carried, host_object=True)
         if isinstance(carried, AirlockContext):
             return RunWrapper(value, attribute, carried, host_object=False)
         return None
+
+    @staticmethod
+    def _written_for(func: Callable[..., Any] | None, value: Any) -> bool:
+        """Whether the model may have written ``value``, ``func``'s first argument."""
+        name = first_positional(func) if func is not None else None
+        return name is not None and model_wrote(func, name, value)
 
     @classmethod
     def _context_attribute(cls, value: Any) -> tuple[str, Any] | None:
@@ -611,6 +630,7 @@ class ContextExtractor:
         cls,
         args: tuple[Any, ...],
         _kwargs: dict[str, Any],
+        func: Callable[..., Any] | None = None,
     ) -> AirlockContext[Any]:
         """Read the context the host passed with a call: from its first positional argument.
 
@@ -624,12 +644,13 @@ class ContextExtractor:
         Args:
             args: Positional arguments to the function.
             _kwargs: Keyword arguments to the function; not read.
+            func: The function, which :meth:`run_wrapper` reads the annotation of.
 
         Returns:
             The extracted context, with ``user_context`` set to the run wrapper; every
             field empty when the call carries none.
         """
-        found = cls.run_wrapper(args[0]) if args else None
+        found = cls.run_wrapper(args[0], func) if args else None
         if found is None:
             return AirlockContext()
         source = found.context

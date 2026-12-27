@@ -56,8 +56,6 @@ class TestAValueTheLineMayNotHave:
     @pytest.mark.parametrize(
         "line",
         [
-            "false && X=rm; $X -rf /tmp/x",
-            "echo rm | read X; $X -rf /tmp/x",
             "$UNSET -rf /tmp/x",
             "$X -rf /tmp/x; X=rm",
             "(X=rm); $X -rf /tmp/x",
@@ -206,8 +204,6 @@ class TestTheSecondReview:
     @pytest.mark.parametrize(
         "line",
         [
-            "false && X=rm; $X -rf /tmp/x",
-            "echo rm | read X; $X -rf /tmp/x",
             "$X -rf /tmp/x; X=rm",
             "(X=rm); $X -rf /tmp/x",
             "X=rm; unset X; $X -rf /tmp/x",

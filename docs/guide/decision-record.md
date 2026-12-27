@@ -23,7 +23,7 @@ def pay(to: str, amount: int) -> str:
 | Entry | Written | `stage` | `decision` |
 | --- | --- | --- | --- |
 | `decision` | after every pre-execution gate, before the tool can run; a refused call writes one too | `policy` | `allow` or `block` |
-| `outcome` | after the tool returns, raises, or has its result refused | `execute` | `allow` when it returned, `block` when its result or its network access was refused, `error` when it raised |
+| `outcome` | after the tool returns, raises, or has its result refused | `execute` | `allow` when it returned, `block` when its result or its network access was refused or its arguments changed before it ran, `error` when it raised |
 
 Since 0.18.3 [`airlock access-review record`](../cli/access-review.md) writes one more
 kind of entry, which no call writes: a person's review of an agent's access, with `stage`
@@ -40,6 +40,28 @@ If the decision of an admitted call cannot be written, the call is refused as
 call has already run: the failure is logged as `decision_log_write_failed` and the result
 is returned.
 
+Since 1.3.14 the arguments of an admitted call are compared once its decision is written with
+what they held before. When something changed them meanwhile (another task that holds the same
+dict, say), the tool does not run: the call is refused as `policy_indeterminate`, its rate
+token and `tool_call_id` are free again, and its outcome entry says `arguments_changed`. The
+refusal's audit record has `arguments_changed` as its `rule_id`, and it halts no run.
+
+What is compared depends on what read the arguments:
+
+- When a value gate reads the call, or an approval or a grant was matched on it, every value is
+  compared, objects included.
+- Otherwise only JSON is: strings, numbers, and the dicts, lists and tuples that hold them. The
+  attributes of an object are not, so parallel calls may share a session object their tools
+  update.
+- An argument the framework or the host fills, the run wrapper the call's context came from,
+  and a value that reads differently each time are never compared. Nor is a framework's own
+  object under a parameter that does not name its class (`Any`), unless an approval or a grant
+  was matched on it.
+
+A dict that parallel calls share and update is still compared, and so is a shared object where
+a value gate is on. Keep such state on the run's context, or on the object whose method the tool
+is, instead of passing it as an argument.
+
 ## What a decision entry holds
 
 The entry's `details`, all hashed into its `record_hash`:
@@ -47,7 +69,7 @@ The entry's `details`, all hashed into its `record_hash`:
 | Field | What it is |
 | --- | --- |
 | `policy_digest` | the digest of the policy the call was judged by |
-| `args_digest` | sha256 of the bound arguments in canonical JSON (`agent_airlock.approvals.args_digest`, the digest approvals bind to) |
+| `args_digest` | sha256 of the bound arguments in canonical JSON (`agent_airlock.approvals.args_digest`, the digest approvals bind to, beside what it leaves out: [Approvals bound to arguments](bound-approvals.md)) |
 | `unserializable_args` | the arguments the digest could only mark by type: a host object JSON cannot encode, or a value nested too deep to read |
 | `stripped_args` | the ghost arguments step 1 stripped, by name |
 | `caller_digest` | over what the caller supplied: the tool, `args_digest` and `stripped_args` |
@@ -80,7 +102,8 @@ call's entry, and its hash, are as before. `airlock audit summarize --decision-l
 the chain beside a summary of the audit log ([`airlock audit summarize`](../cli/audit-summarize.md)).
 
 An outcome entry's `details` are `decision_hash` (the decision's `record_hash`), `outcome`
-(`returned`, `raised`, `refused_after_run` or `network_blocked`) and, when the call raised,
+(`returned`, `raised`, `refused_after_run`, `network_blocked` or, for a call that did not run,
+`arguments_changed`) and, when the call raised,
 `error_type`.
 
 ## Checking the log

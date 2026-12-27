@@ -195,7 +195,8 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
 ## Key Dependencies
 
 CI's `test` job installs `.[dev,redis,mcp,crypto]`, plus `duckdb` (no extra; 0.10.38, for
-`tests/mcp_spec/test_readonly_sql_guard.py`'s two DuckDB tests). `[dev]` carries
+`tests/mcp_spec/test_readonly_sql_guard.py`'s two DuckDB tests) and `numpy` (no extra; 1.3.14,
+for `tests/test_approval_value_binding_1_3_14.py`). `[dev]` carries
 `jsonschema` since 0.13.0: `tests/presets/test_preset_schema_0_13_0.py` and
 `tests/test_policy_file_0_13_0.py` hold the hand-written loaders to the shipped schemas
 (`agent_airlock/schemas/`) with it, and the core never imports it. That install is needed
@@ -223,7 +224,8 @@ SDK's own call path, with a scripted model or chat client where a run needs one)
 `tests/integrations/test_google_adk_adapter.py` (since 0.20.0 with
 `real_sdk/test_google_adk_plugin.py`: the plugin on ADK's own `Runner`), and the SDK classes of
 `tests/test_framework_integrations_extended.py` and `TestTheOpenAIAgentsSDK` in
-`tests/test_call_path_0_10_28.py`, by node id. A new real-SDK test joins that matrix in the
+`tests/test_call_path_0_10_28.py`, by node id (since 1.3.14 also the classes named for an SDK in
+`tests/test_framework_context_1_3_14.py` and `tests/test_bound_state_1_3_14.py`). A new real-SDK test joins that matrix in the
 same PR. It is not a required check: an upstream release can turn an entry red with no
 change here. What still skips in every run: the agentdojo tests, the E2B tests in
 `tests/test_remaining_coverage.py` (an inline `pytest.skip`) and all of

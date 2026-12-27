@@ -19,7 +19,9 @@ itself defines (a run context carries the chat history and the host's state, whi
 gate should read as tool arguments), into any other object, or into an iterator or
 generator, which walking would consume (model JSON cannot produce one). A framework's object is one whose class is defined in a file its
 installed distribution lists (:func:`is_framework_object`), not merely one whose module
-bears the framework's name. A ``memoryview`` is read as its bytes and a ``UserString``
+bears the framework's name. One dataclass of a framework's is read, by its fields: one the
+tool's annotations let the model write (:func:`model_wrote`, 1.3.14), such as the OpenAI
+Agents SDK's ``RunContextWrapper`` for a parameter annotated ``RunContextWrapper | None``. A ``memoryview`` is read as its bytes and a ``UserString``
 as its text.
 A value nested deeper than :data:`MAX_DEPTH`, or a container that contains itself, raises
 :class:`ArgumentNestingError`, so the gate refuses the call instead of skipping what it
@@ -30,23 +32,29 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import enum
 import fnmatch
 import importlib.metadata
 import inspect
+import numbers
 import os
 import sys
 import threading
+import types
 import typing
 import urllib.parse
 import weakref
 from collections import UserString
 from collections.abc import Iterator, Mapping, Sequence, Set, ValuesView
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import cache
 from typing import Any
 
+import typing_extensions
 from pydantic import BaseModel
 
+from ._framework_state import is_injected, json_can_build, name_alone
 from .exceptions import AirlockError
 
 MAX_DEPTH = 32
@@ -188,7 +196,9 @@ class NamedModels:
         by_parameter: The model classes each parameter's annotation names, through
             containers, unions and ``Annotated``, and through the fields of the models,
             dataclasses, TypedDicts and named tuples it names. ``(BaseModel,)`` stands
-            for "any model" where an annotation could not be read.
+            for "any model" where an annotation could not be read. A framework's dataclass
+            JSON can build is among them (1.3.14); a parameter the framework fills with its
+            run context (``_framework_state.is_injected``) names none.
         others: Every class any parameter names, for a value bound under no parameter's
             name (a ``**kwargs`` item, a call that did not bind).
     """
@@ -206,6 +216,26 @@ class BoundArguments(dict[str, Any]):
     their annotations name, which :func:`iter_argument_values` reads."""
 
     named_models: NamedModels | None = None
+    #: The parameters the host or a framework fills, never the model (:func:`host_params`).
+    host_params: frozenset[str] = frozenset()
+    #: The arguments that are a framework's dataclass or model the model may have written
+    #: (:func:`model_written`).
+    model_written: frozenset[str] = frozenset()
+    #: The argument that is the run wrapper the call's context came from, and the attribute
+    #: it carries that context at, when an approval binds to it all the same
+    #: (``ContextExtractor.run_wrapper``).
+    run_wrapper: Mapping[str, str] = types.MappingProxyType({})
+
+    @property
+    def not_compared(self) -> frozenset[str]:
+        """The arguments left out when a call that waited is compared with what it was
+        checked with: the host may change its own meanwhile (1.3.14)."""
+        return self.host_params | self.run_wrapper.keys()
+
+    def filled_by_host(self, names: frozenset[str]) -> BoundArguments:
+        """These arguments, with ``names`` recorded as the host's."""
+        self.host_params = names
+        return self
 
 
 def without_arguments(arguments: Mapping[str, Any], names: frozenset[str]) -> Any:
@@ -225,6 +255,11 @@ def without_arguments(arguments: Mapping[str, Any], names: frozenset[str]) -> An
 #: Where an adapter's proxy names the parameters its framework injects, a run context the
 #: model never writes (``integrations._tool_proxy.named_tool_proxy``, V0.10.29).
 INJECTED_PARAMS_ATTR = "__airlock_injected_params__"
+
+
+#: Where an adapter names the parameters its framework fills that stay in the arguments'
+#: digest, as they always were, unlike those of :data:`INJECTED_PARAMS_ATTR` (1.3.14).
+HOST_PARAMS_ATTR = "__airlock_host_params__"
 
 
 def injected_params(func: Any) -> frozenset[str]:
@@ -288,6 +323,9 @@ def _read_named_models(func: Any) -> NamedModels | None:
     by_parameter: dict[str, tuple[type, ...]] = {}
     for name in names:
         classes: set[type] = set()
+        if _framework_fills(name, hints.get(name, Any)):
+            by_parameter[name] = ()
+            continue
         try:
             _collect_models(hints.get(name, Any), classes, set())
         except Exception:  # noqa: BLE001 - a nested annotation that does not resolve
@@ -298,15 +336,121 @@ def _read_named_models(func: Any) -> NamedModels | None:
     return NamedModels(by_parameter, others)
 
 
+def _framework_fills(name: str, hint: Any) -> bool:
+    """Whether an installed framework passes its run context to the parameter ``name``."""
+    return is_injected(name, hint) and _framework_defines(_generic_origin(_unmarked(hint)))
+
+
+def _unmarked(hint: Any) -> Any:
+    """``hint`` without its ``Annotated``."""
+    return typing.get_args(hint)[0] if _metadata_of(hint) else hint
+
+
+def _model_can_write(cls: type) -> bool:
+    """Whether ``cls`` is an agent framework's dataclass that model JSON can build."""
+    return dataclasses.is_dataclass(cls) and _framework_defines(cls) and json_can_build(cls)
+
+
+def model_wrote(func: Any, name: str, value: Any) -> bool:
+    """Whether ``value``, a call's argument ``name``, is an agent framework's dataclass or
+    pydantic model the model may have written (1.3.14).
+
+    So it is where the parameter's annotation names its class and the framework does not
+    fill that parameter itself: pydantic builds one from JSON there, and nothing on the
+    object tells it from the framework's own. Under ``Any``, or no annotation, JSON gives a
+    dict, so the object is the host's. An annotation that cannot be read says nothing for
+    the host.
+    """
+    cls = type(value)
+    framework_model = issubclass(cls, BaseModel) and _framework_defines(cls)
+    if not (framework_model or _model_can_write(cls)):
+        return False
+    named = named_models(func)
+    if named is not None:
+        models = named.for_argument(name)
+        return _names(models, cls) or (framework_model and issubclass(cls, models))
+    signature = signature_of(func)
+    parameter = signature.parameters.get(name) if signature is not None else None
+    if parameter is None or parameter.annotation is inspect.Parameter.empty:
+        return False
+    hint = parameter.annotation
+    if isinstance(hint, str):
+        written = name_alone(hint)
+        injected = written == cls.__name__ and is_injected(name, cls)
+        return not (injected or written in ("Any", "object"))
+    return not (hint is Any or hint is object or _framework_fills(name, hint))
+
+
+def model_written(func: Any, arguments: Mapping[str, Any]) -> frozenset[str]:
+    """The ``arguments`` of a call to ``func`` that :func:`model_wrote` tells of."""
+    return frozenset(name for name, value in arguments.items() if model_wrote(func, name, value))
+
+
+def _names(models: tuple[type, ...], cls: type) -> bool:
+    """Whether an annotation names ``cls``, or could not be read and so names any class."""
+    return cls in models or BaseModel in models
+
+
+def _as_data(value: Any, models: tuple[type, ...], above: tuple[int, ...] = ()) -> Any:
+    """``value`` with every framework dataclass its annotation names as a dict of its fields,
+    so each gate and guard reads one as the JSON it may have come from (1.3.14). ``value``
+    itself when it holds none, and past the depth the gates refuse."""
+    if id(value) in above or len(above) > MAX_DEPTH:
+        return value
+    inner = (*above, id(value))
+    kind = type(value)
+    if kind in (list, tuple, set, frozenset):
+        items = [_as_data(item, models, inner) for item in value]
+        same = all(new is old for new, old in zip(items, value, strict=True))
+        return value if same else items
+    if _model_can_write(kind) and _names(models, kind):
+        return {name: _as_data(item, models, inner) for name, item in _fields_of(value)}
+    fields = list(value.items()) if kind is dict else _fields_of(value)
+    read = [(name, _as_data(item, models, inner)) for name, item in fields]
+    if all(new is old for (_, new), (_, old) in zip(read, fields, strict=True)):
+        return value
+    # A model's extra key may repeat the name of an aliased field: both are read.
+    return dict(read) if len(dict(read)) == len(read) else [{name: item} for name, item in read]
+
+
+def _fields_of(value: Any) -> list[tuple[Any, Any]]:
+    """The fields of a model, a named tuple, a framework's dataclass the model may have
+    written or a dataclass of the tool's author; none for any other value."""
+    kind = type(value)
+    if isinstance(value, BaseModel):
+        return list(BaseModel.__iter__(value))
+    if isinstance(value, tuple):
+        return list(zip(getattr(value, "_fields", ()), value, strict=False))
+    if not dataclasses.is_dataclass(kind) or (
+        _framework_defines(kind) and not json_can_build(kind)
+    ):
+        return []
+    return [(f.name, getattr(value, f.name, None)) for f in dataclasses.fields(kind)]
+
+
+def _with_framework_data(arguments: BoundArguments) -> BoundArguments:
+    """``arguments`` as :func:`_as_data` reads each, for the gates that read values."""
+    named = arguments.named_models
+    for name in arguments if named is not None else ():
+        models = named.for_argument(name) if named is not None else ()
+        if any(kind is BaseModel or _model_can_write(kind) for kind in models):
+            arguments[name] = _as_data(arguments[name], models)
+    return arguments
+
+
 class _UnreadableAnnotation(Exception):  # noqa: N818 - private control flow
     """Part of an annotation names no class this walk can read, or may build any model."""
+
+
+#: What a ``TypeVar`` that has no default says; typing_extensions before 4.12 says None.
+_NO_DEFAULT = getattr(typing_extensions, "NoDefault", None)
 
 
 def _collect_models(annotation: Any, found: set[type], seen: set[int]) -> None:
     """Add to ``found`` every pydantic model class ``annotation`` names, fields included.
 
     Reads through unions, containers, ``Annotated``, ``NewType``, ``TypeVar`` bounds and
-    type aliases (PEP 695, ``TypeAliasType``), and into the fields of the models,
+    defaults, type aliases (PEP 695, ``TypeAliasType``), and into the fields of the models,
     dataclasses, TypedDicts and named tuples it names. A parameter a framework injects
     (``Annotated[..., InjectedState]``, LangChain's ``InjectedToolArg`` family) names
     nothing: the framework fills it, never the model.
@@ -326,8 +470,9 @@ def _collect_models(annotation: Any, found: set[type], seen: set[int]) -> None:
             _collect_models(item, found, seen)
         return
     if isinstance(annotation, typing.TypeVar):
-        for bound in (annotation.__bound__, *annotation.__constraints__):
-            if bound is not None:
+        default = getattr(annotation, "__default__", None)  # which pydantic builds
+        for bound in (annotation.__bound__, *annotation.__constraints__, default):
+            if bound is not None and bound is not _NO_DEFAULT:
                 _collect_models(bound, found, seen)
         return
     if isinstance(annotation, typing.ParamSpec | type(typing.NoReturn)):
@@ -355,6 +500,8 @@ def _collect_models(annotation: Any, found: set[type], seen: set[int]) -> None:
             _collect_models(origin.__value__, found, seen)  # a generic type alias
         for argument in typing.get_args(annotation):
             _collect_models(argument, found, seen)
+        if isinstance(origin, type):  # ``Run`` of ``Run[int]``
+            _collect_models(origin, found, seen)
         return
     if not isinstance(annotation, type):
         raise _UnreadableAnnotation(annotation)
@@ -376,6 +523,8 @@ def _collect_models(annotation: Any, found: set[type], seen: set[int]) -> None:
         or _is_typeddict(annotation)
         or (issubclass(annotation, tuple) and hasattr(annotation, "_fields"))
     ):
+        if _model_can_write(annotation):
+            found.add(annotation)
         for hint in typing.get_type_hints(annotation, include_extras=True).values():
             _collect_models(hint, found, seen)
 
@@ -391,6 +540,264 @@ def _is_injection_marker(item: Any) -> bool:
     ``InjectedToolCallId``), as a class or an instance."""
     cls = item if isinstance(item, type) else type(item)
     return any(base.__name__ == "InjectedToolArg" for base in cls.__mro__)
+
+
+def host_params(func: Any, signature: inspect.Signature | None) -> frozenset[str]:
+    """The parameters of ``func`` the host or its framework fills, never the model (1.3.14).
+
+    A method's own instance or class (a first parameter named ``self`` or ``cls`` of a
+    function defined in a class body), which the host picks with the tool; one LangChain
+    marks as injected (``Annotated[..., InjectedState]``); the one it passes the run's
+    config as (:func:`_config_param`); and those an adapter names in
+    :data:`HOST_PARAMS_ATTR`. An approval binds to the arguments beside them. A parameter a
+    dependency fills, or that holds a framework's context, is told per call
+    (:func:`resolved_params`, :func:`held_state`).
+    """
+    declared = getattr(func, HOST_PARAMS_ATTR, ())
+    found = set(declared) if isinstance(declared, frozenset) else set()
+    if signature is None:
+        return frozenset(found)
+    owner, _, _ = str(getattr(func, "__qualname__", "")).rpartition(".")
+    first = next(iter(signature.parameters), None)
+    if first in ("self", "cls") and owner and not owner.endswith("<locals>"):
+        found.add(first)
+    hints = _hints_of(func)
+    found.update(
+        name
+        for name in signature.parameters
+        if any(_is_injection_marker(item) for item in _metadata_of(hints.get(name)))
+    )
+    return frozenset(found) | _config_param(hints)
+
+
+def _hints_of(func: Any) -> dict[str, Any]:
+    try:
+        return typing.get_type_hints(func, include_extras=True)
+    except Exception:  # noqa: BLE001 - annotations that do not resolve mark nothing
+        return {}
+
+
+def _metadata_of(hint: Any) -> tuple[Any, ...]:
+    """The metadata of an ``Annotated`` hint; none for any other."""
+    return typing.get_args(hint)[1:] if typing.get_origin(hint) is typing.Annotated else ()
+
+
+def _config_param(hints: Mapping[str, Any]) -> frozenset[str]:
+    """The parameter LangChain passes the run's ``RunnableConfig`` as, by its rule: the first
+    one annotated with that very class. LangChain leaves it out of the tool's schema and
+    writes its own config over whatever a call holds under the name; an optional or a second
+    one stays in the schema, for the model to fill. Under another host model JSON may become
+    a ``RunnableConfig``, a dict of plain values, which the digest reads."""
+    config = getattr(sys.modules.get("langchain_core.runnables.config"), "RunnableConfig", None)
+    if config is None:
+        return frozenset()
+    for name, hint in hints.items():
+        if (typing.get_args(hint)[0] if _metadata_of(hint) else hint) is config:
+            return frozenset({name})
+    return frozenset()
+
+
+#: Where the dependency markers FastMCP resolves (``db=Depends(get_db)``) are defined: the
+#: engine FastMCP and Docket share, and the copy FastMCP 3.0 carried.
+_DEPENDENCY_MODULES = ("uncalled_for", "fastmcp._vendor.docket_di")
+
+
+def dependency_markers(func: Any, signature: inspect.Signature | None) -> dict[str, Any]:
+    """The parameters of ``func`` declared with a dependency marker, as a default or in
+    ``Annotated``, and the marker. A marker alone says nothing of who fills the parameter:
+    :func:`resolved_params` does, per call."""
+    kinds = tuple(
+        kind
+        for kind in (
+            getattr(sys.modules.get(name), "Dependency", None) for name in _DEPENDENCY_MODULES
+        )
+        if isinstance(kind, type)
+    )
+    if signature is None or not kinds:
+        return {}
+    hints = _hints_of(func)
+    found = {}
+    for name, parameter in signature.parameters.items():
+        for item in (parameter.default, *_metadata_of(hints.get(name))):
+            if isinstance(item, kinds):
+                found[name] = item
+    return found
+
+
+def resolved_params(markers: Mapping[str, Any], arguments: Mapping[str, Any]) -> frozenset[str]:
+    """The parameters of :func:`dependency_markers` holding the very object FastMCP resolved
+    their marker to in this call (1.3.14).
+
+    A host that knows no such marker puts the parameter in the tool's schema, for the model
+    to fill, so the declaration is not enough: the value has to be the one in the resolver's
+    own record of this call. Nor is a value left out when the call gave the resolver an
+    argument the tool does not get (``CallArgument`` of an undeclared name): the model could
+    pick the object by it, unseen.
+    """
+    if not markers:
+        return frozenset()
+    frame = _resolver_frame()
+    if frame is not None:
+        # ``resolved`` holds what the resolver made, never a value the call provided.
+        given, resolved = getattr(frame, "provided", None), getattr(frame, "resolved", None)
+        if not (isinstance(given, Mapping) and isinstance(resolved, Mapping)):
+            return frozenset()  # a record this cannot read proves nothing
+        if any(arguments.get(name, _MISSING) is not value for name, value in given.items()):
+            return frozenset()
+        return frozenset(
+            name
+            for name in markers
+            if name in arguments and resolved.get(name, _MISSING) is arguments[name]
+        )
+    return frozenset(
+        name
+        for name, marker in markers.items()
+        if name in arguments and _cached_value(marker) is arguments[name]
+    )
+
+
+_MISSING = object()
+
+
+def _resolver_frame() -> Any:
+    """The dependency resolution this call runs in; None outside one, or where the engine
+    keeps none (FastMCP before 4)."""
+    current = getattr(sys.modules.get("uncalled_for.frames"), "current_frame", None)
+    if current is None:
+        return None
+    try:
+        return current()
+    except (LookupError, RuntimeError):
+        return None
+
+
+def _cached_value(marker: Any) -> Any:
+    """What ``marker``'s factory gave in this call, from the resolver's per-call cache."""
+    cache = getattr(type(marker), "cache", None)
+    values = cache.get(None) if isinstance(cache, ContextVar) else None
+    factory = getattr(marker, "factory", getattr(marker, "dependency", None))
+    return (values or {}).get(factory, _MISSING)
+
+
+def host_types(func: Any, signature: inspect.Signature | None) -> dict[str, tuple[type, ...]]:
+    """The parameters of ``func`` annotated with an agent framework's own object (FastMCP's
+    ``Context``, LangGraph's ``ToolRuntime``, this package's ``AirlockContext``), and the
+    classes (1.3.14). The framework passes that object by the annotation; a parameter
+    annotated otherwise is the model's whatever object it holds (:func:`held_state`), and so
+    is one whose annotation lets JSON build the object. One annotated ``Any``, or not at
+    all, comes with no class: it is the host's where it holds one of :data:`_CALL_CONTEXTS`.
+    """
+    if signature is None:
+        return {}
+    hints = _hints_of(func)
+    found: dict[str, tuple[type, ...]] = {}
+    for name in signature.parameters:
+        hint = hints.get(name)
+        if _takes_anything(signature.parameters[name], hint):
+            found[name] = ()
+            continue
+        named = _unmarked(hint)
+        if _framework_fills(name, hint):
+            found[name] = (_generic_origin(named),)
+            continue
+        union = typing.get_origin(named) in (typing.Union, types.UnionType)
+        classes = [c for c in (typing.get_args(named) if union else (named,)) if c is not _NONE]
+        classes = [_generic_origin(c) for c in classes]
+        if classes and all(isinstance(c, type) and _is_host_type(c) for c in classes):
+            found[name] = tuple(classes)
+    return found
+
+
+_NONE = type(None)
+
+#: The object Strands and Google ADK make for each tool call and pass by the parameter's
+#: name, by module and class. Pydantic makes no schema for either, so ``@Airlock`` takes a
+#: tool that names the class only as ``Any`` or unannotated, where JSON never becomes an
+#: object. Add no class a caller can choose an instance of: an approval would not tell it.
+_CALL_CONTEXTS = (
+    ("strands.types.tools", "ToolContext"),
+    ("google.adk.agents.context", "Context"),
+    ("google.adk.tools.tool_context", "ToolContext"),
+)
+
+
+def _takes_anything(parameter: inspect.Parameter, hint: Any) -> bool:
+    """Whether ``parameter`` is annotated ``Any``, ``object`` or not at all."""
+    if parameter.annotation is inspect.Parameter.empty:
+        return True
+    if hint is None and isinstance(parameter.annotation, str):
+        return name_alone(parameter.annotation) in ("Any", "object")
+    named = _unmarked(hint)
+    return named is Any or named is object
+
+
+def _is_call_context(value: Any) -> bool:
+    """Whether ``value`` is of a class of :data:`_CALL_CONTEXTS`, the framework's own."""
+    cls = type(value)
+    listed = (cls.__module__, cls.__qualname__) in _CALL_CONTEXTS
+    return listed and _framework_defines(cls)
+
+
+def _generic_origin(cls: Any) -> Any:
+    """``Run`` for ``Run[int]``; pydantic makes a class of its own for a generic model."""
+    metadata = getattr(cls, "__pydantic_generic_metadata__", None) or {}
+    return typing.get_origin(cls) or metadata.get("origin") or cls
+
+
+def held_state(
+    declared: Mapping[str, tuple[type, ...]], arguments: Mapping[str, Any]
+) -> frozenset[str]:
+    """The parameters of :func:`host_types` that hold an object of the class they name, or
+    naming none, one of :data:`_CALL_CONTEXTS`."""
+    return frozenset(
+        name
+        for name, classes in declared.items()
+        if (
+            isinstance(arguments.get(name), classes)
+            if classes
+            else _is_call_context(arguments.get(name))
+        )
+    )
+
+
+def _is_host_type(cls: type) -> bool:
+    """Whether ``cls`` is an agent framework's own and no kind of value JSON holds: not a
+    TypedDict or other container, a string, a number or an enum, nor a class of pydantic's
+    kind. The one model that counts is one JSON can say nothing in."""
+    context = getattr(sys.modules.get("agent_airlock.context"), "AirlockContext", None)
+    if cls is context:
+        return True  # its schema hook refuses to build one
+    if issubclass(cls, BaseModel):
+        # The MCP SDK's ``Context``: no field and no extra key, so JSON puts nothing in one.
+        empty = not cls.model_fields and cls.model_config.get("extra") != "allow"
+        return empty and _framework_defines(cls)
+    if issubclass(cls, Mapping | Sequence | Set | numbers.Number | enum.Enum):
+        return False
+    if is_pydantic_class(cls) or _model_can_write(cls):
+        return False
+    return _framework_defines(cls) or _in_fastmcp_slim(cls)
+
+
+def _in_fastmcp_slim(cls: type) -> bool:
+    """Whether ``cls`` is one of FastMCP's as ``fastmcp-slim`` ships it: from 3.4 the
+    ``fastmcp`` distribution holds no module of its own."""
+    module = sys.modules.get(cls.__module__)
+    filename = getattr(module, "__file__", None)
+    if cls.__module__.partition(".")[0] != "fastmcp" or not isinstance(filename, str):
+        return False
+    return _resolves_to(module, cls.__qualname__, cls) and _listed_in(filename, "fastmcp-slim")
+
+
+def is_pydantic_class(cls: type) -> bool:
+    """Whether pydantic may build a ``cls`` from model JSON by a rule of its own: a class of
+    pydantic's or derived from one, ``pydantic.v1``'s included, or one with a schema or
+    validator hook of either version. A dataclass is not told here."""
+    if hasattr(cls, "__get_pydantic_core_schema__") or hasattr(cls, "__get_validators__"):
+        return True
+    return any(
+        str(getattr(base, "__module__", "")).partition(".")[0] in ("pydantic", "pydantic_core")
+        for base in cls.__mro__
+    )
 
 
 def signature_of(func: Any) -> inspect.Signature | None:
@@ -426,7 +833,8 @@ def bind_arguments(
         skip_first: Leave out the first positional argument: the host's run wrapper,
             which model JSON cannot have built (``ContextExtractor.run_wrapper``).
         named: The model classes the tool's annotations name (:func:`named_models`),
-            carried on the result for :func:`iter_argument_values`.
+            carried on the result for :func:`iter_argument_values`. Given, a framework's
+            dataclass the model may have written is bound as a dict of its fields.
 
     Returns:
         A mapping from name to value covering every argument.
@@ -450,7 +858,7 @@ def bind_arguments(
                         arguments[_unshadowed(arguments, str(item_key), name)] = item
                 elif name != first:
                     arguments[name] = value
-            return arguments
+            return _with_framework_data(arguments)
     start = 1 if skip_first else 0
     fallback = BoundArguments(
         (f"arg[{index}]", item) for index, item in enumerate(args) if index >= start
@@ -458,7 +866,13 @@ def bind_arguments(
     fallback.named_models = named
     for item_key, item in kwargs.items():
         fallback[_unshadowed(fallback, str(item_key), "kwargs")] = item
-    return fallback
+    return _with_framework_data(fallback)
+
+
+def first_positional(func: Any) -> str | None:
+    """The parameter ``func``'s first positional argument binds to."""
+    signature = signature_of(func)
+    return _first_positional(signature) if signature is not None else None
 
 
 def _first_positional(signature: inspect.Signature) -> str | None:
@@ -550,7 +964,11 @@ def is_framework_object(value: Any) -> bool:
     editable install, is not a framework's, so it is walked. The answer is cached per
     class.
     """
-    cls = type(value)
+    return _framework_defines(type(value))
+
+
+def _framework_defines(cls: type) -> bool:
+    """:func:`is_framework_object` for a class."""
     with _framework_types_lock:
         known = _framework_types.get(cls)
     if known is None:

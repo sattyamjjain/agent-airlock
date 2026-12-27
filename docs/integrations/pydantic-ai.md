@@ -154,7 +154,10 @@ PydanticAIAdapter(defer_escalations=True).wrap_agent(agent, policy=policy)
 - The escalated call raises pydantic-ai's `ApprovalRequired` before Airlock runs, so it
   spends nothing. The run ends with a `DeferredToolRequests` (put it in the agent's
   `output_type`), or a `HandleDeferredToolCalls` handler resolves it inline. Its metadata
-  carries `{"airlock": {"rule": ..., "reason": ...}}`.
+  carries `{"airlock": {"rule": ..., "reason": ...}}`, and since 1.3.14 a `state` when the
+  built arguments hold more than the call's JSON (an attribute `__post_init__` sets). It is
+  there for information: a resumed call is built again from its JSON, so it may differ, and
+  the approval is recorded for what the resumed call holds.
 - When a run resumes with the call approved, the adapter records one approval of exactly
   the arguments the call runs with (`ToolApproved(override_args=...)` included) in the
   policy's `approval_ledger`, and the call claims it at step 2. An approved call is not a

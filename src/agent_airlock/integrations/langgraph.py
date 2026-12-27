@@ -55,7 +55,7 @@ from pydantic import BaseModel
 
 from .._log import structlog
 from .._tool_tags import tags_key, tool_tags
-from ..approvals import ApprovalLedger, args_digest
+from ..approvals import ApprovalLedger, binding_digest, shown_arguments
 from ..config import AirlockConfig
 from ..core import Airlock
 from ..policy import PolicyEscalation, PolicyViolation, SecurityPolicy
@@ -237,7 +237,11 @@ class InterruptApprovals:
 
     @staticmethod
     def binding(request: Any, name: str, arguments: Mapping[str, Any]) -> str:
-        """What an approval of this call is bound to: thread, checkpoint, call, arguments."""
+        """What an approval of this call is bound to: thread, checkpoint, call, arguments.
+
+        Raises:
+            ValueError: No approval can be bound to the arguments.
+        """
         runtime = getattr(request, "runtime", None)
         config = getattr(runtime, "config", None) or {}
         configurable = config.get("configurable", {}) if isinstance(config, Mapping) else {}
@@ -248,7 +252,7 @@ class InterruptApprovals:
             "checkpoint_map": sorted((str(k), str(v)) for k, v in dict(checkpoints).items()),
             "tool_call_id": str((getattr(request, "tool_call", None) or {}).get("id")),
             "tool": name,
-            "args_digest": args_digest(arguments),
+            "args_digest": binding_digest(arguments),
         }
         return hashlib.sha256(json.dumps(fields, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -261,7 +265,7 @@ class InterruptApprovals:
                 "tool": name,
                 "rule": escalation.rule,
                 "reason": escalation.reason,
-                "arguments": dict(arguments),
+                "arguments": shown_arguments(arguments),
                 "binding": binding,
                 "seal": self._mac("ask", binding, name),
             }
@@ -388,7 +392,15 @@ class _Gate:
             return None
         from langgraph.types import interrupt
 
-        binding = self.approvals.binding(request, name, arguments)
+        try:
+            binding = self.approvals.binding(request, name, arguments)
+        except ValueError:
+            logger.warning("langgraph_approval_unbindable", tool=name, rule=escalation.rule)
+            return _tool_message(
+                request,
+                f"AIRLOCK_BLOCK: '{name}' needs an approval (rule {escalation.rule!r}) and none "
+                "can be bound to these arguments, which cannot be read in full",
+            )
         answer = interrupt(self.approvals.ask(binding, name, escalation, arguments))
         if not self.approvals.admit(binding, name, answer):
             logger.warning("langgraph_approval_refused", tool=name, rule=escalation.rule)
@@ -400,7 +412,7 @@ class _Gate:
         ledger = self.policy.approval_ledger
         if ledger is not None:
             ledger.grant(
-                name, args_digest(arguments), expires_at=time.time() + self.grant_ttl_seconds
+                name, binding_digest(arguments), expires_at=time.time() + self.grant_ttl_seconds
             )
         return None
 

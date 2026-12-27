@@ -93,6 +93,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from .._arg_walk import HOST_PARAMS_ATTR
 from .._log import structlog
 from .._tool_tags import carry_tags
 from ..core import Airlock
@@ -226,6 +227,8 @@ def _adopt_identity(
     # declaration on ``func`` (roles, @source / @sink, @requires, @lease_scoped,
     # @reversibility) is copied, merged down its own ``__wrapped__`` chain.
     carry_tags(shim, func)
+    # What ADK fills holds a run's state, not an argument: no approval binds to it (1.3.14).
+    setattr(shim, HOST_PARAMS_ATTR, ADK_INJECTED_PARAMS)
 
 
 def _airlock_guard(

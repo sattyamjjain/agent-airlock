@@ -19,6 +19,7 @@ across the tool's callables the way the call path merges a ``__wrapped__`` chain
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Hashable, Mapping
 from typing import Any
 
@@ -124,6 +125,19 @@ def tool_tags(*holders: Any) -> dict[str, Any]:
     if declared:
         tags[_REVERSIBILITY_ATTRIBUTE] = max(declared, key=_RANK.__getitem__)
     return tags
+
+
+def runs_as(*holders: Any) -> tuple[str, ...]:
+    """The names of the functions ``holders`` run, read as :func:`tool_tags` reads them and
+    through a ``functools.partial``: the one an ``@Airlock`` tool records its call under is
+    among them, whatever name the framework lists the tool by."""
+    names: set[Any] = set()
+    for holder in _distinct(holders):
+        for layer in _chain(holder):
+            while isinstance(layer, functools.partial):
+                layer = layer.func
+            names.update(getattr(item, "__name__", None) for item in _chain(layer))
+    return tuple(sorted(name for name in names if isinstance(name, str)))
 
 
 def carry_tags(target: Any, *holders: Any) -> dict[str, Any]:

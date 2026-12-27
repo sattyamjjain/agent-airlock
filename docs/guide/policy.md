@@ -152,9 +152,9 @@ argument, in the shape frameworks pass one: an attribute named `context`, `ctx`,
 `assistant_id`) and `roles` (or `permissions`, `scopes`). An OpenAI Agents SDK
 `RunContextWrapper` fits when the `context` object you give it carries those fields.
 
-The first argument counts as a run wrapper only when model JSON cannot have built it: an
+The first argument counts as a run wrapper only when the model cannot have written it: an
 agent framework's own object (checked against the framework's installed package) that is
-not a pydantic model, an object whose context is an `AirlockContext` (pydantic never builds
+not a pydantic model and that the framework or the host passed (see below), an object whose context is an `AirlockContext` (pydantic never builds
 one from JSON or a dict), or an instance of a plain class of your own. Anything else, a
 tool's own pydantic model, dataclass, mapping or named tuple with a `context` field
 included, is an ordinary argument: it is never read for identity, and it is checked like
@@ -162,12 +162,22 @@ any other argument. A keyword argument is never read as a run wrapper. Until 0.1
 first argument with one of those attributes was, so the model could write the call's
 identity and roles.
 
-One limit remains: a framework's own dataclass carrying a context (the OpenAI Agents SDK's
-`RunContextWrapper` is one) is trusted, although pydantic can build a dataclass from JSON
-and the result cannot be told from the framework's own. A framework that validated the
-model's JSON into a parameter typed as such a class, and passed it first and positionally,
-would let the model write the identity. No shipped framework does: each injects its own
-run context and leaves it out of the tool's schema.
+A framework's run context can be a dataclass (the OpenAI Agents SDK's `RunContextWrapper`
+is one), which pydantic can also build from JSON. The tool's annotation says which it is:
+
+| The first parameter is annotated | Who fills it | Read for the caller's identity |
+| --- | --- | --- |
+| `RunContextWrapper`, `RunContextWrapper[State]`, or either inside `Annotated` | the SDK, which leaves it out of the tool's schema | yes |
+| `Any`, `object`, or not at all | the host | yes |
+| anything else that names the class, `RunContextWrapper[State] \| None` for one | the model: the parameter is in the tool's schema | no, unless its context is an `AirlockContext` |
+
+An argument of the last kind is an ordinary one: the path, URL and other value checks read
+its fields, an approval binds to it, and its `tool_call_id` names no call. The same holds
+for the other frameworks' run contexts Airlock knows to be dataclasses (PydanticAI's
+`RunContext`, Strands' `ToolContext`). To have the SDK pass its context, annotate the
+parameter with the class alone. Annotate it for the framework that runs the tool: one
+framework's class on a tool given to another is that other framework's to fill, from the
+model's JSON.
 
 When a framework passes the tool no context object, set one around the call. `async with`
 works the same way, and a context object on the call itself comes first:

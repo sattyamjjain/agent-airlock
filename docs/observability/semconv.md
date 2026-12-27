@@ -104,7 +104,7 @@ of the redaction below). The tool is the `airlock.tool_name` attribute.
 | --- | --- | --- |
 | `airlock.block_reason` | string | Set on blocked records: a `BlockReason` value (`validation_error`, `ghost_arguments`, `policy_violation`, `rate_limit`, `sandbox_error`, `path_violation`, `network_blocked`, `capability_denied`, `endpoint_blocked`, `budget_exceeded`, `escalation_required`, `escalation_denied`, `escalation_timeout`, `kill_switch`, `tool_arg_sink`, `path_segment_escape`, `argument_secret`, `policy_indeterminate`, `run_halted`, and the rest of the enum in `agent_airlock.self_heal`), or `"unknown"`. |
 | `airlock.error` | string | The record's error message. |
-| `airlock.args_hash` | string | `agent_airlock.approvals.args_digest` of the arguments: SHA-256 of their canonical JSON, 64 hex characters, the digest approvals and [decision records](../guide/decision-record.md) bind to. `unreadable` when they nest deeper than 32 levels or contain themselves. Never the argument values. |
+| `airlock.args_hash` | string | `agent_airlock.approvals.args_digest` of the arguments: SHA-256 of their canonical JSON, 64 hex characters, as in a [decision record](../guide/decision-record.md). It leaves out attributes set beside an object's fields, which [an approval binds to as well](../guide/bound-approvals.md). `unreadable` when they nest deeper than 32 levels or contain themselves. Never the argument values. |
 | `airlock.policy_id` | string | The policy name the record carries. |
 | `airlock.policy_hash` | string | The policy digest the record carries. |
 | `airlock.unknown_args_mode` | string | `block`, `strip_and_log` or `strip_silent`. |

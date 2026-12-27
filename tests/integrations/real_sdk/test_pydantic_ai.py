@@ -16,14 +16,22 @@ import pytest
 pytest.importorskip("pydantic_ai")
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
-from pydantic import BaseModel, Field  # noqa: E402
+from pydantic import BaseModel, Field, HttpUrl  # noqa: E402
 from pydantic_ai import Agent  # noqa: E402
+from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart  # noqa: E402
+from pydantic_ai.models.function import FunctionModel  # noqa: E402
 from pydantic_ai.models.test import TestModel  # noqa: E402
 
 from agent_airlock import SecurityPolicy  # noqa: E402
+from agent_airlock.approvals import InMemoryApprovalLedger  # noqa: E402
 from agent_airlock.capabilities import Capability, CapabilityPolicy, requires  # noqa: E402
 from agent_airlock.core import OutputWithheldError  # noqa: E402
 from agent_airlock.integrations.pydantic_ai import PydanticAIAdapter  # noqa: E402
+from agent_airlock.oversight import (  # noqa: E402
+    OversightRequest,
+    OversightResponse,
+    OversightVerdict,
+)
 
 
 class Note(BaseModel):
@@ -274,3 +282,43 @@ class TestToolLessModel281:
         assert type(wrapped) is type(unwrapped)
         assert str(wrapped) == str(unwrapped)
         assert "AIRLOCK" not in str(wrapped)
+
+
+class TestApprovalsOfTypedArguments:
+    def test_an_approval_of_one_url_does_not_admit_another(self) -> None:
+        """pydantic-ai hands the tool a URL object built from the model's JSON (1.3.14)."""
+        ran: list[str] = []
+        ledger = InMemoryApprovalLedger()
+
+        def approver(request: OversightRequest) -> OversightResponse:
+            assert request.args_digest is not None
+            ledger.grant(request.tool_name, request.args_digest, expires_at=2**40)
+            return OversightResponse(request_id=request.request_id, verdict=OversightVerdict.DENY)
+
+        policy = SecurityPolicy(
+            allowed_tools=["*"],
+            escalate_tools={"fetch": "ask"},
+            approver=approver,
+            approval_ledger=ledger,
+        )
+
+        def call(url: str) -> None:
+            def model(messages: list, _info: object) -> ModelResponse:
+                if len(messages) == 1:
+                    return ModelResponse(parts=[ToolCallPart("fetch", {"url": url})])
+                return ModelResponse(parts=[TextPart("done")])
+
+            agent = Agent(FunctionModel(model))
+
+            @agent.tool_plain
+            def fetch(url: HttpUrl) -> str:
+                ran.append(str(url))
+                return "fetched"
+
+            _wrap(agent, policy).run_sync("go")
+
+        call("https://ok.example/")
+        call("http://169.254.169.254/latest/")
+        assert ran == []
+        call("https://ok.example/")
+        assert ran == ["https://ok.example/"]

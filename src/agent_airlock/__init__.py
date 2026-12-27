@@ -148,6 +148,7 @@ from .conversation import (
 )
 from .core import (
     Airlock,
+    ArgumentsChangedError,
     OutputUnreadableError,
     SandboxExecutionError,
     SandboxUnavailableError,
@@ -800,6 +801,7 @@ __all__ = [
     # Core
     "Airlock",
     "airlock",
+    "ArgumentsChangedError",
     "OutputUnreadableError",
     # Config
     "AirlockConfig",
