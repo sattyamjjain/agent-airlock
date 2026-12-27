@@ -468,11 +468,14 @@ If you discover a security vulnerability in Agent-Airlock:
 2. Report it privately via [GitHub Security Advisories](https://github.com/sattyamjjain/agent-airlock/security/advisories/new), or email sattyamjain96@gmail.com
 3. Include:
    - Description of the vulnerability
-   - Steps to reproduce
+   - The release or full commit hash you tested
+   - A reproducer: the smallest script, policy or input that shows it on that commit, what
+     Airlock decides and what you expected
    - Potential impact
    - Suggested fix (if any)
 
-We aim to respond within 48 hours and provide a fix within 7 days for critical issues.
+The response targets, and the rule for reports written with AI help, are in the repository's
+[SECURITY.md](https://github.com/sattyamjjain/agent-airlock/blob/main/SECURITY.md#reporting-a-vulnerability).
 
 ---
 

@@ -19,6 +19,10 @@ claims too; their rules are on the [benchmarks page](benchmarks-and-red-team.md)
   ([why](../decisions/2026-12-06-claims-need-code-and-test.md)). That covers README, docs,
   preset descriptions, plugin and listing copy, and outward material outside the repo (the
   pitch deck, launch posts, upstream contributions).
+- **Reports and advisories.** `SECURITY.md` alone states the response targets; other pages
+  link to it. A vulnerability report names a commit and carries a reproducer a person has
+  run, whoever or whatever wrote it. Each published advisory sits in one class of the threat
+  model's table (`tests/test_security_docs_1_4_0.py`).
 - **Words.** Standards: "maps to" or "produces evidence for". Never "compliant",
   "certified" or "quantum-safe" (same decision). Positioning: a type-checker and contract
   layer for AI tool calls, never a "firewall"

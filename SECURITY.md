@@ -156,9 +156,20 @@ If you discover a security vulnerability in Agent-Airlock, please report it resp
 2. Report it privately via [**GitHub Security Advisories**](https://github.com/sattyamjjain/agent-airlock/security/advisories/new) ("Report a vulnerability" on the repo's Security tab), or email **sattyamjain96@gmail.com**
 3. Include:
    - Description of the vulnerability
-   - Steps to reproduce
+   - The release or full commit hash you tested
+   - A reproducer: the smallest script, policy or input that shows it on that commit, what
+     Airlock decides and what you expected
    - Potential impact
    - Suggested fix (if any)
+
+**Reports written with AI help are welcome when they meet the same bar.** A person runs the
+reproducer on the commit the report names, reads the whole report and checks that it says
+what happened, before sending it. Say in the report that this was done, and which parts a
+tool wrote. A report with no reproducer gets a request for one; scanner output or a model's
+reading of the code is a lead, and becomes a report once someone has run it.
+
+[What is not a vulnerability](docs/explanation/threat-model.md#what-is-not-a-vulnerability)
+lists what is better filed as an ordinary issue.
 
 [Review wanted](docs/security/review-wanted.md) names the five parsers where outside review
 helps most, what a useful finding looks like, and how reporters are credited.
@@ -210,8 +221,8 @@ a reconstruction of why each historical finding cleared.
 
 The installed core is **Pydantic-only** — `pydantic>=2.0,<3.0`.
 That is enforced by the `bare-install` CI job rather than asserted here, and it is the
-reason the dependency-vulnerability surface is close to nil: there are two runtime
-dependencies to scan. Optional extras pull more, and are the caller's choice to audit.
+reason the dependency-vulnerability surface is close to nil: there is one runtime
+dependency, with what it installs, to scan. Optional extras pull more, and are the caller's choice to audit.
 
 ### ReDoS Analysis
 
