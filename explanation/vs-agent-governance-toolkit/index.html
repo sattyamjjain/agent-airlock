@@ -5924,6 +5924,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../integrations/agt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent Governance Toolkit
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../integrations/claude-code-permission-prompt/" class="md-nav__link">
         
   
@@ -7814,12 +7842,14 @@ different name).</p>
 <a href="https://github.com/microsoft/agent-governance-toolkit/blob/v5.0.0/docs/tutorials/08-opa-rego-cedar-policies.md">Tutorial 08</a>
 describes <code>PolicyEvaluator.add_backend()</code>: an object with a <code>name</code> and an
 <code>evaluate(context)</code> that returns a <code>BackendDecision</code>.
+Since 1.4.0 Airlock ships one:
+<a href="../../integrations/agt/"><code>AirlockPolicyBackend</code></a>, in the <code>[agt]</code> extra, runs Airlock's
+argument contract and policy as a backend of the toolkit's own evaluator, and CI runs it
+through that evaluator and the toolkit's LangGraph kernel.
 <a href="https://github.com/sattyamjjain/agent-airlock/blob/main/examples/agt_policy_backend.py"><code>examples/agt_policy_backend.py</code></a>
-runs Airlock's argument contract as one such backend, and in the pinned environment it
-makes 6 of 6 decisions as expected. It is an example, not a shipped adapter. The tutorial
-also says backends are consulted only when no YAML rule matches, so a YAML rule that
-allows a tool by name decides the call before the contract sees it. Whether Airlock should
-ship this as a plug-in for the toolkit is not decided.</p>
+makes 6 of 6 decisions as expected with it. The evaluator asks a backend only when no YAML
+rule matches, so a YAML rule that allows a tool by name decides the call before the
+contract sees it; the integration page lists that and the other limits.</p>
 <h2 id="re-running-it">Re-running it<a class="headerlink" href="#re-running-it" title="Permanent link">&para;</a></h2>
 <p><code>benchmarks/vs_agt/RESULTS.md</code> holds the pre-registered corpus, the four configurations
 with their documentation links, the scoring rule, the hash-pinned toolkit environment and
