@@ -379,10 +379,65 @@ def _safe_repr(value: Any) -> str:
     The audit record is written after the tool ran: until 0.10.28 an argument whose
     ``repr`` raised escaped the call there, and the call left no record.
     """
+    return _read_repr(value)[0]
+
+
+#: The types whose ``repr`` writes every part of the value (1.4.0), exact types only: a
+#: subclass may override ``__repr__``.
+_PLAIN_SCALARS = (str, int, float, bool, type(None), bytes)
+_PLAIN_CONTAINERS = (list, tuple, set, frozenset, dict)
+
+
+#: Printable characters that draw as nothing (1.4.0): the grapheme joiner, the Hangul
+#: fillers, the Khmer inherent vowels, the Mongolian and other variation selectors (Unicode's
+#: printable default-ignorable code points) and the blank braille pattern. ``repr`` writes
+#: them as they are, so ``'to'`` and ``'to\u3164'`` read the same.
+_BLANK_CHARACTERS = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0")
+_BLANK_RANGES = ((0x180B, 0x180F), (0xFE00, 0xFE0F), (0xE0100, 0xE01EF))
+
+
+def _draws_nothing(text: str) -> bool:
+    """Whether ``text`` holds a character a reader cannot see (:data:`_BLANK_CHARACTERS`)."""
+    return any(
+        ch in _BLANK_CHARACTERS or any(low <= ord(ch) <= high for low, high in _BLANK_RANGES)
+        for ch in text
+        if not ch.isascii()
+    )
+
+
+def _plain_data(value: Any, depth: int = 0, holding: frozenset[int] = frozenset()) -> bool:
+    """Whether ``repr(value)`` shows all of it: scalars of ``_PLAIN_SCALARS`` and lists,
+    tuples, sets and dicts of them, at most 32 levels deep, none inside itself (written
+    ``[...]``), and no string holding a character that draws as nothing. Anything else, a
+    model, a dataclass, a subclass or an object whose ``repr`` leaves a field out, is not
+    plain. Only reached for a ``repr`` of 200 characters or fewer, so the walk is short."""
+    kind = type(value)
+    if kind is str:
+        return not _draws_nothing(value)
+    if kind in _PLAIN_SCALARS:
+        return True
+    if kind not in _PLAIN_CONTAINERS or depth >= 32 or id(value) in holding:
+        return False
+    inside = holding | {id(value)}
+    children = [part for pair in value.items() for part in pair] if kind is dict else value
+    return all(_plain_data(child, depth + 1, inside) for child in children)
+
+
+def _shown_as_passed(name: str, key: Any) -> bool:
+    """Whether the preview's ``name`` is the name the argument was passed under, readable:
+    not masked, not numbered apart from another, not a label beside a name it shadows (a
+    ``**kwargs`` key repeating a positional-only parameter, ``_arg_walk.ArgumentName``),
+    and holding nothing a terminal would not draw (1.4.0)."""
+    passed = getattr(key, "key", key)
+    return name == str(key) == str(passed) and name.isprintable() and not _draws_nothing(name)
+
+
+def _read_repr(value: Any) -> tuple[str, bool]:
+    """:func:`_safe_repr`'s text, and whether it is ``repr(value)`` (not the type name)."""
     try:
-        return repr(value)
+        return repr(value), True
     except Exception:  # noqa: BLE001 - an argument with no repr is named by its type
-        return f"<{type(value).__name__}>"
+        return f"<{type(value).__name__}>", False
 
 
 class AuditLogger:
@@ -740,21 +795,45 @@ class AuditLogger:
         0.10.20 only the parameter name was checked, and ``send_email(to=...)`` wrote the
         address as given into a log that lands in the working directory by default.
         """
+        return AuditLogger._preview_args(args)[0]
+
+    @staticmethod
+    def _preview_args(args: dict[str, Any]) -> tuple[dict[str, str], tuple[str, ...]]:
+        """:meth:`_redact_args`'s previews, and the names of those not shown whole (1.4.0).
+
+        A preview shows a value whole only when it is the value's own text, unchanged: not
+        replaced because of the parameter's name, not cut to length, not masked (a mask
+        can cover more than a secret, a whole PEM block with a command inside it), and the
+        ``repr`` of plain data (:func:`_plain_data`), since another object's ``repr`` can
+        leave fields out. A name :func:`_shown_as_passed` refuses (masked, numbered apart
+        from another that masks the same, a label beside a name it shadows, or one a
+        terminal would not draw as written) is listed too: the person cannot tell which
+        argument it stands for. An approval request passes these names on
+        (``OversightRequest.args_preview_partial``), so the person deciding knows which
+        arguments the preview does not show them. The previews are the ones
+        :meth:`_redact_args` has always written.
+        """
         result: dict[str, str] = {}
+        partial: list[str] = []
         for key, value in args.items():
             # Check if parameter name suggests sensitive data
             key_lower = key.lower()
             if any(sensitive in key_lower for sensitive in AUDIT_REDACT_PARAMS):
-                preview = "[REDACTED]"
+                preview, whole = "[REDACTED]", False
             elif isinstance(value, str) and len(value) > 100:
-                # Truncate long string arguments
-                preview = _masked(value)[:100] + "..."
+                # Truncate long string arguments (so never shown whole)
+                preview, whole = _masked(value)[:100] + "...", False
             else:
                 # Convert to string representation
-                preview = _masked(_safe_repr(value))[:200]
-            result[_unique_key(result, masked_name(str(key)))] = preview
-
-        return result
+                text, read = _read_repr(value)
+                shown = _masked(text)
+                preview = shown[:200]
+                whole = read and len(text) <= 200 and shown == text and _plain_data(value)
+            name = _unique_key(result, masked_name(str(key)))
+            result[name] = preview
+            if not whole or not _shown_as_passed(name, key):
+                partial.append(name)
+        return result, tuple(partial)
 
     @staticmethod
     def _preview_result(result: Any, blocked: bool) -> str:

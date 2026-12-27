@@ -15,9 +15,14 @@ An escalated call (`SecurityPolicy.escalate_tools`) asks `policy.approver` with 
 | `args_preview` | the arguments by name, masked like an audit preview: a value under a secret-sounding name is `[REDACTED]`, personal data and keys are masked |
 | `agent_id`, `session_id` | the call's identity, when it carries one |
 | `policy_digest` | the digest of the policy that escalated, frozen or not, so a stored decision can be checked against the policy in force on resume |
-| `expires_at` | `requested_at` plus `escalation_timeout_seconds` |
+| `expires_at` | `requested_at` plus `escalation_timeout_seconds`, or the last time a datetime holds when the timeout reaches past it (an infinite one included; 1.4.0) |
+| `args_preview_partial` | the `args_preview` names whose preview is not the value's own text, whole: replaced because of the name, cut to length, masked, the `repr` of anything but plain data (a model or dataclass `repr` can leave a field out, a subclass can write any `repr`), a string holding a character a terminal draws as nothing, or a type name standing in for a `repr` that raised; and a name the preview masks, numbers or writes beside a name it shadows, or one a terminal would not draw as written (1.4.0). Show them to the person deciding: they have not seen those values, though the call stays bound to `args_digest` |
 
-The fields have defaults, so an approver written for 0.10.28 keeps working.
+The fields have defaults, so an approver written for 0.10.28 keeps working. Until 1.4.0 an
+infinite or very large `escalation_timeout_seconds` raised `OverflowError` out of the
+guarded call while the request was built; now such a timeout is no deadline. A timeout
+of 0, or a negative or NaN one set on the policy after it was built, is no time at all:
+the call is refused as `escalation_timeout` whatever the approver answers.
 
 To bind its decision, the approver echoes the digest:
 
@@ -36,6 +41,11 @@ def approver(request: OversightRequest) -> OversightResponse:
 
 A response that echoes another digest is refused as `policy_indeterminate`. A response
 with no `args_digest` is read as before.
+
+Airlock ships no approval channel: the approver is yours.
+[`examples/webhook_approver.py`](https://github.com/sattyamjjain/agent-airlock/blob/main/examples/webhook_approver.py)
+is one to copy and adapt, an approver that posts the request to an HTTPS approval service
+and checks its HMAC-signed answer, with a loopback service that asks at the terminal.
 
 More refusals cover the time between the decision and the call:
 

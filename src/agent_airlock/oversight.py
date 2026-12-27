@@ -56,6 +56,7 @@ import functools
 import inspect
 import math
 import threading
+import time
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -107,10 +108,22 @@ class OversightRequest:
         policy_digest: The digest of the ``SecurityPolicy`` that escalated, so a decision
             stored with it can be checked against the policy in force on resume.
         expires_at: ISO 8601 UTC time after which no answer is taken
-            (``requested_at`` plus the timeout).
+            (``requested_at`` plus the timeout; the last time a datetime holds when the
+            timeout reaches past it, an infinite one included).
+        args_preview_partial: The ``args_preview`` names whose preview is not the value's
+            own text, whole (1.4.0): replaced because of the name, cut to length, masked by
+            the sanitizer, the ``repr`` of anything but plain data (strings, numbers,
+            bools, None, bytes, and lists, tuples, sets and dicts of them, exact types
+            only), whose ``repr`` can leave a field out, a string holding a character a
+            terminal draws as nothing, or a type name standing in for a ``repr`` that
+            raised; and a name the preview masks, numbers or writes beside a name it
+            shadows, or one a terminal would not draw as written. A person approving the
+            call has not seen these values; the arguments that run are bound by
+            ``args_digest`` all the same.
 
-    The last six fields arrived in 0.10.29, with defaults, so an approver written for
-    0.10.28 keeps working.
+    The six fields from ``args_digest`` to ``expires_at`` arrived in 0.10.29, and
+    ``args_preview_partial`` in 1.4.0, with defaults, so an approver written for 0.10.28
+    keeps working.
     """
 
     request_id: str
@@ -125,6 +138,7 @@ class OversightRequest:
     session_id: str | None = None
     policy_digest: str | None = None
     expires_at: str | None = None
+    args_preview_partial: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -169,10 +183,58 @@ class _ApproverOutcome:
 
 
 def _deadline(timeout_seconds: float) -> float | None:
-    """``timeout_seconds`` as a wait bound: None for no bound, never below 0."""
-    if math.isinf(timeout_seconds):
+    """``timeout_seconds`` as a wait bound: None (no bound) only for positive infinity.
+
+    Never below 0: a negative timeout, negative infinity and NaN (which a policy refuses
+    when built, but a field set afterwards can hold) are no time at all.
+    """
+    if timeout_seconds == math.inf:
         return None
     return max(0.0, timeout_seconds)
+
+
+def _seconds(timeout: float) -> float:
+    """``timeout`` as a float; an int too large for one is infinite, with its sign (1.4.0).
+
+    ``float()`` raises ``OverflowError`` on an int past about 1.8e308, and until 1.4.0 that
+    escaped the guarded call while its request was built.
+    """
+    try:
+        return float(timeout)
+    except OverflowError:
+        return math.inf if timeout > 0 else -math.inf
+
+
+def _expires_at(now: _dt.datetime, timeout_seconds: float) -> str:
+    """``now`` plus the timeout, ISO 8601; the last time a datetime holds past that (1.4.0).
+
+    The timeout is read as :func:`_deadline` reads it (never below 0). Until 1.4.0 an
+    infinite or very large timeout raised ``OverflowError`` out of the guarded call when
+    its request was built: ``timedelta`` holds no infinity, and a date stops at year 9999.
+    """
+    try:
+        return (now + _dt.timedelta(seconds=max(0.0, timeout_seconds))).isoformat()
+    except OverflowError:
+        return _dt.datetime.max.replace(tzinfo=_dt.UTC).isoformat()
+
+
+def _join_within(worker: threading.Thread, timeout_seconds: float) -> None:
+    """Wait for ``worker`` at most ``timeout_seconds`` (no bound when infinite), however long.
+
+    ``Thread.join`` refuses a wait past ``threading.TIMEOUT_MAX`` (about 292 years here,
+    about 49.7 days on Windows) with ``OverflowError``, which until 1.4.0 escaped the
+    guarded call. A longer wait is joined a piece at a time, so the deadline still holds.
+    """
+    bound = _deadline(timeout_seconds)
+    if bound is None:
+        worker.join()
+        return
+    ends = time.monotonic() + bound
+    while worker.is_alive():
+        left = ends - time.monotonic()
+        if left <= 0:
+            return
+        worker.join(min(left, threading.TIMEOUT_MAX))
 
 
 def _call_with_deadline(
@@ -201,8 +263,10 @@ def _call_with_deadline(
     context = contextvars.copy_context()
     worker = threading.Thread(target=context.run, args=(run,), name="airlock-approver", daemon=True)
     worker.start()
-    worker.join(_deadline(timeout_seconds))
-    if not box:
+    _join_within(worker, timeout_seconds)
+    if not box or _deadline(timeout_seconds) == 0.0:
+        # (1.4.0) no time at all takes no answer, as on the async path and the permission
+        # prompt: until then an approver that answered before the first look was taken
         return _ApproverOutcome("timeout")
     outcome = box[0]
     if outcome.kind == "answered" and inspect.iscoroutine(outcome.value):
@@ -222,7 +286,8 @@ async def _await_with_deadline(
     of the deadline and cancelled when it runs out.
     """
     loop = asyncio.get_running_loop()
-    ends = None if math.isinf(timeout_seconds) else loop.time() + max(0.0, timeout_seconds)
+    bound = _deadline(timeout_seconds)
+    ends = None if bound is None else loop.time() + bound
     try:
         if inspect.iscoroutinefunction(approver):
             outcome = _ApproverOutcome("answered", value=approver(request))
@@ -343,20 +408,21 @@ def requires_human_oversight(
 
     Raises:
         TypeError: ``approver`` is not callable.
-        ValueError: ``timeout_seconds`` is negative. The decorated function raises
-            ``ValueError`` too, before the approver is asked, when the call's arguments
-            cannot be digested, or hold an object whose value the digest cannot read
-            (1.3.14): no approval could be bound to them.
+        ValueError: ``timeout_seconds`` is negative or NaN (NaN since 1.4.0: it built
+            no request, and ``SecurityPolicy.escalation_timeout_seconds`` refuses it too).
+            The decorated function raises ``ValueError`` too, before the approver is
+            asked, when the call's arguments cannot be digested, or hold an object whose
+            value the digest cannot read (1.3.14): no approval could be bound to them.
     """
     if not callable(approver):
         raise TypeError(f"approver must be callable; got {type(approver).__name__}")
-    if timeout_seconds < 0.0:
+    if not timeout_seconds >= 0.0:
         raise ValueError(f"timeout_seconds must be non-negative; got {timeout_seconds!r}")
 
     def decorator(fn: F) -> F:
         @functools.wraps(fn)
         def wrapped(*args: Any, **kwargs: Any) -> Any:
-            request = _decorator_request(fn, args, kwargs, channel, float(timeout_seconds))
+            request = _decorator_request(fn, args, kwargs, channel, _seconds(timeout_seconds))
             if request.args_digest is None:
                 # a grant with no digest binds nothing: the call would run with whatever
                 # the arguments had become while the approver decided
@@ -373,7 +439,7 @@ def requires_human_oversight(
                 },
             )
 
-            outcome = _call_with_deadline(approver, request, timeout_seconds)
+            outcome = _call_with_deadline(approver, request, request.timeout_seconds)
             if outcome.kind == "raised" and outcome.error is not None:
                 raise outcome.error
             response = outcome.value
@@ -497,6 +563,9 @@ def _decorator_request(
     from .audit import AuditLogger
 
     now = _dt.datetime.now(_dt.UTC)
+    preview, partial = AuditLogger._preview_args(
+        shown_arguments(_bound_arguments(fn, args, kwargs))
+    )
     return OversightRequest(
         request_id=str(uuid.uuid4()),
         tool_name=fn.__name__,
@@ -505,8 +574,9 @@ def _decorator_request(
         timeout_seconds=timeout_seconds,
         requested_at=now.isoformat(),
         args_digest=_bound_digest(fn, args, kwargs),
-        args_preview=AuditLogger._redact_args(shown_arguments(_bound_arguments(fn, args, kwargs))),
-        expires_at=(now + _dt.timedelta(seconds=timeout_seconds)).isoformat(),
+        args_preview=preview,
+        expires_at=_expires_at(now, timeout_seconds),
+        args_preview_partial=partial,
     )
 
 

@@ -54,7 +54,7 @@ import inspect
 import json
 import os
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
 
 from .._held_arguments import set_apart
@@ -63,7 +63,14 @@ from ..approvals import binding_digest, shown_arguments
 from ..audit import AuditLogger
 from ..kill_switch.registry import get as _kill_switch_get
 from ..kill_switch.registry import is_frozen as _kill_switch_frozen
-from ..oversight import OversightRequest, OversightResponse, OversightVerdict
+from ..oversight import (
+    OversightRequest,
+    OversightResponse,
+    OversightVerdict,
+    _deadline,
+    _expires_at,
+    _seconds,
+)
 from ..policy import AgentIdentity, PolicyEscalation, PolicyViolation, SecurityPolicy
 from ..self_heal import handle_escalation, handle_policy_violation, refusal_text
 
@@ -241,10 +248,14 @@ async def _ask(approver: Any, request: OversightRequest) -> Any:
         asyncio.TimeoutError: The deadline passed first.
     """
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + request.timeout_seconds
-    answer = await asyncio.wait_for(asyncio.to_thread(approver, request), request.timeout_seconds)
+    # read as @Airlock reads it (1.4.0): until then a NaN set on the policy waited for the
+    # approver, however long it took
+    bound = _deadline(request.timeout_seconds)
+    deadline = None if bound is None else loop.time() + bound
+    answer = await asyncio.wait_for(asyncio.to_thread(approver, request), bound)
     if inspect.isawaitable(answer):
-        answer = await asyncio.wait_for(answer, max(0.0, deadline - loop.time()))
+        left = None if deadline is None else max(0.0, deadline - loop.time())
+        answer = await asyncio.wait_for(answer, left)
     return answer
 
 
@@ -291,7 +302,8 @@ async def _escalate(
         detail = "the input cannot be read in full, so no approval can be bound to it"
         return refused("indeterminate", detail, cause="arguments"), "escalation_unbindable"
     now = datetime.now(UTC)
-    timeout = float(policy.escalation_timeout_seconds)
+    timeout = _seconds(policy.escalation_timeout_seconds)
+    preview, partial = AuditLogger._preview_args(shown_arguments(tool_input))
     request = OversightRequest(
         request_id=str(uuid.uuid4()),
         tool_name=tool,
@@ -304,10 +316,11 @@ async def _escalate(
         timeout_seconds=timeout,
         requested_at=now.isoformat(),
         args_digest=digest,
-        args_preview=AuditLogger._redact_args(shown_arguments(tool_input)),
+        args_preview=preview,
         agent_id=agent.agent_id if agent is not None else None,
         policy_digest=policy._compute_policy_digest(),
-        expires_at=(now + timedelta(seconds=timeout)).isoformat(),
+        expires_at=_expires_at(now, timeout),
+        args_preview_partial=partial,
     )
     try:
         answer = await _ask(policy.approver, request)

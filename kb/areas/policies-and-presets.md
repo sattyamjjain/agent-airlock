@@ -53,8 +53,35 @@ and the guard protocol are on [call path](call-path.md).
 ## Approvals
 
 - The operator supplies the approval channel (`approver`, `oversight.py`). Airlock ships no
-  Slack, PagerDuty or CLI approver. A request/response channel grafted onto the audit
-  emitter was proposed and rejected: it would have put a transport inside Airlock.
+  Slack, PagerDuty, CLI or webhook approver. A request/response channel grafted onto the
+  audit emitter was proposed and rejected: it would have put a transport inside Airlock.
+- `examples/webhook_approver.py` is a webhook approver on that hook (HMAC-SHA256 both ways,
+  poll on 202, no redirects, 64 KiB strict-JSON answers, a request with no `args_digest`
+  or anything unreadable refuses), kept an example, never an `agent_airlock` module
+  ([why](../decisions/2026-12-26-webhook-approver-is-an-example.md)). Its tests are
+  `tests/test_example_webhook_approver.py`.
+- The request names the arguments its preview does not show whole
+  (`args_preview_partial`, 1.4.0: replaced by name, cut to length, masked, a `repr` of
+  anything but plain data (`audit._plain_data`: exact types only, since a subclass writes
+  any `repr` it likes, and no string holding a character that draws as nothing), or a
+  type name for a `repr` that raised, and any name `audit._shown_as_passed` refuses:
+  masked, numbered, a label beside a shadowed name, or one a terminal would not draw as
+  written; a mask counts as not shown, since it can cover more than a secret, and a
+  model's `repr` can leave a field out). An infinite or very large escalation timeout is
+  no deadline, and `expires_at` stops at `datetime.max`: until 1.4.0 it raised
+  `OverflowError` out of the call. Only positive infinity is no deadline; zero, a
+  negative timeout, minus infinity and a NaN set on a policy after it was built are no
+  time at all, so the sync path takes no answer in them either (`_call_with_deadline`),
+  as the async path and the permission prompt never did. `SecurityPolicy` stores an int
+  no float holds as infinity, and its digest writes one too long for JSON, set later, as
+  infinity (`_timeout_payload`). All three
+  request builders (`core._oversight_request`, `oversight._decorator_request`, the
+  permission prompt's `_escalate`) share `AuditLogger._preview_args`, `oversight._seconds`
+  and `oversight._expires_at`, and every wait reads its bound through
+  `oversight._deadline`; a fourth must too. A sync wait is joined in pieces of at most
+  `threading.TIMEOUT_MAX` (`_join_within`), never read as no deadline: Windows' limit is
+  about 49.7 days. `@requires_human_oversight` refuses arguments it cannot digest before
+  it asks, since a grant with no digest binds nothing.
 - In process, a matched escalation with no approver refuses. The doors answer "ask"
   instead ([doors](doors.md)).
 - An approval binds to the call it approves. The request carries `args_digest`, one-shot

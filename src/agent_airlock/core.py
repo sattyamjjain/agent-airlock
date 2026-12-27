@@ -74,7 +74,7 @@ from collections.abc import (
     Sequence,
 )
 from contextvars import ContextVar
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from os import PathLike
 from pathlib import Path, PurePath
 from types import MappingProxyType
@@ -5892,11 +5892,11 @@ class Airlock:
         call: _BoundCall,
     ) -> Any:
         """The request an escalated call asks the approver, bound to its arguments."""
-        from .oversight import OversightRequest
+        from .oversight import OversightRequest, _expires_at, _seconds
 
         now = datetime.now(UTC)
-        timeout = float(policy.escalation_timeout_seconds)
-        preview = AuditLogger._redact_args(shown_arguments(call.arguments))
+        timeout = _seconds(policy.escalation_timeout_seconds)
+        preview, partial = AuditLogger._preview_args(shown_arguments(call.arguments))
         return OversightRequest(
             request_id=str(uuid.uuid4()),
             tool_name=func_name,
@@ -5909,7 +5909,8 @@ class Airlock:
             agent_id=context.agent_id,
             session_id=context.session_id,
             policy_digest=policy._compute_policy_digest(),
-            expires_at=(now + timedelta(seconds=timeout)).isoformat(),
+            expires_at=_expires_at(now, timeout),
+            args_preview_partial=tuple(str(name) for name in partial),
         )
 
     def _changed_since_approval(self, func_name: str, call: _BoundCall) -> AirlockResponse | None:

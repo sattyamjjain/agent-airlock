@@ -112,6 +112,8 @@ class OversightRequest:
     session_id: str | None = None
     policy_digest: str | None = None        # @Airlock escalations only
     expires_at: str | None = None           # requested_at + timeout
+    # 1.4.0, with a default:
+    args_preview_partial: tuple[str, ...] = ()  # args_preview names not shown whole
 
 
 @dataclass(frozen=True)

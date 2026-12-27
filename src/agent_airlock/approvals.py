@@ -262,7 +262,11 @@ def _names(names: Collection[Any]) -> tuple[str, ...]:
 def shown_arguments(arguments: Mapping[str, Any]) -> dict[str, Any]:
     """The arguments as a person who approves the call is shown them (1.3.14): each by its
     name, and beside them their :func:`shown_state`. An argument whose name reads as state
-    of another (a ``**kwargs`` key ``line.total``) is shown as ``'line.total' (argument)``."""
+    of another (a ``**kwargs`` key ``line.total``) is shown as ``'line.total' (argument)``.
+    A label that is not the name the value was passed or stands under keeps that name as its
+    ``ArgumentName.key``, so the request lists it as not shown as passed (1.4.0)."""
+    from ._arg_walk import ArgumentName
+
     state = shown_state(arguments)
     names = {str(name) for name in arguments}
     shown: dict[str, Any] = {}
@@ -270,7 +274,8 @@ def shown_arguments(arguments: Mapping[str, Any]) -> dict[str, Any]:
         label = str(name)
         if label in state or _reads_as_state(label, names):
             label = f"{label!r} (argument)"
-        shown[_free_label(label, shown.keys() | state.keys())] = value
+        free = _free_label(label, shown.keys() | state.keys())
+        shown[ArgumentName(free, str(getattr(name, "key", name)))] = value
     return {**shown, **state}
 
 
@@ -298,6 +303,8 @@ def shown_state(arguments: Mapping[str, Any]) -> dict[str, Any]:
     The first 50 are shown, those JSON may have written before the others, and the rest are
     counted by name under ``and N more``. The approval binds to every one.
     """
+    from ._arg_walk import ArgumentName
+
     host: frozenset[str] = getattr(arguments, "host_params", frozenset())
     contexts = dict(_run_contexts(arguments))
     found: list[_State] = []
@@ -308,10 +315,10 @@ def shown_state(arguments: Mapping[str, Any]) -> dict[str, Any]:
     found.sort(key=lambda held: held.kept is None)
     shown: dict[str, Any] = {}
     for held in found[:_SHOWN_STATE]:
-        shown[_free_label(held.shown, shown)] = held.value
+        shown[ArgumentName(_free_label(held.shown, shown), held.shown)] = held.value
     rest = found[_SHOWN_STATE:]
     if rest:
-        shown[f"and {len(rest)} more"] = _counted(rest)
+        shown[ArgumentName(f"and {len(rest)} more", "")] = _counted(rest)
     return shown
 
 

@@ -370,6 +370,19 @@ class RateCharge:
             limiter.release()
 
 
+def _timeout_payload(timeout: Any) -> Any:
+    """``escalation_timeout_seconds`` as the digest writes it: as given, but an int too long
+    for JSON to write as the infinity it stands for (1.4.0). ``__post_init__`` stores such
+    an int as infinity; one set later made every escalated call raise ``ValueError`` while
+    the policy digest was built."""
+    if isinstance(timeout, int) and not isinstance(timeout, bool):
+        try:
+            str(timeout)
+        except ValueError:
+            return math.inf if timeout > 0 else -math.inf
+    return timeout
+
+
 def _budget_payload(budget: AmplificationBudget) -> dict[str, Any]:
     """An amplification budget for the policy digest; ``max_wall_seconds`` and
     ``max_sessions`` (V0.10.29) only when changed, so a budget that keeps their defaults
@@ -855,6 +868,12 @@ class SecurityPolicy:
             raise ValueError(
                 f"SecurityPolicy.escalation_timeout_seconds must be >= 0, got {timeout!r}"
             )
+        try:
+            float(timeout)
+        except OverflowError:
+            # (1.4.0) an int no float holds is no deadline; kept as given, it made every
+            # escalated call raise while its request or the policy digest was built
+            self.escalation_timeout_seconds = math.inf
         # Parse time windows
         for pattern, window_str in self.time_restrictions.items():
             self._time_windows[pattern] = TimeWindow.parse(window_str)
@@ -1416,7 +1435,7 @@ class SecurityPolicy:
             "escalate_tools": dict(sorted(self.escalate_tools.items())),
             "has_approver": self.approver is not None,
             "escalation_channel": self.escalation_channel,
-            "escalation_timeout_seconds": self.escalation_timeout_seconds,
+            "escalation_timeout_seconds": _timeout_payload(self.escalation_timeout_seconds),
         }
         # V0.10.29: a standing grant admits calls without a human, so adding one after
         # freeze() moves the digest. Present only when set, so a policy without them keeps
