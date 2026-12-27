@@ -3,7 +3,7 @@
 `airlock audit summarize` reads the JSON Lines audit log `@Airlock` writes and counts what it
 holds over a window: calls allowed and blocked, by tool, agent, block reason, rule and
 call-path layer; approval facts by route, verdict and approver; tool origins; delegated,
-honeypot and replayed calls. With `--decision-log` it also verifies that log's hash chain.
+honeypot, replayed and shadowed calls. With `--decision-log` it also verifies that log's hash chain.
 Use it as the input to a periodic review of what your agents did. It counts what the log
 says; it does not judge whether any decision was right, and it reads nothing but the files
 you name.
@@ -12,16 +12,17 @@ you name.
 $ airlock audit summarize --log airlock_audit.json --since 30d --format table
 Audit log: airlock_audit.json
 Window: 2026-12-05T20:50:18.344687+00:00 to 2026-12-05T20:50:18.347888+00:00 (since 2026-11-06T12:00:00+00:00; 0 earlier records left out)
-Records: 5 (3 allowed, 2 blocked); malformed lines: 0
+Records: 6 (4 allowed, 2 blocked); malformed lines: 0
 Delegated calls: 1; honeypot answers: 0; replayed results: 0
 
 By tool:      allowed  blocked
   drop_table        0        1
   pay               1        1
   read_notes        2        0
+  send_email        1        0
 
 By agent:   allowed  blocked
-  (none)          1        2
+  (none)          2        2
   planner         1        0
   reader          1        0
 
@@ -51,6 +52,14 @@ Approver answers by approver:
 Tool origins:
   mcp:notes        1
 
+Shadow refusals: 1 calls let through and recorded
+
+Shadow refusals by reason:
+  policy_violation  1
+
+Shadow refusals by step:
+  2:policy  1
+
 (none) counts records that name nothing there.
 ```
 
@@ -79,6 +88,10 @@ or when it answered `TIMEOUT`, and `indeterminate` when its answer could not be 
 decision about the call: it raised, returned something other than an `OversightResponse`, or
 named another request or other arguments.
 
+Since 0.13.0 a record can carry `shadow_refusals` when a policy or guard lets a refusal
+through in shadow or warn mode. Those calls ran, so they count as allowed, and the summary
+counts their refusals under `shadow`.
+
 ## Options
 
 | Option | |
@@ -98,7 +111,7 @@ no readable timestamp has no place in time.
 
 ```json
 {
-  "allowed": 3,
+  "allowed": 4,
   "approvals": {
     "by_approver": {"alice": 1, "bob": 1},
     "by_verdict": {"deny": 1, "grant": 1},
@@ -106,7 +119,7 @@ no readable timestamp has no place in time.
   },
   "blocked": 2,
   "by_agent": {
-    "(none)": {"allowed": 1, "blocked": 2},
+    "(none)": {"allowed": 2, "blocked": 2},
     "planner": {"allowed": 1, "blocked": 0},
     "reader": {"allowed": 1, "blocked": 0}
   },
@@ -116,16 +129,23 @@ no readable timestamp has no place in time.
   "by_tool": {
     "drop_table": {"allowed": 0, "blocked": 1},
     "pay": {"allowed": 1, "blocked": 1},
-    "read_notes": {"allowed": 2, "blocked": 0}
+    "read_notes": {"allowed": 2, "blocked": 0},
+    "send_email": {"allowed": 1, "blocked": 0}
   },
   "delegated_calls": 1,
   "honeypot": 0,
   "malformed_lines": 0,
   "path": "airlock_audit.json",
-  "records": 5,
+  "records": 6,
   "replayed": 0,
   "schema": "airlock-audit-summary",
   "schema_version": 1,
+  "shadow": {
+    "by_block_reason": {"policy_violation": 1},
+    "by_layer": {"2:policy": 1},
+    "by_rule": {"tool_not_allowed": 1},
+    "calls": 1
+  },
   "tool_origins": {"mcp:notes": 1},
   "window": {
     "before_since": 0,
@@ -151,6 +171,7 @@ no readable timestamp has no place in time.
 | `delegated_calls` | records with a non-empty `delegation_chain` |
 | `honeypot` | refusals answered with honeypot data |
 | `replayed` | calls the effect guard answered with a stored result |
+| `shadow` | `calls` whose refusals were let through and recorded, plus `by_block_reason`, `by_rule` and `by_layer` over their `shadow_refusals` entries |
 | `decision_log` | with `--decision-log` only: `path`, `ok`, `record_count`, `head_hash`, `first_bad_seq` and `detail` |
 
 The same log and `--since` give the same summary, keys sorted at every level, so two runs can
