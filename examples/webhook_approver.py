@@ -866,10 +866,12 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         service.close()
     ran = not isinstance(result, dict)
-    print(f"ran: {result}" if ran else f"refused: {result.get('block_reason')}")
+    denied = not ran and result.get("block_reason") == "escalation_denied"
+    refused = "a person denied it" if denied else "no valid answer allowed it"
+    print("ran: the transfer was sent" if ran else f"refused: {refused}")
     if args.auto == "grant" and not ran:
         return 1  # --auto grant must run the transfer
-    if args.auto == "deny" and (ran or result.get("block_reason") != "escalation_denied"):
+    if args.auto == "deny" and not denied:
         return 1  # --auto deny must be refused as a denial, nothing else
     return 0
 

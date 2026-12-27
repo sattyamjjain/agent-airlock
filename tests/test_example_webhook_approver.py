@@ -662,7 +662,7 @@ class TestTheApproverReviews:
 class TestTheExample:
     @pytest.mark.parametrize(
         ("verdict", "printed"),
-        [("grant", "ran: sent 250 USD to ACME-42"), ("deny", "refused: escalation_denied")],
+        [("grant", "ran: the transfer was sent"), ("deny", "refused: a person denied it")],
     )
     def test_main_prints_the_verdict(
         self, verdict: str, printed: str, capsys: pytest.CaptureFixture[str]
@@ -687,7 +687,7 @@ class TestTheExample:
             check=False,
         )
         assert done.returncode == 0, done.stderr
-        assert "ran: sent 250 USD to ACME-42" in done.stdout
+        assert "ran: the transfer was sent" in done.stdout
 
 
 class TestTheService:
@@ -774,7 +774,7 @@ class TestTheServiceReviews:
     ) -> None:
         monkeypatch.setattr(example, "_always", lambda _verdict: lambda _fields: "deny")
         assert main(["--auto", "grant"]) == 1
-        assert "refused: escalation_denied" in capsys.readouterr().out
+        assert "refused: a person denied it" in capsys.readouterr().out
 
     def test_the_prompt_says_what_it_cannot_show(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
