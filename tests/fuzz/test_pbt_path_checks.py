@@ -22,72 +22,45 @@ The tree's root is realpath'd (macOS ``/tmp`` and ``/var`` are symlinks into
 from __future__ import annotations
 
 import contextlib
-import fnmatch
 import gc
 import os
-import stat
 import time
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from collections.abc import Callable
+from pathlib import Path
 
 import pytest
+from fuzz._references import (
+    DENY_NAMED,
+    ORDINARY,
+    POLICY_DENY,
+    Tree,
+    build_tree,
+    policy_path_disagreement,
+    validator_path_disagreement,
+)
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from agent_airlock.filesystem import FilesystemPolicy, PathValidationError, validate_path
 from agent_airlock.safe_types import (
-    _CASELESS_PATTERNS,
-    DEFAULT_PATH_DENY_PATTERNS,
     SafePathValidationError,
     SafePathValidator,
 )
 from tests._coverage_state import coverage_active
 
-ORDINARY = ("src/app.py", "src/lib/util.py", "docs/readme.md", "data.txt")
-DENY_NAMED = (".ssh/id_rsa", ".env", ".git/config", ".codex/hooks.json", ".vscode/settings.json")
-#: The names ``validate_path``'s test policy denies, as components of the resolved path.
-POLICY_DENY = [".ssh", ".env", ".git", ".codex", ".vscode", "id_rsa", "*.env", "*.pem"]
-
-
-@dataclass(frozen=True)
-class Tree:
-    """A realpath'd root, the directory outside it, and the deny-named files' identities."""
-
-    root: Path
-    outside: Path
-    deny_ids: frozenset[tuple[int, int]]
-
-
-def _build(base: Path, outside: Path, *, loops: bool) -> Tree:
-    root = Path(os.path.realpath(base))
-    for name in (*ORDINARY, *DENY_NAMED):
-        target = root / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text("x")
-    (outside / "secret.txt").write_text("x")
-    (root / "escape").symlink_to(outside, target_is_directory=True)
-    (root / "escape_file").symlink_to(outside / "secret.txt")
-    (root / "linked_src").symlink_to(root / "src", target_is_directory=True)
-    (root / "docs" / "up").symlink_to(root, target_is_directory=True)
-    if loops:
-        (root / "loop").symlink_to("loop")
-        (root / "ping").symlink_to("pong")
-        (root / "pong").symlink_to("ping")
-    ids = frozenset((st_.st_dev, st_.st_ino) for st_ in (os.stat(root / n) for n in DENY_NAMED))
-    return Tree(root=root, outside=Path(os.path.realpath(outside)), deny_ids=ids)
-
 
 @pytest.fixture(scope="module")
 def tree(tmp_path_factory: pytest.TempPathFactory) -> Tree:
     """The tree every reference property reads: no symlink loop in it."""
-    return _build(tmp_path_factory.mktemp("root"), tmp_path_factory.mktemp("outside"), loops=False)
+    return build_tree(
+        tmp_path_factory.mktemp("root"), tmp_path_factory.mktemp("outside"), loops=False
+    )
 
 
 @pytest.fixture(scope="module")
 def looped(tmp_path_factory: pytest.TempPathFactory) -> Tree:
     """The same tree plus symlink loops (``loop -> loop``, ``ping -> pong -> ping``)."""
-    return _build(
+    return build_tree(
         tmp_path_factory.mktemp("looped"), tmp_path_factory.mktemp("outside2"), loops=True
     )
 
@@ -148,45 +121,6 @@ _any_text = st.one_of(
 
 def _with_root(root: Path, text: str, absolute: bool) -> str:
     return os.path.join(str(root), text) if absolute else text
-
-
-def _is_deny_named(relative: PurePosixPath) -> bool:
-    """Whether a path relative to the root is one the module's default lists name. The
-    ``~`` patterns name the home directory, which a realpath under the root is not in: a
-    directory the root holds may be called ``~``."""
-    text = relative.as_posix()
-    for pattern in DEFAULT_PATH_DENY_PATTERNS:
-        if pattern.startswith("~"):
-            continue
-        target = text.casefold() if pattern in _CASELESS_PATTERNS else text
-        wanted = pattern.casefold() if pattern in _CASELESS_PATTERNS else pattern
-        if target == wanted or target.endswith("/" + wanted):
-            return True
-        if fnmatch.fnmatchcase(relative.name, wanted) or fnmatch.fnmatchcase(target, wanted):
-            return True
-    return False
-
-
-def _identity(path: str) -> tuple[int, int] | None:
-    try:
-        found = os.stat(path)
-    except (OSError, ValueError):
-        return None
-    return (found.st_dev, found.st_ino)
-
-
-def _symlinked_components(path: str) -> Iterator[str]:
-    current = os.path.abspath(path)
-    while True:
-        try:
-            if stat.S_ISLNK(os.lstat(current).st_mode):
-                yield current
-        except OSError:
-            pass
-        parent = os.path.dirname(current)
-        if parent == current:
-            return
-        current = parent
 
 
 def _policy(tree: Tree, allow_symlinks: bool) -> FilesystemPolicy:
@@ -354,54 +288,19 @@ class TestAdmittedMeansTheSystemAgrees:
 
     @given(text=_reference_text, absolute=st.booleans())
     @_examples()
-    def test_validator_stays_in_the_root(self, tree: Tree, text: str, absolute: bool) -> None:
+    def test_the_validator(self, tree: Tree, text: str, absolute: bool) -> None:
         admitted = _admitted_by_validator(tree, text, absolute)
         if admitted is not None:
-            real = os.path.realpath(os.path.join(str(tree.root), text))
-            assert os.path.commonpath([real, str(tree.root)]) == str(tree.root), text
-
-    @given(text=_reference_text, absolute=st.booleans())
-    @_examples()
-    def test_validator_reaches_no_name_its_lists_deny(
-        self, tree: Tree, text: str, absolute: bool
-    ) -> None:
-        if _admitted_by_validator(tree, text, absolute) is not None:
-            real = os.path.realpath(os.path.join(str(tree.root), text))
-            relative = PurePosixPath(Path(real).relative_to(tree.root).as_posix())
-            assert not _is_deny_named(relative), text
-
-    @given(text=_reference_text, absolute=st.booleans())
-    @_examples()
-    def test_validator_opens_no_deny_named_file(
-        self, tree: Tree, text: str, absolute: bool
-    ) -> None:
-        admitted = _admitted_by_validator(tree, text, absolute)
-        if admitted is not None:
-            assert _identity(str(admitted)) not in tree.deny_ids, text
+            given_path = os.path.join(str(tree.root), text)
+            assert validator_path_disagreement(tree, given_path, admitted) is None, text
 
     @given(text=_reference_text, as_string=st.booleans(), links=st.booleans())
     @_examples("as_string", links=False)
-    def test_policy_stays_in_the_root(
-        self, tree: Tree, text: str, as_string: bool, links: bool
-    ) -> None:
+    def test_the_policy(self, tree: Tree, text: str, as_string: bool, links: bool) -> None:
         admitted = _admitted_by_policy(tree, text, as_string, links)
         if admitted is not None:
             given_path = os.fspath(_under_root(tree.root, text, as_string))
-            real = os.path.realpath(given_path)
-            assert os.path.commonpath([real, str(tree.root)]) == str(tree.root), text
-            if not links:
-                assert not list(_symlinked_components(given_path)), text
-            parts = PurePosixPath(real).relative_to(tree.root.as_posix()).parts
-            assert not any(fnmatch.fnmatchcase(p, d) for p in parts for d in POLICY_DENY), text
-
-    @given(text=_reference_text, as_string=st.booleans(), links=st.booleans())
-    @_examples("as_string", links=False)
-    def test_policy_opens_no_deny_named_file(
-        self, tree: Tree, text: str, as_string: bool, links: bool
-    ) -> None:
-        admitted = _admitted_by_policy(tree, text, as_string, links)
-        if admitted is not None:
-            assert _identity(str(admitted)) not in tree.deny_ids, text
+            assert policy_path_disagreement(tree, given_path, admitted, links=links) is None, text
 
 
 def _best_of(evaluate: Callable[[], object], runs: int = 3) -> float:

@@ -1,0 +1,20 @@
+# The fuzz image needs benchmarks/ (fuzz/_references.py reads two references from it),
+# which the repository .dockerignore leaves out. Docker reads this file in its place.
+.git/
+.github/
+.venv/
+venv/
+dist/
+site/
+docs/
+examples/
+demo/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+htmlcov/
+.coverage*
+*.egg-info/
+.claude/
