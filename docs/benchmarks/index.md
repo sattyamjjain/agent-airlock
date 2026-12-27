@@ -30,6 +30,7 @@ than omitted — four of the ten OWASP Agentic slots are in that state.
 | **MCP spec conformance** · `@modelcontextprotocol/conformance` | Run against the wire-path validators, outcome published in full. Not a full MCP server/client conformance pass — airlock is a request validator, not a server, so it does not claim one | 2026-12-20 | [MCP conformance results on GitHub](https://github.com/sattyamjjain/agent-airlock/blob/main/benchmarks/mcp_conformance/RESULTS.md) |
 | **Per-call overhead** · 12 configurations, one host | `@Airlock()` defaults add 108 µs at p50 (177 µs p99), most of it the audit-log write: 36 µs with audit and masking off. Common gates add 9 to 168 µs over the defaults (the filesystem policy most, since it resolves the path on disk); a door decision in-process is 188 µs | 2026-12-20 | [Per-call overhead](overhead.md) |
 | **vs. Agent Governance Toolkit** · 225 calls, 13 scenarios, pre-registered | Strict settings: Airlock refused 12/12 malformed calls and 106/106 block-rate attacks, the toolkit 2/12 and 100/106 (its tool allowlist refused every over-privileged choice, none of the 6 injected arguments); 0 benign calls refused by either (0/3, 0/104). Identity, delegation, Cedar and approval scenarios: 11/11 as expected on both; Rego not run on either. Quick starts: 1/12 and 0/12. Per-call overhead not measured (`n=0`, host load 19.8) | 2026-12-19 | [Agent Governance Toolkit head-to-head](vs-agent-governance-toolkit.md) |
+| **Layer ablation** · 225 calls and 121 CVE vectors, 7 layers | One strict configuration taken apart. No layer alone refuses more than 4 of 12 malformed calls; the tool allowlist refuses 100/100 over-privileged choices and none of the 6 injected arguments; the contract, the allowlist, the filesystem roots and the endpoint policy each hold malformed calls no other layer refuses. The secret screen is untested by this corpus. CVE vectors: the argument screen refuses 73/73, the schema alone 0/73. Benign calls refused in any arm: 0 | 2026-12-27 | [Layer ablation](layer-ablation.md) |
 
 The **Last re-run** column is the same date the freshness gate reads out of `README.md`,
 and `check_benchmark_freshness.py` asserts the two agree. If a row here disagrees with
@@ -49,6 +50,8 @@ the README, the build fails rather than publishing two different dates for one r
 - [Agent Governance Toolkit head-to-head](vs-agent-governance-toolkit.md) — airlock and
   Microsoft's toolkit on one pre-registered corpus, with a capability matrix; what the
   toolkit does better is on [Airlock beside Agent Governance Toolkit](../explanation/vs-agent-governance-toolkit.md).
+- [Layer ablation](layer-ablation.md): what each layer of one strict configuration refuses,
+  alone and once removed.
 - [MCP gateway payload gap](mcp-gateway-payload-gap.md) — what the gateway comparison
   does and does not establish.
 

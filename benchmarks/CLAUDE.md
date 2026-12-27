@@ -66,6 +66,13 @@ suite is a different thing: `tests/benchmarks/`, run by `make bench`.
   re-renders that block from `outcomes.json` and re-runs Airlock's arm against it, so a
   change to an Airlock gate that flips a case fails until the comparison is re-run. Part (b)
   times nothing at a load average of 3 or more. Docs-only row in `DOCS_ONLY_BENCHMARKS`.
+- **`layer_ablation/`** (first run 2026-12-27): the strict configuration of `vs_agt/` taken
+  apart, over that benchmark's frozen calls and scoring, plus the CVE door vectors under their
+  own policies. `--write` inserts a dated block below the `LAYER-ABLATION-RUNS` marker;
+  `tests/test_layer_ablation_bench.py` re-runs it and compares the tables, so a gate change that
+  moves a figure fails until it is re-run. A setting added to `airlock_arm.strict` needs a layer
+  here: the test that the full arm equals the strict one catches a missing one only where it
+  changes an outcome. Docs-only row in `DOCS_ONLY_BENCHMARKS`.
 - **`mcp_conformance/run.py`** — runs the `mcp_spec.conformance` cases; exits 1 on a failure.
 - **`overhead/`** (0.15.0) — per-call latency of `@Airlock` under its defaults and with each
   common gate, plus `DecisionEngine.check` and `telemetry="otel"`: each call timed alone,

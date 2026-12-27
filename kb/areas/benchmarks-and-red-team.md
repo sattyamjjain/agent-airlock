@@ -4,7 +4,7 @@ last_verified: 2026-12-12
 ---
 # Benchmarks and red-team
 
-agent-airlock publishes dated benchmark rows in the README (and one docs-only row), a
+agent-airlock publishes dated benchmark rows in the README (and a few docs-only rows), a
 guard-suite block-rate page (`BENCHMARK.md`), and an adaptive red-team campaign over its
 guards. Every number is a public claim that has to survive a hostile read. A row older than
 30 days blocks the next PyPI release.
@@ -56,6 +56,9 @@ block-coverage bound over invented attack-success rates
 - **No row uses an adaptive attacker**, and the README Limitations section says so. Adaptive
   attacks broke all 12 published defences that reported near-zero attack success (Nasr et
   al., 2026), which is why red-team results are published as `n` and bypasses, not one rate.
+- **The layer ablation is not a block rate.** It says which layer of the strict configuration
+  refuses which call. The CVE vectors in it were written as tests of the argument screen, so
+  its 73/73 is never quoted as a detection rate, and the secret screen's zero means untested.
 - **Measure, do not copy.** Before/after tables in a PR are measured against the real
   previous PyPI wheel, not taken from a work order. Figures pulled from git history are
   spot-checked against that run's committed results.
@@ -71,7 +74,7 @@ block-coverage bound over invented attack-success rates
 - **Default** (CI's `docs` job, every PR): every README row carries a date marker, and its
   twin row in `docs/benchmarks/index.md` matches by title and date. No age check.
 - **`--release`** (`publish.yml`): also refuses any row older than 30 days, including the
-  docs-only overhead row. A stale row blocks the PyPI publish, not PRs.
+  docs-only rows. A stale row blocks the PyPI publish, not PRs.
 
 Contrast: the OWASP matrices' staleness turns every PR red
 ([claims page](claims-docs-and-standards.md#standards-maps)).
@@ -96,7 +99,7 @@ Pinned issue #630 tracks every dated re-run.
 ## Running the rows
 
 Free and quick: block-rate, ToolPrivBench, the AgentDojo deterministic bound, MCP
-conformance, overhead. Keep audit logs out of the checkout (`AIRLOCK_AUDIT_LOG_PATH`).
+conformance, overhead, layer ablation. Keep audit logs out of the checkout (`AIRLOCK_AUDIT_LOG_PATH`).
 
 - **ToolPrivBench `--write` drops the hand-kept `## Re-runs` table.** Run without `--write`
   and add a Re-runs row by hand.
