@@ -62,7 +62,7 @@ __all__ = [
     "DSPyToolRefused",
 ]
 
-SUPPORTED_DSPY_VERSIONS: tuple[str, ...] = ("3.5.0",)
+SUPPORTED_DSPY_VERSIONS: tuple[str, ...] = ("3.5.0", "3.5.1")
 """dspy versions this adapter has been verified against, by real ``ReAct`` runs
 (``tests/integrations/real_sdk/test_dspy.py``). Another version warns once."""
 

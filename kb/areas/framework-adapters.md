@@ -101,7 +101,7 @@ frameworks" line is gated by `_ADAPTER_SHIPPED_MODULES` in
 
 - `[pydantic-ai]` requires `pydantic-ai>=2.80.0` for CVE-2026-148142
   ([why](../decisions/2026-12-11-pydantic-ai-floor-2-80.md)). Verified: 2.71.0, 2.80.0,
-  2.81.0 (2.81.0 needed no adapter change).
+  2.81.0, 2.84.0 (the last two needed no adapter change).
 - `[openai-agents]` is `openai-agents>=0.24.0,<1.0`; an installed 1.x raises an
   `ImportError` that says what to install. Do not port to the v1 API
   ([why](../decisions/2026-12-11-openai-agents-capped-below-1.md)), and add no 1.x adapter

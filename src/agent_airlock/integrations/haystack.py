@@ -62,7 +62,7 @@ __all__ = [
     "HaystackMissingError",
 ]
 
-SUPPORTED_HAYSTACK_VERSIONS: tuple[str, ...] = ("3.5.0",)
+SUPPORTED_HAYSTACK_VERSIONS: tuple[str, ...] = ("3.5.0", "3.6.0")
 """haystack-ai versions this adapter has been verified against, by real agent runs
 (``tests/integrations/real_sdk/test_haystack.py``). Another version warns once."""
 

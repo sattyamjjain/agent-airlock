@@ -89,6 +89,7 @@ SUPPORTED_PYDANTIC_AI_VERSIONS: tuple[str, ...] = (
     "2.71.0",
     "2.80.0",
     "2.81.0",
+    "2.84.0",
 )
 """PydanticAI versions this adapter has been smoke-tested against.
 
@@ -134,6 +135,8 @@ it, and runs once when it allows it, with the approver
 ``pydantic_ai.approval.answered_by`` unchanged; and a function tool on a model whose
 profile declares no tool support raises the same ``ModelFeatureUnsupportedError`` wrapped
 as unwrapped. No adapter change was needed.
+
+**2.84.0 is verified by the same real-SDK tests** (run 2026-12-27), with no adapter change.
 """
 
 _INSTALL_HINT = (

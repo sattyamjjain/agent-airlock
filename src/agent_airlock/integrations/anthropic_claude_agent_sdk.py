@@ -60,7 +60,14 @@ from .claude_task_budget import build_output_config, build_task_budget_headers
 logger = structlog.get_logger("agent-airlock.integrations.anthropic_claude_agent_sdk")
 
 
-SUPPORTED_SDK_VERSIONS: tuple[str, ...] = ("0.1.58", "0.1.73", "0.2.152", "0.2.160", "0.2.165")
+SUPPORTED_SDK_VERSIONS: tuple[str, ...] = (
+    "0.1.58",
+    "0.1.73",
+    "0.2.152",
+    "0.2.160",
+    "0.2.165",
+    "0.2.205",
+)
 """Pinned SDK versions this adapter has been smoke-tested against.
 
 Wrapping an object that comes from the SDK on any other version emits
@@ -72,7 +79,8 @@ tuple when a new version has been verified.
 served by ``create_sdk_mcp_server`` and called through an MCP client
 session, are refused on a wrong-typed argument, have a ghost argument
 stripped, and have their output masked. **0.2.165** passes the real-SDK tests CI's
-``integrations`` job runs (0.15.0, ``tests/integrations/real_sdk/test_claude_agent_sdk.py``).
+``integrations`` job runs (0.15.0, ``tests/integrations/real_sdk/test_claude_agent_sdk.py``), and so does **0.2.205**
+(run 2026-12-27).
 
 v0.1.73 (released 2026-05-04) added ``duration_ms`` to PostToolUse
 and PostToolUseFailure hook inputs (tool execution time, excluding

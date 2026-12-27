@@ -10,7 +10,7 @@ calling, and every call is decided before the tool runs.
 pip install "agent-airlock[dspy]"
 ```
 
-Verified on dspy 3.5.0 by real `ReAct` runs in CI (`tests/integrations/real_sdk/test_dspy.py`);
+Verified on dspy 3.5.0 and 3.5.1 by real `ReAct` runs in CI (`tests/integrations/real_sdk/test_dspy.py`);
 another version gets a one-time `UserWarning`.
 
 ## Quickstart

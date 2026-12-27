@@ -17,7 +17,7 @@ pip install "agent-airlock[haystack]"
 ```
 
 The extra installs `haystack-ai`; add the chat generator package you use. Verified on
-haystack-ai 3.5.0 by real agent runs in CI (`tests/integrations/real_sdk/test_haystack.py`,
+haystack-ai 3.5.0 and 3.6.0 by real agent runs in CI (`tests/integrations/real_sdk/test_haystack.py`,
 driven through Haystack's own `MockChatGenerator`); another version gets a one-time
 `UserWarning`.
 
