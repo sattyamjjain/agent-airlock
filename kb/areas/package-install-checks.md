@@ -75,7 +75,7 @@ code a call gets.
 
 - The snapshot is GitHub's malware advisories for npm and pip, read offline from
   `data/malware_blast_<date>.json`. The loader takes the newest file by name. The newest is
-  `malware_blast_2026_11_20.json` (published since 2026-10-11, 2,860 advisories).
+  `malware_blast_2026_12_27.json` (published since 2026-10-11, 5,207 advisories).
 - The window is by publish date, not update date. GitHub re-touched 82,108 old malware
   advisories after 2026-08-12, so an update-date window is useless. The full feed is over
   120,000 advisories; 90 days was 9.8 MB per refresh in git
