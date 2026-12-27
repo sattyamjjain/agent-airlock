@@ -7779,7 +7779,7 @@ every call guard runs and records rather than the first that refuses.</p>
 <td>it is containment, like the kill switch: the agent, run or tool stays out of service until it is released or the quarantine expires</td>
 </tr>
 <tr>
-<td><code>policy_indeterminate</code> (a gate that could not decide), and input a gate could not read (nested too deeply, self-containing, an unreadable shape, and since 1.3.8 a URL whose host no check can read)</td>
+<td><code>policy_indeterminate</code> (a gate that could not decide), and input a gate could not read (nested too deeply, self-containing, an unreadable shape, since 1.3.8 a URL whose host no check can read, and since 1.4.0 a shell command the shell policy could not read: a NUL character, a value that is neither text nor an argv, bytes that are not UTF-8, a reader failure, more separately judged commands than the budget (64) or a line whose known commands and the text su runs outrun the character budget, or wrappers, Python modules, expansions or subscripts nested past their limits)</td>
 <td>nothing decided</td>
 </tr>
 <tr>
@@ -7793,7 +7793,262 @@ every call guard runs and records rather than the first that refuses.</p>
 </tbody>
 </table>
 <p>An escalation with no approver to ask (<code>escalation_required</code>) is shadowed; one with an
-approver still asks it.</p>
+approver still asks it. Since 1.4.0 the same goes for a shell command the policy's
+<code>shell_command_policy</code> refuses (step 2.77): with an approver, it is asked about the command,
+as it is about one the rules answer <code>ask</code>, rather than the refusal being recorded and the
+call run. Its grant runs the call, and the call's <code>shadow_refusals</code> name what step 2.77
+found. Its denial, timeout or failure refuses the call, and that refusal is an enforced one:
+it is not in <code>shadow_refusals</code>, and its <code>on_blocked</code> call carries no <code>shadow</code> mark. An
+approver's denial of a shell refusal reports both: <code>on_blocked</code> is called once for the
+rule's refusal (<code>shell_command_denied</code>) and once for the escalation (<code>escalation_required</code>).
+A refusal that is never shadowed (a URL host no reading decides, a command the policy could
+not read) is refused without asking. With no approver the refusal is recorded and the call
+runs, as before; that includes a door (<code>airlock serve</code>, <code>check</code>, <code>hook</code>) whose policy names
+none, since the stand-in the door installs to hand an escalation to its host is not the
+policy's approver. Only that installed object counts as the stand-in: the same class, or a
+subclass of it, given as the policy's own approver is asked.</p>
+<p>A shell command the policy read but cannot follow (command substitution, inline code, more
+values or <code>file:</code> text than it reads, as a loop over a few files can give) is shadowed: it
+is recorded and runs. An unclosed quote or substitution is not: the policy cannot tell where
+its text ends, so a shadow-mode policy refuses it (an enforcing one gives the same refusal
+it always did). A refusal found first, on the line or on another argument, does not hide an
+unreadable part: a shadow-mode policy reads on past it, past each command it cannot follow,
+through each further reading and the commands su runs, and reads the URL hosts of a line it
+stopped judging. An enforcing policy does not read on, so it costs no more than in 1.3 and
+decides what it did then, with one change: a shell given <code>--</code> or an option's word and no
+script (<code>sh -s --</code>, <code>sh -s x --</code>, <code>bash -i --</code>) is read as a shell that reads its program
+from stdin and refused as <code>unanalyzable</code>, as <code>sh -s</code> is, where 1.3 read the last word as a
+script file and <code>shell_command_defaults()</code> asked about it. The read-on has a work budget
+that grows with the line: twice the work the decision did or a step for every 16 characters
+of the command, whichever is more, for the line as written and again for each other text a
+shell may read from it (bash's where a backslash-newline or a lone carriage return joins it,
+dash's where those, a <code>$'</code> or a <code>&amp;&gt;</code> make it differ) and twice more for a line whose heredoc
+bodies are only text, which is also read with them left out, plus a fixed allowance of 8,192 steps,
+where a step is a command walked, eight of its words, or 64 characters read. The commands
+the runners on a line start spend a budget of their own: twice a decision's start budget
+(eight characters for each character of the command, plus 4,096), again for each of those
+texts. A refused line it cannot finish reading within these is counted as unreadable and
+refused; a line that is allowed or asks is not read on.</p>
+<p>Splitting a line of text into commands reads past what the policy cannot follow. A command
+or process substitution, backticks or <code>${ ...; }</code> is passed over as a word, and the text
+inside it is read as a line of its own. Its end is where bash ends it: quotes, comments,
+<code>case</code> commands and heredocs inside it are read, so a <code>)</code> in a pattern, a comment or a
+heredoc's body does not end it. A heredoc is placed only where bash places one (none inside
+<code>((...))</code>, <code>$((...))</code>, <code>$[...]</code>, <code>${...}</code> or an array subscript), its delimiter is the word
+as bash takes it (quotes removed, <code>$'...'</code> decoded), and its body is read where bash reads
+it, the substitutions in an unquoted one too; an array the shell runs from (<code>PS4=(...)</code>,
+<code>path=(...)</code>) is read past. So twenty <code>env</code> wrappers before or after <code>: $(:)</code>, on its line or
+another, are refused. Where the policy cannot be sure of a heredoc (a delimiter holding <code>$</code>,
+a backtick or a carriage return, or a body with no end), or where bash 3.2, which reads no
+heredoc, comment or <code>case</code> inside a substitution, ends one elsewhere, the line is read a
+second way too: the heredoc's text as commands and the substitution ended as bash 3.2 ends
+it. A part either reading finds unreadable refuses the line.</p>
+<p>Bash 5.3, bash 3.2, dash and zsh read some text differently, and a shadow-mode policy waives a
+refusal only for a line it can read the way each of them reads it. So it refuses as unreadable
+a line holding, wherever the read-on reaches it:</p>
+<ul>
+<li>a heredoc whose body would come after the end of the substitution or group that holds it
+  (<code>$(cat &lt;&lt;EOF)</code> with the body on the next lines), or a delimiter line that also closes the
+  substitution (<code>EOF)</code>); write the delimiter on its own line and the <code>)</code> on the next;</li>
+<li>a comment inside a substitution whose text, read as commands, would move the
+  substitution's end: an unclosed quote or bracket, or a substitution, in the comment;</li>
+<li>a parameter expansion inside a substitution holding a <code>(</code> or <code>)</code> it does not pair
+  (<code>${x#)}</code>);</li>
+<li>a glob group holding a substitution or a quote, a zsh glob qualifier that runs code
+  (<code>*(e:...:)</code>, <code>*(+name)</code>), zsh's <code>=(...)</code>, or a zsh range (<code>&lt;1-2&gt;</code>);</li>
+<li>an arithmetic command <code>((...))</code> where a command starts, whatever it holds: bash and zsh
+  read arithmetic there, while dash reads two subshells and runs the text as commands
+  (<code>(( n &gt; 3 ))</code> runs <code>n</code> and writes a file named <code>3</code>);</li>
+<li>an array subscript in an assignment holding a line break, <code>;</code>, <code>|</code>, <code>&amp;</code>, <code>&gt;</code>, <code>&lt;&lt;</code>, a quote,
+  a backtick or <code>$(</code>.</li>
+</ul>
+<p>The commit and pull-request heredoc idioms keep running (<code>git commit -F - &lt;&lt;'EOF'</code>,
+<code>gh pr create --body-file - &lt;&lt;'EOF'</code>, and <code>"$(cat &lt;&lt;'EOF'</code> with <code>EOF</code> on its own line before
+the <code>)</code>), and so do arithmetic expansions and loops (<code>$(( ... ))</code>, <code>$[...]</code>,
+<code>for ((i=0; i&lt;n; i++))</code>), arithmetic subscripts (<code>a[$i + 1]=2</code>), glob qualifiers that run
+nothing (<code>*(om[1])</code>, <code>*(N)</code>) and closed comments. A plain <code>((...))</code> command on a line shadow
+mode refuses, such as <code>if (( n &gt; 3 ))</code> after a substitution, loses its waiver; an enforcing
+policy denies that line already. An enforcing policy decides all of these lines as before.</p>
+<p>An extended glob still stops the split: that reason decides for the line and every line
+after it, and the lines before it, up to the last line break before which only whole
+commands stand, are read (a loop or <code>if</code> left open, a trailing <code>|</code>, or <code>f()</code> with its body on
+the next line is not whole). A program a shell runs with <code>-c</code> is read the same way wherever
+the walk runs that shell (<code>sh -c</code>, or behind <code>time</code>, <code>command</code>, <code>taskset</code>, <code>flock</code>, <code>runuser -u USER --</code> and
+the like, and the line <code>script -c</code>, <code>flock -c</code> or <code>sg</code> runs), and every command around it is
+passed over whole, since their words hold the rest of the program.</p>
+<p>A command the policy cannot follow is read on into what it starts: the command again with a
+refused <code>NAME=value</code> word passed over (<code>LD_PRELOAD=x sh -c '...'</code>), the program a later word
+names when an option or word stops the reading (<code>env --bogus sh -c '...'</code>,
+<code>timeout --bogus 5 sh -c '...'</code>, <code>docker run img sh -c '...'</code>, <code>strace -f sh -c '...'</code>), the
+line after a shell's <code>-c</code> (<code>bash --rcfile x -c '...'</code>), and the line <code>xargs -I{}</code> or
+<code>find -exec</code> hands a shell, input placeholder and all. <code>eval</code>'s words are read as the line
+it runs, whatever stopped <code>eval</code> itself, with the values and array elements the line gives
+put in (<code>X=('echo id | sh'); eval "${X[0]}"</code>, <code>"${X[@]}"</code>, <code>X+=(...)</code>, <code>X[1]=...</code>, zsh's
+<code>set -A X ...</code>, and a loop's variable or another value that holds an element; an index is read
+from 0 as bash counts and from 1 as zsh does, and <code>$X</code> as bash's first element and as zsh's
+every element). The elements are put in the words of a shell, <code>su</code>, <code>runuser</code> and <code>sg</code> too
+(<code>sh -c "${X[@]}"</code>). An <code>eval</code> of an array's element on a line that feeds stdin is refused, as
+the policy is not sure which text the array holds then, and a command whose words take more
+than 256 readings of its arrays is not read this way. Also read is the line a <code>!</code> git alias runs
+(<code>git -c alias.x='!...' x</code>). <code>trap</code>, <code>alias</code>, <code>su</code> and <code>runuser</code> stop at a substitution
+anywhere in their words, before their program is read, except that a <code>-c</code> program built at
+run time is refused (below). A line <code>ssh</code> runs on
+another machine is not read, nor is a heredoc's data where the policy is sure it is data:
+these stay waivable.</p>
+<p>A script the line feeds a shell on stdin is a program the policy does not see, so shadow mode
+refuses it as unreadable: <code>bash &lt;&lt;EOF</code>, <code>sh &lt;&lt;&lt; id</code>, <code>echo ... | sh</code>, <code>curl ... | bash</code>,
+<code>sh &lt; script.sh</code>, <code>coproc sh</code>, <code>tee &gt;(sh)</code>, or a shell a program feeds through an option or
+variable (a git or <code>man</code> pager, <code>GIT_PAGER=sh</code>, <code>split --filter=sh</code>). So does a command that
+opens such a shell on a line that feeds stdin: <code>su</code>, <code>runuser</code>, <code>newgrp</code> or <code>sg</code> with no
+command, <code>sudo -s</code>, <code>doas -s</code>, <code>chroot</code> or a runner such as <code>unshare</code> or <code>script</code> with none,
+a shell behind <code>pkexec</code> or <code>docker exec</code>, and any of these named by a value the line gives
+(<code>X=su; echo id | $X</code>). So does a shell that reads its program from what the line feeds:
+<code>sh /dev/stdin</code>, <code>sh /dev/fd/0</code>, <code>. /dev/stdin</code>, <code>sh -s --</code>, <code>sh -c</code> with no command
+(<code>echo id | xargs sh -c</code>), a startup file there (<code>BASH_ENV=/dev/stdin bash -c :</code>,
+<code>bash --rcfile /dev/stdin -i</code>), and a line built from stdin (<code>sh -c "$(cat)"</code>,
+<code>eval "$(cat)"</code>). This holds wherever the read-on reaches the shell: inside substitutions,
+functions, heredoc bodies and a shell's <code>-c</code> text. A shell with nothing fed to it (<code>bash</code>,
+<code>sh -s</code>, <code>sh /dev/stdin</code> alone), one <code>ssh</code> opens on another machine, and an interpreter or
+tool that reads stdin (<code>python3</code>, <code>sqlite3</code>) stay waivable. The policy reads whether a line
+feeds stdin, not which command it feeds, so <code>cat x | grep y; bash</code> is refused too. An
+enforcing policy refuses every one of these as <code>unanalyzable</code>: it did so before 1.4.0 for
+all but <code>sh -s --</code> and its kin (<code>sh -s x --</code>, <code>bash -i --</code>), which it now refuses too.</p>
+<p>A program word the shell decides as it runs is read the same way: a command substitution
+or backticks (<code>$(true) sh</code>, where an empty one leaves the next word the program), a <code>$</code>
+word with no value the line surely gives (<code>$E sh</code>, <code>$SHELL</code>, <code>"$0"</code>, a positional
+parameter), and the input <code>find</code> or <code>xargs</code> puts in place of a word (<code>find ... -exec {}
+\;</code>). On a line that feeds stdin any of them may be a shell that reads what the line feeds,
+so it is refused as unreadable; on any line the words after it are read as the command it
+may run (<code>$(true) sh -c 'echo id | sh'</code>). With nothing fed, or a value the line gives, it
+stays waivable (<code>$(which python3) x.py</code>, <code>X=grep; echo $(date) | $X a</code>).</p>
+<p>After a refusal the read-on also reads every command an enforcing policy decides on its own: a
+program in another spelling (<code>SH</code>), one a glob, a brace or an alias names, a value put in
+<code>eval</code>'s or a child shell's text, and a file the line writes and sources.</p>
+<p>A variable that holds what stdin gave, or a value naming one, is a script the policy does
+not see when eval, trap, alias, a shell's <code>-c</code> text or a program word runs it: one <code>read</code>,
+<code>mapfile</code>, <code>readarray</code> or zsh's <code>vared</code> sets (their default <code>REPLY</code> and <code>MAPFILE</code> too), or a
+command substitution's output on a line that feeds stdin (<code>echo id | { read x; eval "$x";
+}</code>, <code>while read x; do sh -c "$x"; done &lt; list</code>). Shown or passed as an argument
+(<code>read x &lt;&lt;&lt; hi; echo "$x"</code>, <code>... | while read f; do wc -l "$f"; done</code>) it stays waivable.</p>
+<p>A file the line writes a heredoc body or a here-string into (<code>cat &gt; f &lt;&lt;'EOF'</code>, <code>tee f &lt;&lt;&lt;
+...</code>) and then runs or sources (<code>sh f</code>, <code>. ./f</code>, <code>./f</code>) is read as the script it is, so a part the
+policy cannot read there is refused. A file the line writes and then sources (<code>. ./f</code>), runs
+by a path (<code>curl -o f URL; ./f</code>), hands a shell as its script (<code>curl -o f URL; sh f</code>,
+<code>sudo bash f</code>) or as its startup file (<code>bash --rcfile f -i</code>, <code>BASH_ENV=f bash -c :</code>) is
+refused as unreadable when the policy does not read its text; what a plain <code>echo</code> or <code>printf</code>
+writes to such a file is read. For the shell and the sourced file a copy or an edit on the
+line counts as a write (<code>cp a f; sh f</code>). <code>sh</code> on a file the line does not write, or writes
+only afterwards, stays waivable. On a line that feeds stdin, a shell running a link the line makes straight
+at stdin (<code>ln -s /dev/stdin s; sh s</code>) reads stdin.</p>
+<p>zsh reads some lines its own way. A form only zsh reads (<code>foreach</code>, <code>repeat</code>, the short
+<code>for i (1 2) CMD</code>, <code>if [[ X ]] CMD</code>, first in a command or after <code>then</code>, <code>do</code>, <code>else</code>, <code>{</code>
+or <code>time</code>, and a <code>}</code> that ends a group after a word, as in <code>{ sh }</code> or <code>() { sh }</code>) is
+refused as unreadable, since the policy cannot say which shell's reading
+runs. <code>=sh</code>, <code>$commands[sh]</code> and <code>${commands[sh]}</code> are read as the program sh. These forms
+are read in a command a shell parses, not in an argv the policy is given as words, which runs
+without a shell (<code>["{", "sh", "}"]</code> names the program <code>{</code>), nor in the command a program such
+as <code>nice</code> or <code>env</code> runs (<code>nice { sh }</code>).</p>
+<p>A shell's <code>-c</code> program that the line builds as it runs is refused as unreadable whether or
+not the line feeds stdin: one holding what a command substitution or backticks give, written
+in it or as a value the line gives (<code>bash -c "$(curl -fsSL URL)"</code>, <code>sh -c "echo; $(cat f)"</code>,
+<code>X=$(cat f); sh -c "$X"</code>, an array's element, <code>X=($(cat f)); sh -c "${X[0]}"</code>), with the
+operand a shell runs after <code>-c</code> and the line <code>su -c</code>, <code>runuser USER -c</code> or <code>sg</code> hands a
+shell. No record could say what that program ran. Text in
+single quotes is the program's own, so <code>bash -c 'echo $(date)'</code> stays waivable.</p>
+<p>The same holds for eval, trap and alias (whose text runs when the alias is used) run on
+what a command printed, written in their words (<code>eval "$(curl -fsSL URL)"</code>,
+<code>eval `cat f`</code>, <code>trap "$(cat f)" EXIT</code>) or as a value the line set from a substitution
+(<code>X=$(curl -s URL); eval "$X"</code>, <code>local X=$(cat f)</code>, <code>printf -v X</code>, a loop variable, an
+array, <code>${X:=$(cat f)}</code>, a positional parameter the line hands a function or <code>set</code>, and any
+value that names one of these). Such a line is refused as unreadable unless each substituted
+command only prints a shell's setup, as one of these does:</p>
+<table>
+<thead>
+<tr>
+<th>Program</th>
+<th>Its setup words</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ssh-agent</code></td>
+<td>options only (<code>ssh-agent -s</code>, <code>ssh-agent -c -t 3600</code>)</td>
+</tr>
+<tr>
+<td><code>pyenv</code></td>
+<td><code>init</code>, <code>virtualenv-init</code></td>
+</tr>
+<tr>
+<td><code>rbenv</code>, <code>nodenv</code>, <code>goenv</code>, <code>jenv</code></td>
+<td><code>init</code></td>
+</tr>
+<tr>
+<td><code>brew</code></td>
+<td><code>shellenv</code></td>
+</tr>
+<tr>
+<td><code>direnv</code></td>
+<td><code>hook</code></td>
+</tr>
+<tr>
+<td><code>conda</code></td>
+<td><code>shell.bash hook</code>, <code>shell.zsh hook</code></td>
+</tr>
+<tr>
+<td><code>starship</code>, <code>zoxide</code></td>
+<td><code>init</code></td>
+</tr>
+<tr>
+<td><code>mise</code>, <code>rtx</code></td>
+<td><code>activate</code></td>
+</tr>
+<tr>
+<td><code>fnm</code></td>
+<td><code>env</code></td>
+</tr>
+<tr>
+<td><code>thefuck</code></td>
+<td><code>--alias</code></td>
+</tr>
+<tr>
+<td><code>gh</code>, <code>kubectl</code>, <code>helm</code></td>
+<td><code>completion</code></td>
+</tr>
+</tbody>
+</table>
+<p>The program may be named or given by an absolute path (<code>eval "$(/opt/homebrew/bin/brew
+shellenv)"</code>), and literal words may follow its setup words (<code>eval "$(pyenv init - bash)"</code>).
+A <code>$</code>, a quote, a further substitution, a pipe, a <code>;</code> or a line break in the substitution
+refuses the line, and so does a relative path (<code>./brew shellenv</code>). Arithmetic
+(<code>eval "$((1 + 2))"</code>) and text in single quotes, which the shell does not expand before eval
+runs it (<code>eval 'echo "$x"'</code>), stay waivable. An enforcing policy refuses each of these lines
+as <code>unanalyzable</code>, as it did before 1.4.0.</p>
+<p>The same rule holds for a command line another program starts: <code>watch "$(cat f)"</code>,
+<code>flock l -c "$(cat f)"</code>, <code>script -c "$(cat f)"</code>, <code>git -c alias.x="!$(cat f)" x</code>, and each with
+a value the line set from a substitution (<code>X=$(cat f); watch "$X"</code>). So
+<code>flock l -c "echo $(date)"</code> is refused, as eval of that text is, while <code>watch 'echo $(date)'</code>,
+<code>git -c user.name="$(whoami)" commit</code> and a substitution in a word that is not part of the
+line it starts (<code>flock "$(mktemp)" -c 'ls'</code>) stay waivable.</p>
+<p>Text a line has the shell evaluate again is read on the same way. A value the line gives a
+variable that the shell evaluates again is refused as unreadable when it holds a command
+substitution, a backtick or a subscript that expands a value, followed through the names in
+it: <code>x='$(id)'; : "${x@P}"</code>, zsh's <code>${(e)x}</code> (and <code>${(e)${x}}</code>, <code>${(e):-$x}</code>, any text
+after the flags), zsh's <code>print -P $x</code>, which a startup file's <code>PROMPT_SUBST</code> makes run
+substitutions, and arithmetic over <code>x='a[$(id)]'</code> in <code>(( x ))</code>, <code>$((x))</code>, <code>let</code>,
+<code>[[ $x -eq 1 ]]</code>, <code>test -v</code>, <code>unset</code>, <code>printf -v "$x"</code>, <code>read "$x"</code>, <code>declare -i y=x</code> and
+<code>for ((i=x;0;))</code>. So does a name the shell reads from such a value: a declaring builtin's
+operand spelled with <code>$</code> (<code>declare "$x=1"</code>, <code>typeset</code>, <code>export</code>, <code>local</code>), a nameref's
+target (<code>declare -n r=$x</code>) and the words <code>compgen -W "$x"</code> expands. A plain subscript
+(<code>a[1]</code>) stays waivable outside a <code>((...))</code> command. So is a process
+substitution a shell runs as its script, its sourced file or its startup file
+(<code>sh &lt;(curl ...)</code>, <code>source &lt;(...)</code>, <code>. &lt;(...)</code>, <code>BASH_ENV=&lt;(...) bash -c :</code>), a script the
+line builds as it runs; one a program reads as a file (<code>diff &lt;(ls) &lt;(ls a)</code>) stays
+waivable.</p>
+<p>A URL whose host no reading can decide is read further than that. Since 1.3.10 the walk reads
+every command of a line and of a program a command runs (a shell's <code>-c</code> text, the line <code>ssh</code>
+or <code>docker run</code> runs) past a refusal there, and such a host is then the refusal's own reason,
+<code>shell_command:unreadable_host</code>, which shadow mode never waives and enforce mode reports in
+place of the first reason: <code>sh -c 'curl http://[::1]x/; echo $(id)'</code> is refused for the host.</p>
 <h2 id="per-guard-shadow-and-warn-modes">Per-guard shadow and warn modes<a class="headerlink" href="#per-guard-shadow-and-warn-modes" title="Permanent link">&para;</a></h2>
 <p>A single guard can shadow inside an enforcing policy:
 <code>GuardBinding(guard, mode="shadow")</code>, or a preset's <code>attach(policy, mode="shadow")</code>. A gate
