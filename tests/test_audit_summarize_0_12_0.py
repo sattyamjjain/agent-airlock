@@ -361,6 +361,25 @@ class TestTheCommand:
         assert "Approver answers by approver:" in out and "alice" in out
         assert "Decision log: " in out and "OK, chain verified" in out
 
+    def test_table_format_includes_shadow_refusals(self, tmp_path: Path) -> None:
+        audit = tmp_path / "shadow.jsonl"
+        policy = SecurityPolicy(
+            allowed_tools=["something_else"], default_deny=True, enforcement="shadow"
+        )
+
+        @Airlock(policy=policy, config=AirlockConfig(audit_log_path=audit))
+        def send_email() -> str:
+            return "sent"
+
+        assert send_email() == "sent"
+        code, out, _ = _run(["summarize", "--log", str(audit), "--format", "table"])
+
+        assert code == 0
+        assert "Shadow refusals: 1 calls let through and recorded" in out
+        assert "Shadow refusals by reason:" in out
+        assert "Shadow refusals by step:" in out
+        assert "policy_violation" in out and "2:policy" in out
+
     def test_output_file(self, tmp_path: Path) -> None:
         target = tmp_path / "summary.json"
         code, out, err = _run(
