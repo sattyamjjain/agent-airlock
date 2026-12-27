@@ -7710,7 +7710,7 @@ them with that reason instead of re-investigating.</p>
 <tr>
 <td>Scorecard fuzzing</td>
 <td>No fuzzer.</td>
-<td>ClusterFuzzLite runs Atheris targets for the doors' JSON reader, the ext-mcp protobuf decoder, the policy-file loader, output masking and, since the five parser suites (<a href="../review-wanted/">review wanted</a>), URL and endpoint parsing, the shell command policy, <code>CodeSandboxBridgeGuard</code>, <code>ReadOnlySQLGuard</code> and path validation. Hypothesis found four inputs, and review a fifth (a deeply nested body), that escaped <code>ext_mcp.decode_result</code> with the wrong exception; it now reads the body with the doors' strict JSON reader and raises only <code>ProtobufError</code>.</td>
+<td>ClusterFuzzLite runs Atheris targets for the doors' JSON reader, the ext-mcp protobuf decoder, the policy-file loader, output masking and, since the five parser suites (<a href="../review-wanted/">review wanted</a>), URL and endpoint parsing, the shell command policy, <code>CodeSandboxBridgeGuard</code>, <code>ReadOnlySQLGuard</code> and path validation. Since 1.4.0 those five also fail on a value a parser admits and an independent reference reads otherwise, the rule the property tests state (<code>fuzz/_references.py</code> holds the references for both). Hypothesis found four inputs, and review a fifth (a deeply nested body), that escaped <code>ext_mcp.decode_result</code> with the wrong exception; it now reads the body with the doors' strict JSON reader and raises only <code>ProtobufError</code>.</td>
 </tr>
 <tr>
 <td>Scorecard Best Practices badge (1)</td>
