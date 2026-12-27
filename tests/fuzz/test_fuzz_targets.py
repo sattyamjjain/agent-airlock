@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import contextlib
 import importlib.util
-import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -134,7 +133,15 @@ class TestTheTargetsAreBuilt:
         assert "/fuzz/fuzz_*.py" in build
         assert not Path(_references.__file__ or "").name.startswith("fuzz_")
 
-    def test_the_build_finds_the_benchmarks_package(self) -> None:
-        build = (FUZZ.parent / ".clusterfuzzlite" / "build.sh").read_text(encoding="utf-8")
+    def test_the_build_has_the_benchmarks_package(self) -> None:
+        """The bundler looks for it in the checkout, and the fuzz image's own ignore file
+        is the repository's but for keeping it."""
+        config = FUZZ.parent / ".clusterfuzzlite"
+        build = (config / "build.sh").read_text(encoding="utf-8")
         assert '--paths "$SRC/agent-airlock"' in build
-        assert os.path.isdir(FUZZ.parent / "benchmarks")
+        shared, own = (
+            {line for line in path.read_text(encoding="utf-8").splitlines() if line[:1] != "#"}
+            for path in (FUZZ.parent / ".dockerignore", config / "Dockerfile.dockerignore")
+        )
+        assert shared - own == {"benchmarks/"}
+        assert not own - shared
