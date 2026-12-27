@@ -94,7 +94,9 @@ the account runs at most 20 jobs at once across all its repositories.
   `check_changelog_heading.py`, `check_registry_parity.py`, and (0.12.1)
   `check_security_advisories.py`: every published GHSA must appear in SECURITY.md (GitHub
   API with `GITHUB_TOKEN`; lenient when unreachable). `tests/test_security_docs_1_4_0.py`
-  then wants it in one class of the threat model's advisory table.
+  then wants it in one class of the threat model's advisory table, and
+  `tests/test_advisory_regressions_1_4_0.py` (1.4.0) wants a row naming the tests that hold
+  its fix; each must exist and carry no mark that lets CI skip it.
 
 `publish.yml` (on a published release) adds `check_benchmark_freshness.py --release`,
 `check_registry_parity.py --distance-only`, a GitHub-description drift check and

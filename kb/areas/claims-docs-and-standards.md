@@ -22,7 +22,10 @@ claims too; their rules are on the [benchmarks page](benchmarks-and-red-team.md)
 - **Reports and advisories.** `SECURITY.md` alone states the response targets; other pages
   link to it. A vulnerability report names a commit and carries a reproducer a person has
   run, whoever or whatever wrote it. Each published advisory sits in one class of the threat
-  model's table (`tests/test_security_docs_1_4_0.py`).
+  model's table (`tests/test_security_docs_1_4_0.py`) and names the tests that hold its fix
+  (`tests/test_advisory_regressions_1_4_0.py`). A row is right only if each test it names
+  fails on the release before the fix: check that once, when you add the row. Test names stay
+  neutral until the fix is on PyPI.
 - **Words.** Standards: "maps to" or "produces evidence for". Never "compliant",
   "certified" or "quantum-safe" (same decision). Positioning: a type-checker and contract
   layer for AI tool calls, never a "firewall"
