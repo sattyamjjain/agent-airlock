@@ -327,18 +327,17 @@ class TestWhatIsRefusedWhenBuilt:
         with pytest.raises(AirlockError, match="not a string"):
             AirlockPolicyBackend(SecurityPolicy(allowed_tools=["*"]), {"lookup": schema})
 
-    @pytest.mark.parametrize(
-        ("depth", "refusal"),
-        [(5_000, "items.items"), (50_000, "is not JSON")],
-        ids=["past the contract's depth", "past the JSON copy's recursion limit"],
-    )
-    def test_a_schema_too_deep_is_refused(self, toolkit: None, depth: int, refusal: str) -> None:
-        """Until the 1.4.0 review the JSON copy's ``RecursionError`` escaped as itself."""
+    @pytest.mark.parametrize("depth", [5_000, 50_000])
+    def test_a_schema_too_deep_is_refused(self, toolkit: None, depth: int) -> None:
+        """Until the 1.4.0 review the JSON copy's ``RecursionError`` escaped as itself.
+
+        The JSON copy refuses it, or the contract's own depth limit where the copy gets
+        through: how deep the copy goes differs between Python versions."""
         deep: dict[str, Any] = {"type": "string"}
         for _ in range(depth):
             deep = {"type": "array", "items": deep}
         schema = {"type": "object", "properties": {"a": deep}}
-        with pytest.raises(AirlockError, match=refusal):
+        with pytest.raises(AirlockError, match="is not JSON|nests more than 32 levels"):
             AirlockPolicyBackend(SecurityPolicy(allowed_tools=["*"]), {"lookup": schema})
 
     def test_the_contract_is_copied(self, toolkit: None, tmp_path: Path) -> None:
