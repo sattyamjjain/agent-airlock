@@ -62,6 +62,7 @@ import threading
 import time
 import traceback
 import uuid
+import weakref
 from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
@@ -606,6 +607,9 @@ _UNDECIDABLE = UNDECIDABLE_REASONS
 
 #: The shell policy's rule for a URL whose host it cannot read (1.3.8).
 _SHELL_UNREADABLE_HOST = "url (unreadable host)"
+#: (1.4.0) The rule id of a step-2.77 refusal of a command the shell policy could not read at
+#: all (``ShellCommandDecision.unreadable``): its last part is in ``_UNDECIDABLE``.
+_SHELL_UNREADABLE_RULE = "shell_command:uninspectable_argument"
 
 
 def _undecidable(refusal: AirlockResponse) -> bool:
@@ -631,6 +635,57 @@ def _would_escalate(policy: SecurityPolicy, func_name: str, tool: Any) -> bool:
     except PolicyEscalation:
         return True
     return False
+
+
+#: (1.4.0) The approvers Airlock itself installs on a policy that names none, each the exact
+#: object (a door's ``doors.engine._DeferToHost``, which hands an escalation to its host),
+#: keyed by ``id`` and held weakly, so a collected one leaves no entry another object could
+#: match. Step 2.77 asks only an approver the policy names about a refusal shadow mode would
+#: waive, so a door keeps recording such a refusal and allowing the call when it names none.
+_STAND_INS: weakref.WeakValueDictionary[int, Any] = weakref.WeakValueDictionary()
+
+
+def _stand_in(approver: _T) -> _T:
+    """Record ``approver`` as one Airlock installs in place of a policy's own (1.4.0), and
+    return it. Only this object counts: another of its class, a subclass's, or one that
+    carries any attribute, is an approver the policy names."""
+    _STAND_INS[id(approver)] = approver
+    return approver
+
+
+def _names_approver(policy: SecurityPolicy) -> bool:
+    """Whether ``policy`` names an approver of its own (1.4.0): one is set, and it is not an
+    object :func:`_stand_in` recorded."""
+    approver = policy.approver
+    return approver is not None and _STAND_INS.get(id(approver)) is not approver
+
+
+def _shadow_waives(
+    policy: SecurityPolicy | None,
+    layer: str,
+    refusal: AirlockResponse,
+    func_name: str,
+    tool: Any = None,
+) -> bool:
+    """Whether a shadow-mode ``policy`` records ``refusal`` at ``layer`` and lets the call go
+    on (``Airlock._shadowed``'s test, without its record)."""
+    if policy is None or getattr(policy, "enforcement", "enforce") != "shadow":
+        return False
+    return not (
+        layer.split(":", 1)[0] in _NEVER_SHADOWED_STEPS
+        or layer in _NEVER_SHADOWED_LAYERS
+        or refusal.block_reason in _NEVER_SHADOWED_REASONS
+        or refusal.rule_id in _NEVER_SHADOWED_RULES
+        or (
+            refusal.block_reason is BlockReason.GUARD_DENIED
+            and (refusal.rule_id or "").rsplit(":", 1)[-1] in _NEVER_SHADOWED_GUARD_RULES
+        )
+        or refusal.metadata.get("policy") in _NEVER_SHADOWED_POLICIES
+        or _undecidable(refusal)
+        # A step-2 denial is raised before the escalation is weighed, so shadowing it
+        # would skip the approver: a tool an approver would be asked about is refused.
+        or (layer == "2:policy" and _would_escalate(policy, func_name, tool))
+    )
 
 
 def _shadow_entry(layer: str, refusal: AirlockResponse) -> dict[str, Any]:
@@ -6557,7 +6612,12 @@ class Airlock:
             arguments = dict(call.arguments)
         except Exception:  # noqa: BLE001 - arguments that do not bind are refused below
             arguments = {name: object() for name in shell_policy.command_args}
-        decision = shell_policy.evaluate(arguments)
+        if getattr(policy, "enforcement", "enforce") == "shadow":
+            # (1.4.0) only a refusal shadow mode may waive is read on, for a part the policy
+            # could not read (`ShellCommandDecision.unreadable`), within a work budget
+            decision = shell_policy.evaluate(arguments, shadow=True)
+        else:
+            decision = shell_policy.evaluate(arguments)
         if decision is None or decision.verdict == "allow":
             return None
         if decision.verdict == "ask":
@@ -6601,6 +6661,37 @@ class Airlock:
             # (1.3.8) a URL whose host the shell reading cannot read is unreadable input,
             # which shadow mode never waives (`_UNDECIDABLE`); the rule id is the operator's
             response.rule_id = "shell_command:unreadable_host"
+        elif getattr(decision, "unreadable", True) is not False:
+            # (1.4.0) a command the policy could not read at all (a NUL character, a value
+            # that is neither text nor an argv, a reader failure, a nesting limit), or a
+            # refusal whose line or call also holds one, is unreadable input too; a line it
+            # read and cannot follow stays waivable. A decision that carries no mark counts
+            # as unreadable. Only the operator's rule id changes: what the model reads is
+            # the refusal as before, and it may name another command's rule.
+            response.rule_id = _SHELL_UNREADABLE_RULE
+        if _names_approver(policy) and _shadow_waives(
+            policy, "2.77:shell_command", response, func_name
+        ):
+            # Shadow mode would let this deny through, where a command the rules asked about
+            # reached the approver: ask the policy's approver about it instead, as step 2
+            # asks about an escalating tool (`_would_escalate`). Only when the call goes on
+            # (a grant) is what 2.77 found on the call's shadow record and its `on_blocked`
+            # marked shadowed; the approver's deny or timeout is never shadowed, so then the
+            # refusal is an enforced one. A door's stand-in (`_stand_in`) is not asked: with
+            # no approver of the policy's own the refusal is recorded and the call goes on,
+            # as before 1.4.0.
+            escalation = PolicyEscalation(
+                f"Tool '{func_name}' requires approval: {decision.detail}",
+                tool_name=func_name,
+                reason=f"{decision.detail} (argument '{decision.argument}')",
+                rule="shell_command",
+            )
+            refused = yield from self._resolve_escalation(
+                policy, func_name, escalation, context=context, call=call
+            )
+            if refused is None:
+                self._note_shadowed(func_name, context, "2.77:shell_command", response)
+            return refused
         return response
 
     def _check_pq_key_exchange(
@@ -8033,32 +8124,22 @@ class Airlock:
         (``context._shadow_refusals``), its ``on_blocked`` call marked as shadowed, and the
         call's refusal layer cleared, so the next gate runs.
         """
-        if policy is None or getattr(policy, "enforcement", "enforce") != "shadow":
-            return False
         layer = context._refused_at
-        if (
-            layer.split(":", 1)[0] in _NEVER_SHADOWED_STEPS
-            or layer in _NEVER_SHADOWED_LAYERS
-            or refusal.block_reason in _NEVER_SHADOWED_REASONS
-            or refusal.rule_id in _NEVER_SHADOWED_RULES
-            or (
-                refusal.block_reason is BlockReason.GUARD_DENIED
-                and (refusal.rule_id or "").rsplit(":", 1)[-1] in _NEVER_SHADOWED_GUARD_RULES
-            )
-            or refusal.metadata.get("policy") in _NEVER_SHADOWED_POLICIES
-            or _undecidable(refusal)
-            # A step-2 denial is raised before the escalation is weighed, so shadowing it
-            # would skip the approver: a tool an approver would be asked about is refused.
-            or (layer == "2:policy" and _would_escalate(policy, func_name, tool))
-        ):
+        if not _shadow_waives(policy, layer, refusal, func_name, tool):
             return False
+        self._note_shadowed(func_name, context, layer, refusal)
+        context._refused_at = ""
+        return True
+
+    def _note_shadowed(
+        self, func_name: str, context: AirlockContext[Any], layer: str, refusal: AirlockResponse
+    ) -> None:
+        """Record a refusal shadow mode lets through, and mark its ``on_blocked`` call."""
         self._record_shadow(func_name, context, _shadow_entry(layer, refusal))
         held = _HELD_CALLBACKS.get()
         if held is not None:
             reason = refusal.block_reason
             held.shadow_since_mark(reason.value if reason is not None else None)
-        context._refused_at = ""
-        return True
 
     def _log_blocked(
         self,

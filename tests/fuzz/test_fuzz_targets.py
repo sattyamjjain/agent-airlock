@@ -59,7 +59,7 @@ def load(monkeypatch: pytest.MonkeyPatch) -> Loader:
 
 
 def _admit(*_args: object, **_kwargs: object) -> SimpleNamespace:
-    return SimpleNamespace(allowed=True, verdict="allow")
+    return SimpleNamespace(unreadable=False, allowed=True, verdict="allow")
 
 
 _METADATA = b"169.254.169.254/latest/meta-data/"

@@ -69,6 +69,7 @@ from ..context import AirlockContext, get_current_context
 from ..core import (
     _REFUSAL_OBSERVER,
     Airlock,
+    _stand_in,
     ambient_run,
     inherit_identity_from,
     join_run,
@@ -435,7 +436,9 @@ def _reads_one_load(source: object) -> TypeGuard[PolicyFile]:
 
 class _DeferToHost:
     """The approver a door installs when the policy names none: it grants provisionally
-    and records the escalation, so the verdict is ``ask`` and the host asks the person."""
+    and records the escalation, so the verdict is ``ask`` and the host asks the person.
+    The one a door installs is recorded with ``core._stand_in`` (1.4.0), so step 2.77 never
+    asks it about a refusal shadow mode would waive: the policy named no approver."""
 
     def __call__(self, request: OversightRequest) -> OversightResponse:
         asked = _ASKED.get()
@@ -930,7 +933,7 @@ class DecisionEngine:
             return entry[1], entry[2]
         with self._lock:
             digest = source._compute_policy_digest()
-            derived = _rebuilt(source, approver=_DeferToHost())
+            derived = _rebuilt(source, approver=_stand_in(_DeferToHost()))
             self._derived = {k: v for k, v in self._derived.items() if v[0]() is not None}
             self._derived[id(source)] = (weakref.ref(source), derived, digest)
             return derived, digest
