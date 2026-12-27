@@ -15,6 +15,7 @@ import contextlib
 import http.client
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -632,11 +633,13 @@ class TestTheApproverReviews:
             WebhookApprover(url, secret=SECRET)
 
     def test_an_unreachable_service_names_the_cause(self) -> None:
-        raw = _RawServer(lambda _fields, _conn: None)
-        url = raw.url
-        raw.close()
+        # a port taken and given back, never listened on: on Linux a listener closed while
+        # a thread waits in accept() still takes one more connection, and drops it
+        with socket.socket() as unused:
+            unused.bind(("127.0.0.1", 0))
+            port = unused.getsockname()[1]
         with pytest.raises(WebhookApprovalError, match="ConnectionRefusedError"):
-            WebhookApprover(url, secret=SECRET)(_request())
+            WebhookApprover(f"http://127.0.0.1:{port}/", secret=SECRET)(_request())
 
     def test_the_service_helpers_refuse_a_short_secret(self) -> None:
         fields = {"request_id": "r-1", "args_digest": "d"}
