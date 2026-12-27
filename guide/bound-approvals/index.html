@@ -7773,11 +7773,19 @@ an <code>authorize_once</code> grant admitted the next call of its tool whatever
 </tr>
 <tr>
 <td><code>expires_at</code></td>
-<td><code>requested_at</code> plus <code>escalation_timeout_seconds</code></td>
+<td><code>requested_at</code> plus <code>escalation_timeout_seconds</code>, or the last time a datetime holds when the timeout reaches past it (an infinite one included; 1.4.0)</td>
+</tr>
+<tr>
+<td><code>args_preview_partial</code></td>
+<td>the <code>args_preview</code> names whose preview is not the value's own text, whole: replaced because of the name, cut to length, masked, the <code>repr</code> of anything but plain data (a model or dataclass <code>repr</code> can leave a field out, a subclass can write any <code>repr</code>), a string holding a character a terminal draws as nothing, or a type name standing in for a <code>repr</code> that raised; and a name the preview masks, numbers or writes beside a name it shadows, or one a terminal would not draw as written (1.4.0). Show them to the person deciding: they have not seen those values, though the call stays bound to <code>args_digest</code></td>
 </tr>
 </tbody>
 </table>
-<p>The fields have defaults, so an approver written for 0.10.28 keeps working.</p>
+<p>The fields have defaults, so an approver written for 0.10.28 keeps working. Until 1.4.0 an
+infinite or very large <code>escalation_timeout_seconds</code> raised <code>OverflowError</code> out of the
+guarded call while the request was built; now such a timeout is no deadline. A timeout
+of 0, or a negative or NaN one set on the policy after it was built, is no time at all:
+the call is refused as <code>escalation_timeout</code> whatever the approver answers.</p>
 <p>To bind its decision, the approver echoes the digest:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.oversight</span><span class="w"> </span><span class="kn">import</span> <span class="n">OversightRequest</span><span class="p">,</span> <span class="n">OversightResponse</span><span class="p">,</span> <span class="n">OversightVerdict</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>
@@ -7792,6 +7800,10 @@ an <code>authorize_once</code> grant admitted the next call of its tool whatever
 </code></pre></div>
 <p>A response that echoes another digest is refused as <code>policy_indeterminate</code>. A response
 with no <code>args_digest</code> is read as before.</p>
+<p>Airlock ships no approval channel: the approver is yours.
+<a href="https://github.com/sattyamjjain/agent-airlock/blob/main/examples/webhook_approver.py"><code>examples/webhook_approver.py</code></a>
+is one to copy and adapt, an approver that posts the request to an HTTPS approval service
+and checks its HMAC-signed answer, with a loopback service that asks at the terminal.</p>
 <p>More refusals cover the time between the decision and the call:</p>
 <ul>
 <li>If the call's arguments change while the approver decides (a shared dict another task
