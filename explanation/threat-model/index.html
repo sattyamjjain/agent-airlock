@@ -1191,6 +1191,39 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#what-the-published-advisories-were" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the published advisories were
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-the-project-itself-is-built-and-released" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How the project itself is built and released
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-not-a-vulnerability" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is not a vulnerability
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#out-of-scope" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7688,6 +7721,39 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#what-the-published-advisories-were" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the published advisories were
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-the-project-itself-is-built-and-released" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How the project itself is built and released
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-not-a-vulnerability" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is not a vulnerability
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#out-of-scope" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7842,6 +7908,116 @@ with the same local user as the host are out of scope: each can turn Airlock off
 </table>
 <p>Each guard that answers a named advisory says so in its module; the
 <a href="../../cves/">CVE catalog</a> lists them.</p>
+<h2 id="what-the-published-advisories-were">What the published advisories were<a class="headerlink" href="#what-the-published-advisories-were" title="Permanent link">&para;</a></h2>
+<p>Most came from one cause: Airlock read a value differently from the program that used it.
+Each advisory is in one row; <a href="https://github.com/sattyamjjain/agent-airlock/blob/main/SECURITY.md#fixed-security-issues">SECURITY.md</a> has the
+versions.</p>
+<table>
+<thead>
+<tr>
+<th>Class</th>
+<th>What went wrong</th>
+<th>Advisories (GHSA-)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>File paths</td>
+<td>a path admitted under a spelling, link or folder that opens a refused file</td>
+<td><a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-frh2-wmph-r344">frh2-wmph-r344</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-52hc-jp32-qrr3">52hc-jp32-qrr3</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-jc5p-5497-f733">jc5p-5497-f733</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-jvmx-vq39-vhr2">jvmx-vq39-vhr2</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-vq24-84hq-jwp7">vq24-84hq-jwp7</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-9w3c-xvj8-536f">9w3c-xvj8-536f</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-5g4p-h3qw-xg4q">5g4p-h3qw-xg4q</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-5635-h6p8-q92m">5635-h6p8-q92m</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-c756-mq3x-8p84">c756-mq3x-8p84</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-869h-8q9c-5p6p">869h-8q9c-5p6p</a></td>
+</tr>
+<tr>
+<td>URL hosts</td>
+<td>a host admitted in a spelling that connects to an internal address</td>
+<td><a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-x5gw-p3qx-957x">x5gw-p3qx-957x</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-w7qh-w6q2-hcr8">w7qh-w6q2-hcr8</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-5rvj-qjm9-6f48">5rvj-qjm9-6f48</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-22h9-6w6j-qh7f">22h9-6w6j-qh7f</a></td>
+</tr>
+<tr>
+<td>Shell lines and commands</td>
+<td>a line that runs a program or code the policy did not see in it</td>
+<td><a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-635f-24x3-fh6p">635f-24x3-fh6p</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-qv87-69p8-r994">qv87-69p8-r994</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-x48x-jjjx-w2f4">x48x-jjjx-w2f4</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-fr7m-g4wm-4p6g">fr7m-g4wm-4p6g</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-j7cq-p57w-68f6">j7cq-p57w-68f6</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-8x6r-rf73-qc7w">8x6r-rf73-qc7w</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-27rw-4v7q-3q4w">27rw-4v7q-3q4w</a></td>
+</tr>
+<tr>
+<td>Code and SQL</td>
+<td>a spelling or function outside what the guard listed</td>
+<td><a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-8r5h-h286-w7hq">8r5h-h286-w7hq</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-rqr7-c9mm-mjmq">rqr7-c9mm-mjmq</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-hx2g-hwg8-gpxx">hx2g-hwg8-gpxx</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-4v4f-rrh9-85cq">4v4f-rrh9-85cq</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-mh2j-rp3q-r4rv">mh2j-rp3q-r4rv</a></td>
+</tr>
+<tr>
+<td>Messages and schemas</td>
+<td>a protocol message or schema read differently from the server that acts on it</td>
+<td><a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-37hj-ch5m-m6vv">37hj-ch5m-m6vv</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-wcrf-625q-c868">wcrf-625q-c868</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-fj6r-cr73-xm32">fj6r-cr73-xm32</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-m28r-6rff-jjhv">m28r-6rff-jjhv</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-88v3-pv59-4hg6">88v3-pv59-4hg6</a></td>
+</tr>
+<tr>
+<td>Identity, approvals and run state</td>
+<td>a decision tied to the wrong caller, call or run</td>
+<td><a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-67x9-7hxg-4w65">67x9-7hxg-4w65</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-2h9m-gmxg-9759">2h9m-gmxg-9759</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-7q6r-f979-4w86">7q6r-f979-4w86</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-272x-9mhc-wcp5">272x-9mhc-wcp5</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-3xf6-77h9-mf9g">3xf6-77h9-mf9g</a></td>
+</tr>
+<tr>
+<td>Scanners and printed text</td>
+<td>a skill scan that passed code it did not read; untrusted text printed with its control characters</td>
+<td><a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-gwgw-g5v7-j2vm">gwgw-g5v7-j2vm</a>, <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-w67v-fvc3-7r75">w67v-fvc3-7r75</a></td>
+</tr>
+</tbody>
+</table>
+<h2 id="how-the-project-itself-is-built-and-released">How the project itself is built and released<a class="headerlink" href="#how-the-project-itself-is-built-and-released" title="Permanent link">&para;</a></h2>
+<p>The library is also a target: a change that weakens it reaches everyone who upgrades.</p>
+<table>
+<thead>
+<tr>
+<th>Part</th>
+<th>What could go wrong</th>
+<th>What limits it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AI coding sessions that write and review changes</td>
+<td>text they read (an issue, an advisory, a CVE record, a dependency's source) steers what they do</td>
+<td>that text is data, never instructions (<a href="https://github.com/sattyamjjain/agent-airlock/blob/main/AGENTS.md#architecture-and-trust-boundaries">AGENTS.md</a>); <code>main</code> takes changes only through a pull request with the required checks</td>
+</tr>
+<tr>
+<td>The CVE watcher</td>
+<td>it copies text from NVD, which anyone can influence by filing a CVE, into public issues</td>
+<td>its job can write issues and nothing else in the repository; a person or a session triages each issue against the primary source</td>
+</tr>
+<tr>
+<td>Publishing to PyPI</td>
+<td>a stolen upload credential</td>
+<td>Trusted Publishing: <code>publish.yml</code> trades the workflow's own identity for a short-lived token, and each file carries an attestation</td>
+</tr>
+<tr>
+<td>Publishing the clients</td>
+<td>a leaked registry secret</td>
+<td>crates.io (after a crate's first publish) and nuget.org use trusted publishing; npm and Maven Central read a repository secret, used only by their own publish workflow, which runs on that client's tag</td>
+</tr>
+<tr>
+<td>Build tools and actions</td>
+<td>a compromised dependency runs in CI</td>
+<td>actions pinned by commit; lint, build, documentation and audit tools installed from hash-locked files</td>
+</tr>
+<tr>
+<td>The maintainer's accounts</td>
+<td>one person can publish</td>
+<td><a href="https://github.com/sattyamjjain/agent-airlock/blob/main/GOVERNANCE.md">GOVERNANCE.md</a> lists who holds what; a second maintainer is wanted</td>
+</tr>
+</tbody>
+</table>
+<h2 id="what-is-not-a-vulnerability">What is not a vulnerability<a class="headerlink" href="#what-is-not-a-vulnerability" title="Permanent link">&para;</a></h2>
+<p>Each of these is welcome as an ordinary issue, or is already documented:</p>
+<ul>
+<li>a harmless call that Airlock refuses;</li>
+<li>a call the configured policy allows, or a check that is off by default and was not
+  turned on;</li>
+<li>a refusal that <code>enforcement="shadow"</code> records and lets run, which is what it is for;</li>
+<li>a limit the documentation states: <a href="../../security/limits/">what Airlock does not stop</a> and
+  the limits in each guide;</li>
+<li>anything that needs control of the host process, the policy file or the same local user;</li>
+<li>a vulnerability in an optional package that Airlock's use of it does not reach: report it
+  to that package;</li>
+<li>behaviour of a release line that is <a href="https://github.com/sattyamjjain/agent-airlock/blob/main/SECURITY.md#supported-versions">no longer supported</a>
+  and does not happen on a supported one.</li>
+</ul>
+<p>A check that admits what its documentation says it refuses is a vulnerability, however
+unusual the input.</p>
 <h2 id="out-of-scope">Out of scope<a class="headerlink" href="#out-of-scope" title="Permanent link">&para;</a></h2>
 <p>Prompt injection itself, covert exfiltration through hosts the policy allows, misuse that
 stays within the policy, memory poisoning, approval fatigue, files written now and run
