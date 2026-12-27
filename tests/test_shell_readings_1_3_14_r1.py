@@ -227,6 +227,7 @@ class TestInputHandedToAShellsParametersIsPlacedWherever:
         decision = policy.decide(_handed("sh", text, "sh"))
         assert (decision.verdict, decision.rule) == ("deny", "unanalyzable"), decision
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         "text",
         [
@@ -442,6 +443,7 @@ class TestMakeIsHandedNoInput:
     def test_sem_hands_none_of_its_own(self, command: str) -> None:
         _denied(command, UNREAD)
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         "command",
         [

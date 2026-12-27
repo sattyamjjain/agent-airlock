@@ -124,6 +124,7 @@ class TestARespelledProgramIsReadWithWhatTheLineGivesIt:
     def test_ordinary_lines_stay_allowed(self, command: str) -> None:
         _allowed(command)
 
+    @pytest.mark.timing
     def test_the_cost_grows_with_the_line(self) -> None:
         def line(count: int) -> str:
             return "; ".join(f"V{n}=a{n} SH -c 'echo $V{n}'" for n in range(count))
@@ -280,6 +281,7 @@ class TestAChildsLineIsReadWithWhatItIsGiven:
         words = " ".join(f"f{n}" for n in range(1000))
         _denied("sh -c '" + "; ".join(['ls "$@"'] * 6) + f"' _ {words}", OPEN)
 
+    @pytest.mark.timing
     def test_the_cost_grows_with_the_line(self) -> None:
         def line(count: int) -> str:
             return "sh -c 'ls \"$@\"' _ " + " ".join(f"f{n}" for n in range(count))
@@ -990,6 +992,7 @@ class TestALongListIsReadInFull:
         two = f"for f in {long}; do :; done; for g in {long}; do :; done; sh -c 'cat $f $g'"
         assert _LISTED.decide(two).rule == "unanalyzable"
 
+    @pytest.mark.timing
     def test_the_cost_grows_with_the_list(self) -> None:
         def line(count: int) -> str:
             names = " ".join(f"n{n}" for n in range(count))
@@ -1182,6 +1185,7 @@ class TestAFileTheLineWritesAndRuns:
         line = "cat > app.py <<'EOF'\nprint(1)\nEOF\npython3 app.py"
         assert "runs a file it writes" not in UNWRITTEN.decide(line).detail
 
+    @pytest.mark.timing
     def test_the_cost_grows_with_the_line(self) -> None:
         def line(count: int) -> str:
             return "; ".join(f"echo x > f{n}; cp f{n} g{n}; ./h{n}" for n in range(count))
@@ -1535,6 +1539,7 @@ class TestTheWordsSetAndACallGiveAreFollowed:
         assert UNWRITTEN.decide(f"for f in {names}; do set -- $f; $1 m; done").verdict == "deny"
         _allowed(f"for f in {names}; do set -- $f; echo $1; done", UNWRITTEN)
 
+    @pytest.mark.timing
     def test_the_time_grows_with_the_line(self) -> None:
         def line(count: int) -> str:
             return "; ".join(f"set -- a{n}" for n in range(count)) + "; for x; do $x m; done"
@@ -1694,6 +1699,7 @@ class TestAnAssignmentARedirectionMayStop:
     def test_a_value_behind_many_is_not_dropped(self) -> None:
         _denied("X=touch; " + "X=ls < f; " * 40 + "$X m", UNWRITTEN)
 
+    @pytest.mark.timing
     def test_the_time_grows_with_the_line(self) -> None:
         def line(count: int) -> str:
             return "X=a; " + "X=ls < f; $X m; " * count

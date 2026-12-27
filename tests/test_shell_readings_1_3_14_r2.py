@@ -832,6 +832,7 @@ class TestASetCommandGivenAgain:
     def test_the_same_words_are_put_in_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
         assert self._forms(12, monkeypatch) == self._forms(1, monkeypatch)
 
+    @pytest.mark.timing
     def test_many_different_words_are_refused_at_the_cap(self) -> None:
         begin = time.process_time()
         line = "; ".join(f"set -- a{n}" for n in range(60))
@@ -928,11 +929,13 @@ class TestManyTextsAreChargedBeforeTheyAreRead:
         _denied(_written(100), UNREAD)
         assert max(depths) == 0
 
+    @pytest.mark.timing
     def test_a_long_line_is_refused_fast(self) -> None:
         begin = time.process_time()
         _denied(_written(600), UNREAD)
         assert time.process_time() - begin < 3.0
 
+    @pytest.mark.timing
     @pytest.mark.parametrize("count", [100, 300])
     def test_many_names_are_read_at_once(self, count: int) -> None:
         begin = time.process_time()

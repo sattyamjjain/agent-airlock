@@ -783,7 +783,7 @@ class TestTheAdapters:
         context = SimpleNamespace(
             function=function, arguments={"order": {"to": "alice"}}, result=None
         )
-        edit = lambda: context.arguments.update(order={"to": "bob"})  # noqa: E731
+        edit = lambda: context.arguments.update(order={"to": "bob"})  # noqa: E731 - the edit the next call makes
         self._during(gate, edit if edited else None)
 
         async def following(ctx: Any) -> None:

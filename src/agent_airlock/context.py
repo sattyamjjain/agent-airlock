@@ -181,7 +181,9 @@ class AirlockContext(Generic[T]):
     # 1.4.0: the addresses this call's guards pinned (``GuardResult.pins``), keyed by each
     # spelling a lookup may arrive as (``pinned_dns._keys``). The tool runs with its lookups
     # of those names held to them. Per call, like _approvals.
-    _dns_pins: dict[str, tuple[str, ...]] | None = field(default=None, repr=False)
+    _dns_pins: dict[str, tuple[str, ...]] | None = field(
+        default=None, repr=False, metadata=NOT_IN_DIGEST
+    )
     # V0.10.29: the rate tokens this call took at steps 2 and 2.1, given back when a later
     # gate or the approver refuses the call, or it is replayed, so only calls that run
     # spend one.

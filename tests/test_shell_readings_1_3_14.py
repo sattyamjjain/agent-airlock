@@ -224,6 +224,7 @@ class TestAValueTheLineGivesReachesAProgramWord:
     def test_the_line_keeps_its_verdict(self, command: str) -> None:
         _allowed(command)
 
+    @pytest.mark.timing
     @pytest.mark.parametrize("later", ["values", "reaches"])
     def test_the_reading_stays_linear(self, later: str) -> None:
         def reads(count: int) -> float:
@@ -831,6 +832,7 @@ class TestAValueReadFromInputIsFollowedToTheCommand:
     def test_the_line_keeps_its_verdict(self, command: str) -> None:
         assert UNREAD_ASKS.decide(command).verdict == "ask", UNREAD_ASKS.decide(command)
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         "shape",
         [
@@ -1020,6 +1022,7 @@ class TestTheOtherWaysALineGivesAValueAreRead:
     def test_the_line_keeps_its_verdict(self, command: str) -> None:
         assert UNREAD.decide(command).verdict == "allow", UNREAD.decide(command)
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         "shape",
         [

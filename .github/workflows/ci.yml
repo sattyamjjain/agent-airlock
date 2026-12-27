@@ -155,7 +155,7 @@ jobs:
             tests/test_audit_attribution_0_12_0.py \
             tests/test_telemetry_0_15_0.py \
             tests/test_output_policy_0_17_0.py tests/test_fastmcp_dependencies_1_3_14.py \
-            tests/test_approval_value_binding_1_3_14.py \
+            tests/test_approval_value_binding_1_3_14.py::TestNumpyScalars \
             -rs --no-cov | tee extra-backed-tests.log
           sed -E 's/\x1b\[[0-9;]*m//g' extra-backed-tests.log > extra-backed-tests.plain.log
           grep -qE '^=+ [0-9]+ passed(, [0-9]+ deselected)?(, [0-9]+ warnings?)? in ' extra-backed-tests.plain.log || {

@@ -343,7 +343,7 @@ class TestFrameworkVerificationFollowsSymlinks:
 
         assert ContextExtractor.extract_from_args((built,), {}).agent_id == "a"
         assert ContextExtractor.extract_from_args((built,), {}, tool).agent_id == "a"
-        tool = lambda ctx: None  # noqa: ARG005, E731
+        tool = lambda ctx: None  # noqa: ARG005, E731 - the smallest tool that takes a context
         tool.__annotations__ = {"ctx": tools.TypedRunCtx | None}
         assert ContextExtractor.extract_from_args((built,), {}, tool).agent_id is None
 

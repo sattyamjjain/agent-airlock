@@ -126,7 +126,7 @@ class TestAMarkerNobodyResolved:
     """``Depends`` as another host sees it: a default like any other."""
 
     def test_an_ordinary_default_is_no_marker(self) -> None:
-        def tool(n: int, db: Any = Db()) -> None: ...  # noqa: B008
+        def tool(n: int, db: Any = Db()) -> None: ...  # noqa: B008 - FastMCP names a dependency by a default
 
         assert dependency_markers(tool, signature_of(tool)) == {}
 

@@ -141,7 +141,7 @@ class TestWhoFillsTheParameter:
         "hint",
         [
             Run[Caller] | None,
-            typing.Optional[Run],  # noqa: UP045
+            typing.Optional[Run],  # noqa: UP045 - the Optional spelling is the case under test
             Run[Caller] | str,
             Annotated[Run[Caller] | None, "the run"],
             Annotated[Any, AfterValidator(lambda value: value)],
@@ -431,7 +431,7 @@ class TestAParameterThatNamesNoClass:
         ToolContext.__module__, ToolContext.__qualname__ = "strands.types.tools", "ToolContext"
 
         # ``Missing`` resolves to nothing, so every annotation is read as the text it is.
-        def tool(a: Any, b: typing.Any, c: object, d: int, e: Missing, f=None) -> None:  # type: ignore[no-untyped-def,name-defined]  # noqa: F821
+        def tool(a: Any, b: typing.Any, c: object, d: int, e: Missing, f=None) -> None:  # type: ignore[no-untyped-def,name-defined]  # noqa: F821 - an unresolvable annotation is the case under test
             pass
 
         declared = _arg_walk.host_types(tool, _arg_walk.signature_of(tool))

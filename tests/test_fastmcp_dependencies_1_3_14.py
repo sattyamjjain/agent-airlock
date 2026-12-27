@@ -19,15 +19,15 @@ fastmcp = pytest.importorskip("fastmcp")
 if int(fastmcp.__version__.split(".")[0]) < 3:
     pytest.skip("this module imports what FastMCP 3 exports", allow_module_level=True)
 
-from fastmcp import Client, Context, FastMCP  # noqa: E402
-from fastmcp.dependencies import Depends  # noqa: E402
+from fastmcp import Client, Context, FastMCP  # noqa: E402 - after the version check
+from fastmcp.dependencies import Depends  # noqa: E402 - after the version check
 
-from agent_airlock import Airlock, AirlockConfig, SecurityPolicy  # noqa: E402
-from agent_airlock._arg_walk import host_types, signature_of  # noqa: E402
-from agent_airlock.approvals import read_arguments  # noqa: E402
-from agent_airlock.effect_guard import EffectGuard  # noqa: E402
-from agent_airlock.filesystem import FilesystemPolicy  # noqa: E402
-from agent_airlock.oversight import (  # noqa: E402
+from agent_airlock import Airlock, AirlockConfig, SecurityPolicy  # noqa: E402 - after the version check
+from agent_airlock._arg_walk import host_types, signature_of  # noqa: E402 - after the version check
+from agent_airlock.approvals import read_arguments  # noqa: E402 - after the version check
+from agent_airlock.effect_guard import EffectGuard  # noqa: E402 - after the version check
+from agent_airlock.filesystem import FilesystemPolicy  # noqa: E402 - after the version check
+from agent_airlock.oversight import (  # noqa: E402 - after the version check
     OversightRequest,
     OversightResponse,
     OversightVerdict,
