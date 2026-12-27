@@ -5253,6 +5253,34 @@
   
   
     <li class="md-nav__item">
+      <a href="layer-ablation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layer ablation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="full-corpus/" class="md-nav__link">
         
   
@@ -7763,6 +7791,12 @@ than omitted — four of the ten OWASP Agentic slots are in that state.</p>
 <td>2026-12-19</td>
 <td><a href="vs-agent-governance-toolkit/">Agent Governance Toolkit head-to-head</a></td>
 </tr>
+<tr>
+<td><strong>Layer ablation</strong> · 225 calls and 121 CVE vectors, 7 layers</td>
+<td>One strict configuration taken apart. No layer alone refuses more than 4 of 12 malformed calls; the tool allowlist refuses 100/100 over-privileged choices and none of the 6 injected arguments; the contract, the allowlist, the filesystem roots and the endpoint policy each hold malformed calls no other layer refuses. The secret screen is untested by this corpus. CVE vectors: the argument screen refuses 73/73, the schema alone 0/73. Benign calls refused in any arm: 0</td>
+<td>2026-12-27</td>
+<td><a href="layer-ablation/">Layer ablation</a></td>
+</tr>
 </tbody>
 </table>
 <p>The <strong>Last re-run</strong> column is the same date the freshness gate reads out of <code>README.md</code>,
@@ -7782,6 +7816,8 @@ the README, the build fails rather than publishing two different dates for one r
 <li><a href="vs-agent-governance-toolkit/">Agent Governance Toolkit head-to-head</a> — airlock and
   Microsoft's toolkit on one pre-registered corpus, with a capability matrix; what the
   toolkit does better is on <a href="../explanation/vs-agent-governance-toolkit/">Airlock beside Agent Governance Toolkit</a>.</li>
+<li><a href="layer-ablation/">Layer ablation</a>: what each layer of one strict configuration refuses,
+  alone and once removed.</li>
 <li><a href="mcp-gateway-payload-gap/">MCP gateway payload gap</a> — what the gateway comparison
   does and does not establish.</li>
 </ul>
