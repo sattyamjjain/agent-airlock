@@ -35,6 +35,7 @@ import pytest
 from pydantic import BaseModel, Field, SecretStr
 
 from agent_airlock import Airlock, SecurityPolicy
+from agent_airlock.approvals import shown_arguments
 from agent_airlock.audit import AuditLogger
 from agent_airlock.mcp.permission_prompt import decide
 from agent_airlock.oversight import (
@@ -676,6 +677,31 @@ class TestTheThirdReviews:
         # review round 3: names are written raw, so ESC or a zero-width character in a
         # **kwargs name redrew the prompt while the preview counted as whole
         assert AuditLogger._preview_args({name: "ACME-42"})[1] == (name,)
+
+    def test_a_name_the_request_labels_apart_is_listed(self) -> None:
+        # 1.3.14 shows a **kwargs key that reads as another argument's state under a label
+        approver = _Recorder()
+
+        @Airlock(policy=_policy(approver, "send"))
+        def send(to: str, **extra: str) -> str:
+            return f"sent to {to} with {sorted(extra)}"
+
+        send("ACME-1", **{"to.unit": "EVIL-9", "note": "hi"})
+        request = approver.requests[0]
+        assert request.args_preview_partial == ("'to.unit' (argument)",)
+        assert request.args_preview["'to.unit' (argument)"] == "'EVIL-9'"
+
+    def test_state_past_what_is_shown_is_listed(self) -> None:
+        @dataclasses.dataclass
+        class Line:
+            def __post_init__(self) -> None:
+                self.held = 1
+
+        preview, partial = AuditLogger._preview_args(
+            shown_arguments({"lines": [Line() for _ in range(60)]})
+        )
+        assert preview["and 10 more"] == "'10 of .held'" and "and 10 more" in partial
+        assert "lines[0].held" in preview and "lines[0].held" not in partial
 
     def test_a_string_holding_a_blank_character_is_listed(self) -> None:
         # repr writes U+3164 as it is, and a terminal draws nothing for it

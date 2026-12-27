@@ -57,8 +57,9 @@ import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
 
+from .._held_arguments import set_apart
 from .._log import structlog
-from ..approvals import args_digest
+from ..approvals import binding_digest, shown_arguments
 from ..audit import AuditLogger
 from ..kill_switch.registry import get as _kill_switch_get
 from ..kill_switch.registry import is_frozen as _kill_switch_frozen
@@ -140,7 +141,8 @@ async def decide(
 
     Returns:
         The result object, ``{"behavior": "allow", "updatedInput": ...}`` or
-        ``{"behavior": "deny", "message": ..., ["interrupt": True]}``.
+        ``{"behavior": "deny", "message": ..., ["interrupt": True]}``. ``updatedInput`` is the
+        input that was decided on: a later change to ``tool_input`` is not in it (1.3.14).
     """
     label = tool_name if isinstance(tool_name, str) else ""
     if _kill_switch_frozen():
@@ -155,6 +157,9 @@ async def decide(
             "an input object and, if any, a tool_use_id string"
         )
         return _decided(_deny(message), label, tool_use_id, "malformed")
+    # (1.3.14) one copy is asked about, screened and returned, whatever the caller does
+    # to its own while a person or a worker thread decides
+    tool_input = set_apart(dict(tool_input))
     if engine is not None:
         answer, why = await asyncio.to_thread(
             _screened, engine, label, tool_input, tool_use_id, agent
@@ -254,6 +259,14 @@ async def _ask(approver: Any, request: OversightRequest) -> Any:
     return answer
 
 
+def _digest(tool_input: dict[str, Any]) -> str | None:
+    """What an approval of ``tool_input`` is bound to; None when nothing can be."""
+    try:
+        return binding_digest(tool_input)
+    except ValueError:
+        return None
+
+
 async def _escalate(
     policy: SecurityPolicy,
     tool: str,
@@ -265,7 +278,12 @@ async def _escalate(
     """Put an escalated request, bound to ``tool_input``'s digest, to the policy's
     approver; only a ``GRANT`` of that digest (or naming none) allows."""
 
-    def refused(outcome: _Outcome, detail: str = "", by: str | None = None) -> dict[str, Any]:
+    def refused(
+        outcome: _Outcome,
+        detail: str = "",
+        by: str | None = None,
+        cause: Literal["approver", "arguments", "changed"] = "approver",
+    ) -> dict[str, Any]:
         response = handle_escalation(
             tool,
             reason=escalation.reason,
@@ -273,19 +291,19 @@ async def _escalate(
             outcome=outcome,
             detail=detail,
             approver=by,
+            cause=cause,
         )
         return _deny(refusal_text(response.to_dict()))
 
     if policy.approver is None:
         return refused("no_approver"), "escalation_no_approver"
-    try:
-        digest = args_digest(tool_input)
-    except ValueError:
-        detail = "the input nests too deep or contains itself, so no approval can be bound to it"
-        return refused("indeterminate", detail), "escalation_unbindable"
+    digest = _digest(tool_input)
+    if digest is None:
+        detail = "the input cannot be read in full, so no approval can be bound to it"
+        return refused("indeterminate", detail, cause="arguments"), "escalation_unbindable"
     now = datetime.now(UTC)
     timeout = _seconds(policy.escalation_timeout_seconds)
-    preview, partial = AuditLogger._preview_args(tool_input)
+    preview, partial = AuditLogger._preview_args(shown_arguments(tool_input))
     request = OversightRequest(
         request_id=str(uuid.uuid4()),
         tool_name=tool,
@@ -319,6 +337,9 @@ async def _escalate(
         if answer.args_digest is not None and answer.args_digest != digest:
             detail = "the approval names other arguments"
             return refused("indeterminate", detail, answer.approver), "escalation_unread"
+        if _digest(tool_input) != digest:  # a container of the caller's own class is no copy
+            detail = "the input changed after the approval was asked"
+            return refused("indeterminate", detail, cause="changed"), "escalation_changed"
         return _allow(tool_input), "escalation_granted"
     outcome: _Outcome = "timeout" if answer.verdict is OversightVerdict.TIMEOUT else "denied"
     return refused(outcome, answer.detail, answer.approver), f"escalation_{outcome}"

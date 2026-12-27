@@ -61,7 +61,6 @@ Semantic Kernel is imported when the filter is built, so this module imports wit
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import copy
 import json
@@ -313,11 +312,11 @@ class AirlockKernelFilter:
         for key in model_keys or ():
             if key not in sent and key not in INJECTED_PARAMETERS and key in arguments:
                 sent[key] = arguments[key]
-        verdict = await asyncio.to_thread(
-            self._gate.check,
+        checked = dict.fromkeys((*names, *sent))
+        verdict = await self._gate.acheck(
             name,
             schema,
-            sent,
+            lambda: {key: arguments[key] for key in checked if key in arguments},
             tool_call_id=call_id if isinstance(call_id, str) else None,
             tags_from=tool_objects(function, "method"),
         )

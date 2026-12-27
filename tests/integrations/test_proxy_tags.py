@@ -44,9 +44,15 @@ SRC = Path(__file__).resolve().parents[2] / "src" / "agent_airlock"
 NOT_DECLARATIONS = {
     "__airlock_wrapper__",
     "__airlock_injected_params__",
+    "__airlock_host_params__",
     "__airlock_guarded__",
     "__airlock_guarded_settings__",
     "__airlock_guarded_layers__",
+    "__airlock_runs_as__",
+    # text the shell reader puts in place of a word of the line, on no tool
+    "__airlock_handed_input__",
+    "__airlock_joined_text__",
+    "__airlock_no_input__",
 }
 
 

@@ -11,6 +11,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [1.3.14] - 2026-12-27
+
+A patch release. Approvals, grants and effect records bind to the value of more kinds of argument,
+and a call is compared again after every wait. `ShellCommandPolicy` reads more of the ways a line
+can name the program it runs. Some lines and calls that 1.3.13 allowed are refused: read "Changed"
+before you upgrade.
+
+### Security
+
+- Approvals, standing grants and effect records bind to the value of a URL, secret, duration, IP address, time zone, compiled pattern or deque argument. Before, two values of one such type shared a digest. A call holding an object whose value cannot be read is matched by no approval.
+- `SequenceGuard` records only the steps it admits, so a refused step no longer counts as the last one.
+- `@requires_human_oversight` raises `ValueError` before it asks when no approval can be bound to the arguments.
+- A framework's run context is read for the caller's identity only where the framework or the host fills the parameter. One the tool's own schema offers the model is an ordinary argument.
+- Arguments are compared again after every wait, the write of the decision log included, and a call whose arguments changed is refused (`policy_indeterminate`, rule id `arguments_changed`) without halting its run. A generator tool raises `ArgumentsChangedError` at its first step. Where no value gate read the call and no approval was matched on it, only the JSON in its arguments is compared, so parallel calls may share an object their tools update. The Agno, DSPy, LlamaIndex, Agent Framework, Semantic Kernel and LiteLLM adapters refuse such a call too, and the async sandbox serializes a call before it waits.
+- What an approval, a standing grant or a one-shot grant that names its arguments was matched on is compared after every wait, also when masking or `bind_resolved_paths` replaced a value.
+- `airlock permission-prompt` returns the input that was approved and screened.
+- An undecorated wrapper behind a gate that calls an `@Airlock` tool of another name is refused.
+
+### Changed
+
+- `ShellCommandPolicy` refuses a line that writes or downloads a file and then runs it as a program (`wget https://apt.llvm.org/llvm.sh; chmod +x llvm.sh; ./llvm.sh`), and one that sources a file it writes unless the line shows the file's text (`envsubst < env.tpl > env.sh && . ./env.sh`). What a compiler or a build tool makes keeps its verdict.
+- Input `find`, `xargs` or `parallel` puts at any word of make's, or in a variable of a line that runs make, is refused (`ls | xargs make`, `export F={}; make`). `gnumake`, `bmake`, `bsdmake`, `pmake`, `remake` and `mingw32-make` are read as make. `parallel make ::: a b` stays allowed.
+- `find -exec {} \;` and its siblings are refused, whatever `-name` narrows them to. `-exec sh {} \;` keeps its own rule.
+- A Nix expression on the line (`-E`, `--expr`) or named by a URL is refused for every Nix program. A `-p` operand is a plain attribute path, `NAME.withPackages(ps: with ps; [ NAME ... ])` or `NAME.withPackages(ps: [ ps.NAME ... ])`.
+- `$SHELL`, `$BASH` and `$0` are read as a shell, so `exec $SHELL -l` is refused as `sh -l` is.
+- A program named by a value the line reads is refused (`read -r PM < .pm; $PM install`), also where `read` is the last part of a pipeline, which zsh runs in the current shell.
+- A value set after `&&` or `||` counts as one the line may give, so it is refused where it meets a deny rule. `[ -d x ] && X=ls; $X m` stays allowed.
+- Approvals, ledger entries and standing grants bind to what an argument holds beside its fields (an attribute `__post_init__` sets, a value a `cached_property` keeps, each private slot of a base and a subclass, a `str` or `Decimal` subclass, the fields of a dataclass that is also a `Decimal` or a date, a model's private attribute off its default), and `args_preview` shows it as `line.total` (PydanticAI: `metadata["airlock"]["state"]`): the first 50, then a count by name. An argument whose own name reads like one is shown as `'line.total' (argument)`. State that cannot be read, and undeclared keys of a dataclass that takes them, refuse the approval. `args_digest` and idempotency keys are unchanged.
+- Record `approvals.binding_digest(arguments)` in a ledger or `authorize_once`: `OversightRequest.args_digest` is that value now.
+- A call that waited is compared by the arguments the host does not fill. A dict that parallel calls share and edit refuses the calls that saw it change, and a stream whose list the host appends to before its first read raises, when a path gate or a decision log is on.
+- An adapter's check is kept in the effect store under `gate:in-process:<tool_call_id>`.
+- A Strands `ToolContext` or ADK `Context` in a parameter annotated `Any`, `object` or nothing counts as the framework's.
+
+### Fixed
+
+- `ShellCommandPolicy` reads more of the values, array elements, aliases, globs, brace words and positional parameters a line may give a program word, and values set in a subshell, by a trap, by a function in any form, or by an unset name's own default. Text a value gives `sh -c`, `su -c`, `script`, `flock`, `watch` or `parallel` is read as the same text written out.
+- A program matches deny and ask rules in any letter case and through a relative path that climbs to a system directory. Allow rules match as written.
+- Input handed to a shell's positional parameters is followed through assignments, defaults, aliases, functions, loops and nested shells, and a child shell's `for x; do`, `$@`, `set` and `shift` are read with its words. The strings a `parallel` profile's `--plus` or `--header` may turn on are read as input.
+- A line past one of the policy's reading limits is refused, never decided on the part that was read. Among them: a program named by a positional parameter after more than about 90 `set` words and a `shift`, or after a chain of about 100 `set -- "$@" x`.
+- A refusal of a glob or a program `find` fills in names the word it could not check.
+- In `nix-shell --command`, a quoted `<<-` terminator with a tab before it ends its heredoc, as in bash and zsh; `busybox x/touch m` is read as busybox's own `touch`.
+- An `@Airlock` tool behind a framework adapter that shares its `EffectGuard` runs once after the adapter's check. Before, it could answer with the adapter's record of the check and not run.
+- Arguments that fail strict validation halt the run when `halt_on` names `validation_error`. Without it they do not, for an irreversible tool too.
+- An adapter's check that refuses a source whose arguments changed takes back the run's taint, since the source never ran.
+- A `TypeVar`'s default names a class as its bound does, and a framework's pydantic model is compared after a wait where a gate or an approval read it.
+- Ghost-argument, token-audience and startup-hook refusals halt a door's run as they do under `@Airlock`. A kill-switch or unapplied-policy refusal refuses each call without ending the session.
+- A host's effect store whose `get` raises is asked by claim and release. Without a usable `get` it may keep a pending `airlock look-up` record.
+
+### Added
+
+- `agent_airlock.ArgumentsChangedError`, raised by a stream whose arguments changed before it was first read.
+- `approvals.shown_state(arguments)`: the derived state an approver should see.
+
+### Upgrade notes
+
+- Upgrade every process that shares an effect store at the same time.
+- A grant recorded with `args_digest(...)` for an argument that holds derived state is asked for again. State that differs on each build never matches an old grant.
+- An effect store of your own needs a key column 16 characters wider, for the prefix of an adapter's check.
+- An approver that computes `args_digest(arguments)` itself is refused for a call holding derived state: echo `request.args_digest`, or use `binding_digest`.
+
 ## [1.3.13] - 2026-12-25
 
 A patch release. `ShellCommandPolicy` reads the job queuers (`at`, `batch`, `crontab`), the

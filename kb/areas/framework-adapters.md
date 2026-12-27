@@ -29,7 +29,8 @@ changing an adapter.
   Python tool's schema is pydantic's own), an MCP server's schema they hand on (Strands'
   hooks, Agno's MCP toolkit, Haystack's `MCPTool`, DSPy's `Tool.from_mcp_tool`) included,
   until 1.4.0 reads those as ECMA-262; the LiteLLM guardrail, like the doors, also reads it
-  as ECMA-262 ([why](../decisions/2026-12-21-door-patterns-read-as-ecma-262.md)).
+  as ECMA-262 ([why](../decisions/2026-12-21-door-patterns-read-as-ecma-262.md)). An async one
+  uses `ToolCallGate.acheck`, which refuses arguments changed while the check ran (1.3.14).
 - **The rest** fit neither shape. LangGraph's ToolNode hooks and `create_agent` middleware
   build an `@Airlock` from each tool's `tool_call_schema`. The OpenAI Agents adapter and
   `google_adk_plugin` wrap no tool (approvals, run budgets, run naming). smolagents runs

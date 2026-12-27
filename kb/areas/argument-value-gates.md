@@ -143,9 +143,27 @@ anywhere in the line; every innermost command must match an allow rule, or `defa
   `ksh93`, `bash5.2`) walked beside the command, which an allow rule must still name; a
   shell line `find -exec` or `xargs -I` fills in, refused; `su`, `runuser`, `newgrp` and
   `sg` opening a shell on a line with a pipe or input redirection, refused; and a line's
-  value counts only after a plain assignment earlier in the same shell (a prefix
+  value replaces another only after a plain assignment earlier in the same shell (a prefix
   `NAME=value cmd` sets only the command's environment). The install checks read a line
   strictly, and `airlock run` refuses a server command it cannot follow.
+- Since 1.3.14 a program word is read from every value, array element, alias, glob and brace
+  word the line may give it, and text a value gives `sh -c`, `su -c`, `watch` and their like
+  is read as their literal text is, and the maintainer ruled three of the refusals: a program word `find` or
+  `xargs` fills in is refused even where `-name` or the paths narrow it (`-exec sh {} \;`
+  keeps its own rule); a value set after `&&` or `||` counts as one the line may give, so
+  it adds refusals and `[ -d x ] && X=ls; $X m` stays allowed; and a value a `read` the
+  line feeds gives, in a pipeline too (zsh runs the last part in its own shell), is
+  refused, by every route `xargs`'s input is followed through, but not as an argument
+  (`run cat "$f"`, `make V=$v`). A value a subshell gives counts until it ends. A program word is also decided in small letters, as a deny or ask rule spells
+  it and through a climb to a system directory. Never let that reading satisfy an allow
+  rule or apply `default`: on Linux `Rscript` and `rscript` are different programs
+  ([why](../decisions/2026-12-26-every-program-a-word-may-name.md)).
+- The 1.3.14 readings must not cost ordinary lines, as the maintainer's reviews found: a
+  heredoc's body is text unless something on the line may run it; `X=${X:-w}` and
+  `X=${X%/}` join nothing to a value, and flags added to one (`C="$C -v"`) are read with all
+  and with each, not refused for their count; a system directory's glob given as a file
+  (`rsync -a /usr/local/bin/* h:/x`) names no program. Text joined to a value's own first
+  word (`X=$X$c; $X m`) and 33 or more values for one program word stay refused.
 
 Accepted false positives and stated limits:
 
@@ -210,6 +228,61 @@ prints the git email.
   never a `PAGER=` value. `parallel` and a `read` / `mapfile` loop
   anywhere in the line feed too, and `file -f`, `du --files0-from` and `find -files0-from`
   are read even without a feed (they echo each name in the file).
+- Ruling (1.3.14): input `find`, `xargs` or `parallel` puts at any word of make's is refused,
+  `ls | xargs make` included, though it was allowed before: GNU Make expands a
+  `NAME:=$(shell ...)` argument with no makefile. Do not add it back as a benign line
+  ([why](../decisions/2026-12-26-input-handed-to-make-find-and-read.md)).
+- Ruling (1.3.14): a child shell's own assignment that surely comes before a use, in the
+  same shell, replaces the outer line's value there; anywhere else the outer value stays
+  one of the possible ones. So does a `set --` or `shift` that surely runs (ruling).
+  "Surely" excludes a condition, a subshell, a pipeline part, the background, an uncalled
+  function and a redirection that may fail. The child's line is walked with the outer values and
+  its `$0`, `$1` ... seeded (`_Walk._take`); do not go back to putting their text into it.
+- A respelled program (`RM`, a climb, `cd /usr/bin; ./rm`, a glob) is decided as a command of
+  its own with what the line gives it (`_Walk.carry`), and only a rule or a refusal counts,
+  never `default`: `./configure` after a `cd` must not change verdict.
+- A segment the scanner makes is not always a command: array elements, `[[ ]]` operands and
+  `case` patterns are marked (`_NotRun`) and only the 1.3.14 readings pass over them; the
+  rule checks of 1.3.13 still read them, so no line gets a looser verdict than there.
+- One variable has one value in all the words of a command. Past the cap of 32 readings a
+  command is read by name (`_choices_by_name`), and the words a script is only given stay as
+  written; counting each `$x` by itself refuses `sh t.sh "$x" "$x"` in a short loop.
+- Since 1.3.14 a file the line writes with a heredoc or a group of `echo` and `printf` is
+  sourced as text the line shows (`_KnownTexts`); run as a program (`./env.sh`) it is refused.
+- A sourced file counts as one the line wrote unless its path shows another file
+  (`_places_meet`). `. "$ENVFILE"`, a variable alone, names no file and is left to
+  `read_deny`; `date > log; . "$NVM_DIR/nvm.sh"` must stay allowed.
+  A line that surely moves below its own directory between the write and the `.` sources
+  another file (`date > env; cd x && . ./env`, `_surely_moved`); text the line shows is read
+  all the same. After `cd x;` the file stays held: a `cd` that fails leaves the shell where
+  the line wrote it. A program run by its path (`_runs_written`) trusts no `cd`.
+- A loop with no list (`for x; do`) goes through the words of the line's `set` commands and
+  function calls, and `set -- $X` is read with the values of X. Both are further readings of
+  the line (`_Carried.loops`, `_Walk.positional_argvs`): giving the loop's variable those
+  values in the first reading would lift what is held there as unread. A `shift` anywhere
+  gives each list without its first words too, and `set -- "$@" x` is read from every list
+  the line gives before it, since either may run or not.
+- `./bin/*`, every file of a project's own directory, is read as the programs the rules name
+  and no others; a glob that shows part of a name, or a directory that may be a system one,
+  is read as every program it may name (`_any_project_file`).
+- Ruling (1.3.14): a line that writes or downloads a file and then runs it as a program is
+  refused, with or without `chmod` (`_runs_written`), from the same writes `. ./f` uses. What a
+  compiler, a build tool, `tar` or `git clone` makes is no such file, and a copier counts only
+  when it copies one. Unlike sourcing, an unknown program path (`$CMD`, `"$BIN/tool"`) is no
+  reason to refuse: only the written file's own name in the last part is.
+- Ruling (1.3.14): a variable with more values than are read at once refuses a child's line only
+  where a value may run. Where the child prints it or passes it as data, the line is read in
+  parts with every value (`_in_parts`), so a rule still sees each one.
+- A reading that stops at a cap refuses the line; it never decides on the part it read. A
+  brace sequence (`{1..100}`) holds no program or text, so it is no such case.
+- Ruling (1.3.14): Nix code on the line (`-E`, `--expr`) and an expression a URL names are
+  refused for every Nix program, `nix eval --expr '1 + 1'` included. A `-p` operand is an
+  attribute path or one of two `withPackages` shapes, exactly; do not widen them (a string,
+  a path, `import` or `builtins` in one is code). A local expression file is not read and
+  stays allowed ([why](../decisions/2026-12-26-nix-expressions-on-a-line.md)).
+- parallel's profile (`~/.parallel/config`) may turn on `--plus` and `--header`, so their
+  strings (`{:-y}`, `{name}`) are read as the input wherever a shell or make would run them.
+  Input the line shows (`parallel sh -c {+/} ::: a/b`) keeps the reading 1.3.13 gave it.
 - A line an option names is left out of its command's words once per line, not every word
   with the same text: `rsync -e .env .env /tmp/x` once read neither `.env`.
 - Shell text the walk does not follow is split and read as a shell would split it, a

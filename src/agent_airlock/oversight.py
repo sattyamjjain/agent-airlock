@@ -410,6 +410,9 @@ def requires_human_oversight(
         TypeError: ``approver`` is not callable.
         ValueError: ``timeout_seconds`` is negative or NaN (NaN since 1.4.0: it built
             no request, and ``SecurityPolicy.escalation_timeout_seconds`` refuses it too).
+            The decorated function raises ``ValueError`` too, before the approver is
+            asked, when the call's arguments cannot be digested, or hold an object whose
+            value the digest cannot read (1.3.14): no approval could be bound to them.
     """
     if not callable(approver):
         raise TypeError(f"approver must be callable; got {type(approver).__name__}")
@@ -421,13 +424,9 @@ def requires_human_oversight(
         def wrapped(*args: Any, **kwargs: Any) -> Any:
             request = _decorator_request(fn, args, kwargs, channel, _seconds(timeout_seconds))
             if request.args_digest is None:
-                # (1.4.0) asked anyway, a grant bound nothing: the call ran with whatever
-                # the arguments had become, as @Airlock refuses to let happen
-                raise ValueError(
-                    "the call's arguments cannot be digested (they nest too deep, contain "
-                    "themselves or hold a number too long to write), so no approval can be "
-                    "bound to them"
-                )
+                # a grant with no digest binds nothing: the call would run with whatever
+                # the arguments had become while the approver decided
+                raise ValueError(_unbindable(fn, args, kwargs))
             _emit(
                 audit_emitter,
                 "oversight.request",
@@ -501,30 +500,72 @@ def requires_human_oversight(
 
 def _bound_arguments(fn: Callable[..., Any], args: Any, kwargs: Any) -> dict[str, Any]:
     """The decorated call's arguments by parameter name, or as given when they do not bind."""
+    from ._arg_walk import (
+        BoundArguments,
+        dependency_markers,
+        first_positional,
+        held_state,
+        host_params,
+        host_types,
+        resolved_params,
+    )
+    from .context import ContextExtractor
+
     try:
-        return dict(inspect.signature(fn).bind_partial(*args, **kwargs).arguments)
+        signature = inspect.signature(fn)
+        bound = BoundArguments(signature.bind_partial(*args, **kwargs).arguments)
+        resolved = resolved_params(dependency_markers(fn, signature), bound)
+        state = held_state(host_types(fn, signature), bound)
+        wrapper = ContextExtractor.run_wrapper(args[0], fn) if args else None
+        name = first_positional(fn)
+        if wrapper is not None and name is not None and bound.get(name) is wrapper.wrapper:
+            bound.run_wrapper = {name: wrapper.attribute}
+        return bound.filled_by_host(host_params(fn, signature) | resolved | state)
     except (TypeError, ValueError):
         return {"args": list(args), "kwargs": dict(kwargs)}
 
 
 def _bound_digest(fn: Callable[..., Any], args: Any, kwargs: Any) -> str | None:
-    """:func:`~agent_airlock.approvals.args_digest` of the call, None when unreadable."""
-    from .approvals import args_digest
+    """:func:`~agent_airlock.approvals.binding_digest` of the call, None when no approval
+    can be bound to it: unreadable arguments, or (1.3.14) an object whose value cannot be
+    read, so a change made while the approver decided would go unseen."""
+    from .approvals import binding_digest
 
     try:
-        return args_digest(_bound_arguments(fn, args, kwargs))
+        return binding_digest(_bound_arguments(fn, args, kwargs))
     except ValueError:
         return None
+
+
+def _unbindable(fn: Callable[..., Any], args: Any, kwargs: Any) -> str:
+    """Why no approval can be bound to the call, naming no argument's value."""
+    from .approvals import read_arguments
+
+    names: tuple[str, ...] = ()
+    with contextlib.suppress(ValueError):
+        names = read_arguments(_bound_arguments(fn, args, kwargs)).unbindable
+    if not names:
+        return (
+            "the call's arguments cannot be digested (they nest too deep, contain themselves, "
+            "or hold a number too long to write), so no approval can be bound to them"
+        )
+    return (
+        f"argument {', '.join(map(repr, names))} holds an object whose value cannot be read, so "
+        "no approval can be bound to it. Take it from a closure instead of an argument"
+    )
 
 
 def _decorator_request(
     fn: Callable[..., Any], args: Any, kwargs: Any, channel: str, timeout_seconds: float
 ) -> OversightRequest:
     """The request ``@requires_human_oversight`` asks, bound to the call's arguments."""
+    from .approvals import shown_arguments
     from .audit import AuditLogger
 
     now = _dt.datetime.now(_dt.UTC)
-    preview, partial = AuditLogger._preview_args(_bound_arguments(fn, args, kwargs))
+    preview, partial = AuditLogger._preview_args(
+        shown_arguments(_bound_arguments(fn, args, kwargs))
+    )
     return OversightRequest(
         request_id=str(uuid.uuid4()),
         tool_name=fn.__name__,

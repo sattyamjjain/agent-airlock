@@ -89,6 +89,37 @@ and the guard protocol are on [call path](call-path.md).
   decided is refused. Raised by agno#10600 (an approved call ran with other arguments) and
   crewAI#6859 / adk-python#7148 (two replicas both ran one in-memory claim).
   `SQLiteApprovalLedger` holds claims across processes.
+- No approval, grant or effect-guard replay may rest on a value the digest only marks by its
+  type (1.3.14). PydanticAI, LangChain's `wrap_langchain_tool` and an `@Airlock` function
+  under OpenAI Agents hand the tool typed values (`HttpUrl`) built from the model's JSON, so
+  a type alone does not tell one call from another. State the digest leaves out
+  (`_unread_state.py`: an attribute `__post_init__` or a `Decimal` subclass sets, a private
+  attribute set beside its default) is bound beside it (`ReadArguments.binding`), and only
+  because every approver is shown it (`approvals.shown_arguments`): a new way to ask a person
+  must show it too. State that cannot be read, and a dataclass's extra keys, which an
+  adapter's own prompt may not show as such, refuse the approval. A
+  `cached_property`'s kept value is exempt only where JSON cannot have written it: pydantic
+  writes a dataclass's extra keys into `__dict__`, a model's apart, and builds a dataclass
+  with no configuration under that of whatever holds it. There the value is state, and one
+  that first appears while the call waits is no change (`_State.kept`). `args_digest` and
+  the effect key do not grow to hold any of it, so a stored result is never replayed for it.
+  Nor do they grow with Airlock: a field added to a dataclass of its own that an argument may
+  hold (`AirlockContext`, `EffectTicket`) takes `metadata=approvals.NOT_IN_DIGEST`, or the
+  ledger entries and effect records of earlier releases stop matching their calls. New admitting code uses
+  `approvals.binding_digest`; `args_digest` is for records. A new value type is encoded by
+  value in `approvals._canonical`, and an existing encoding never changes, since ledgers and
+  effect stores hold old digests.
+- The host's own objects are exempt, by position and not by looks: a method's `self`, a
+  parameter an adapter or LangChain marks as injected, the one LangChain writes its
+  `RunnableConfig` over, one annotated with a framework's run context that holds one, and one
+  annotated `Any` or not at all that holds Strands' or Google ADK's per-call context
+  (`_arg_walk._CALL_CONTEXTS`; never an agent or another object a caller can pick). A class
+  pydantic builds, `pydantic.v1`'s too, is never such a context. A FastMCP `Depends` is exempt only for
+  the very object the resolver's own record of the call holds, since under another host the
+  same declaration puts the parameter in the model's schema. A name or a look-alike type
+  never exempts a parameter. An adapter
+  whose framework fills a parameter must name it (`HOST_PARAMS_ATTR` or `relaxed_params`), or
+  every approval of that tool is refused.
 - Airlock cannot undo a call that ran, and says so in the README ("Irreversible actions",
   "Limitations").
 
@@ -211,13 +242,36 @@ that break easily:
   none of them is refused, so a new field breaks delegation until it is sorted. A
   shadow-mode child under an enforcing parent is refused.
 - The run guard halts a run on a refusal named in `halt_on`, or any refusal of an
-  irreversible tool, and refuses loops. A call under a run guard that belongs to no run is
-  refused.
+  irreversible tool, and refuses loops. Strict validation (step 7) halts only when `halt_on`
+  names `validation_error`; the refusals of arguments a door or adapter makes itself halt an
+  irreversible tool unlisted, and a patch release does not take a halt away. A door halts for the same refusals, whichever step made them, except
+  the kill switch and a policy no door can apply: those refuse each call while they last and
+  latch nothing, since a door's session outlives them
+  ([why](../decisions/2026-12-26-what-latches-a-halted-run.md)). A call under a run guard
+  that belongs to no run is refused.
 - A reauth policy refuses a call that belongs to no run
   ([why](../decisions/2026-10-03-reauth-refuses-call-outside-run.md)).
 - At-most-once dispatch keys on the `tool_call_id` the host puts in context metadata, never
   an argument. Until 0.17.0 the ledger lived in memory only. `SQLiteEffectStore` survives
   restarts, and each claim takes `BEGIN IMMEDIATE` to close a race between processes.
+- An idempotency key is the same for the same readable arguments, whatever object sits beside
+  them: a key of its own per attempt would hide an unknown outcome from the retry and let a
+  backend carry out the call twice. Not being able to read an argument withholds one thing,
+  the stored result.
+- A check's own record is never the tool's. A door keeps its record under its principal, and
+  the in-process gates (`ToolCallGate`) under one scope they share (1.3.14), so an `@Airlock`
+  tool on the same policy runs once after the gate allowed it. Only the tool's own call is
+  kept under the bare `tool_call_id`. A tool may run under an id a gate recorded only when the
+  gate checked that tool; its arguments are not compared, because frameworks fill defaults
+  and build types after the check. What a check recorded is never returned as a result.
+- Every check refuses a call held under the bare id, a gate one another gate admitted, and a
+  door one a gate admitted: a gate may front a tool with no `@Airlock`, and its record is then
+  the only sign of the call. A gate admits a call a door admitted, since a door in front of a
+  gate on one store is a working setup. The shipped stores look and claim under one lock. A
+  host's own store claims, then looks. A host may have written its store for 1.3.13, where
+  only `begin`, `finish` and `release` counted: its own `get` may raise, take other
+  arguments or return a row. `held_under` then asks by claiming, and a store that cannot be
+  asked is a refusal, never an exception out of the tool.
 
 ## Budgets
 

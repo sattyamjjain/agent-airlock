@@ -725,7 +725,7 @@ class SecurityPolicy:
     # standing approvals of one exact tool called with exact target arguments: such an
     # escalated call runs without asking the approver, and its audit record names the
     # grant. ``approval_ledger`` holds approvals recorded ahead of a call
-    # (``ledger.grant(tool, args_digest(arguments), expires_at=...)``), each claimed by
+    # (``ledger.grant(tool, binding_digest(arguments), expires_at=...)``), each claimed by
     # exactly one call, across processes with ``SQLiteApprovalLedger``. Both are asked
     # before the approver; neither softens a denial, which is checked first.
     standing_grants: list[StandingGrant] = field(default_factory=list)

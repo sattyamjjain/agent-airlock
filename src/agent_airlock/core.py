@@ -60,6 +60,7 @@ import os
 import re
 import threading
 import time
+import traceback
 import uuid
 from collections.abc import (
     AsyncGenerator,
@@ -70,6 +71,7 @@ from collections.abc import (
     Iterable,
     Iterator,
     Mapping,
+    Sequence,
 )
 from contextvars import ContextVar
 from datetime import UTC, datetime
@@ -86,13 +88,21 @@ from ._arg_walk import (
     ArgumentName,
     ArgumentNestingError,
     ArgumentValue,
+    BoundArguments,
     argument_walks,
     bind_arguments,
+    dependency_markers,
+    first_positional,
+    held_state,
+    host_params,
+    host_types,
     injected_params,
     is_framework_object,
     iter_argument_values,
+    model_written,
     named_models,
     path_text,
+    resolved_params,
     signature_of,
     url_text,
     without_arguments,
@@ -108,6 +118,8 @@ from ._base_dir import (
     remembering_entries,
 )
 from ._coro import is_coroutine_function
+from ._held_arguments import ARGUMENTS_CHANGED, HeldArguments
+from ._held_arguments import ArgumentsChangedError as ArgumentsChangedError
 from ._log import structlog
 from ._path_segment import segment_problem
 from ._pq import is_pq_key_exchange
@@ -115,7 +127,13 @@ from ._sandbox_errors import SandboxError
 from ._sandbox_errors import SandboxExecutionError as SandboxExecutionError
 from ._sandbox_errors import SandboxUnavailableError as SandboxUnavailableError
 from ._url_host import file_url_with_host, web_url_host, whatwg_trimmed
-from .approvals import args_digest, unserializable_arguments
+from .approvals import (
+    ReadArguments,
+    args_digest,
+    read_arguments,
+    shown_arguments,
+    unserializable_arguments,
+)
 from .audit import (
     AuditLogger,
     _CallSecrets,
@@ -154,7 +172,19 @@ from .cost_tracking import (
 )
 from .data_flow import DataFlowPolicy, TaintEntry, flow_tags, output_provenance
 from .delegation import ceiling_chain, delegation_agents
-from .effect_guard import EffectTicket, get_reversibility
+from .effect_guard import (
+    IN_PROCESS_SCOPE,
+    EffectGuard,
+    EffectStoreUnreadable,
+    EffectTicket,
+    checked_another_tool,
+    get_reversibility,
+    held_apart,
+    held_under,
+    is_check_result,
+    is_scoped_id,
+    records_apart,
+)
 from .exceptions import AirlockError
 from .filesystem import FilesystemPolicy, PathValidationError, validate_path
 from .guards import UNDECIDABLE_REASONS, GuardBinding, GuardCall, GuardResult
@@ -194,6 +224,7 @@ from .self_heal import (
     handle_budget_exceeded,
     handle_capability_denied,
     handle_capability_needs_sandbox,
+    handle_effect_result_withheld,
     handle_effect_status_unknown,
     handle_endpoint_violation,
     handle_escalation,
@@ -309,21 +340,38 @@ async def _drive_async(
 
 
 class _BoundCall:
-    """A call's arguments by name and their digest, each worked out when first asked for.
+    """A call's arguments by name and what one reading of them gives (their digest, and
+    what it could not read), each worked out when first asked for.
 
     Step 2 asks only when a grant, a standing grant or an escalation needs them, so a call
     no approval touches never pays for the digest. ``approval`` holds the digest an
     approver granted and the escalation it answered: pre-execution ends by working the
     digest out again from the live values, so an argument changed while the approver
     was deciding is refused rather than run (agno-agi/agno#10600, V0.10.29).
+
+    The reading is kept while the values stay live, so everything a call is matched on
+    before it runs is one digest. A step that waits says so (:meth:`waiting`), and
+    :meth:`changed_while_waiting` then reads the values again before the tool runs.
     """
 
     def __init__(self, bind: Callable[[], Mapping[str, Any]]) -> None:
         self._bind = bind
         self._arguments: Mapping[str, Any] | None = None
-        self._digest: str | None = None
+        self._read: ReadArguments | None = None
+        self._held: HeldArguments | None = None
         self._digested = False
+        self._waited = False
+        self._matched = False
+        self._changed = False
         self.approval: tuple[str, PolicyEscalation] | None = None
+        #: Whether a gate that walks argument values reads this call.
+        self.walked = False
+        #: The tool, whose own body a deferred result may be.
+        self.tool: Callable[..., Any] | None = None
+
+    def held(self) -> HeldArguments:
+        """What the arguments hold now, to compare once the call has waited (1.3.14)."""
+        return HeldArguments(self.arguments, walked=self.walked, bound=self.matched)
 
     @property
     def arguments(self) -> Mapping[str, Any]:
@@ -334,38 +382,75 @@ class _BoundCall:
     @property
     def digest(self) -> str | None:
         """The arguments' digest; None when they nest too deep or contain themselves."""
+        read = self.read
+        return read.digest if read is not None else None
+
+    @property
+    def read(self) -> ReadArguments | None:
+        """The arguments' one reading; None when they nest too deep or contain themselves."""
         if not self._digested:
             self._digested = True
-            self._digest = self._digest_of(self.arguments)
-        return self._digest
+            with contextlib.suppress(ValueError):
+                self._read = read_arguments(self.arguments)
+        return self._read
 
-    def fresh_digest(self) -> str | None:
-        """The digest worked out again from the values as they are now."""
-        return self._digest_of(self._bind())
+    @property
+    def binding(self) -> str | None:
+        """The digest an approval or a grant of this call is matched on; None when the
+        arguments hold a value only its type stands for in ``digest`` (1.3.14), so nothing
+        bound to arguments admits the call."""
+        read = self.read
+        return read.binding if read is not None else None
+
+    @property
+    def matched(self) -> bool:
+        """Whether an approval or a grant was matched on the arguments."""
+        return self.approval is not None or self._matched
+
+    def grant_matched(self) -> None:
+        """A grant or a recorded approval was matched on the arguments, so what it bound to
+        is compared after every later wait, whatever replaces the values in between."""
+        self._matched = True
+
+    def waiting(self) -> None:
+        """Another task may run before the next step: what was read must be read again."""
+        self._waited = True
+        if self._read is not None and not self.matched and self._held is None:
+            self._held = HeldArguments(self.arguments, walked=False)
+
+    def changed_while_waiting(self) -> bool:
+        """Whether the values are no longer those read before the call waited (1.3.14). With
+        nothing matched on them, their JSON is compared: a sibling call of the batch may
+        update an object they share."""
+        if self._changed or not self._waited or self._read is None:
+            return self._changed
+        if self.matched:
+            return self.given_now() != self._read.given
+        return self._held is not None and self._held.changed(self._bind())
+
+    def given_now(self) -> str | None:
+        """The digest of the arguments the host does not fill, as they are now: a method's
+        own instance and a framework's context may change while a call waits (1.3.14)."""
+        try:
+            return read_arguments(self._bind(), self._read).given
+        except ValueError:
+            return None
 
     def replace(self, apply: Callable[[], None]) -> None:
         """Change the values the tool will get (``apply``: step 2.76's masking, step 3's
         ``bind_resolved_paths``), then work the arguments and their digest out again, so
-        the later steps and the decision record read what the tool runs with. An approval moves onto the new digest only
-        when the values were still the ones it approved: one changed while the approver
-        was deciding is still refused."""
+        the later steps and the decision record read what the tool runs with. An approval
+        moves onto the new digest only when the values were still the ones it approved: one
+        changed while the approver was deciding is still refused."""
         approval = self.approval
-        unchanged = approval is not None and self.fresh_digest() == approval[0]
+        unchanged = approval is not None and self.given_now() == approval[0]
+        if approval is None:
+            self._changed = self.changed_while_waiting()
         apply()
-        self._arguments = None
-        self._digest = None
-        self._digested = False
-        if approval is not None and unchanged:
-            digest = self.fresh_digest()
-            if digest is not None:
-                self.approval = (digest, approval[1])
-
-    @staticmethod
-    def _digest_of(arguments: Mapping[str, Any]) -> str | None:
-        try:
-            return args_digest(arguments)
-        except ValueError:
-            return None
+        self._arguments = self._read = self._held = None
+        self._digested = self._waited = False
+        if approval is not None and unchanged and self.read is not None:
+            self.approval = (self.read.given, approval[1])
 
 
 #: The decision-log ``decision`` an outcome is written with.
@@ -374,6 +459,7 @@ _OUTCOME_DECISION: dict[str, Literal["allow", "block", "error"]] = {
     "replayed": "allow",
     "refused_after_run": "block",
     "network_blocked": "block",
+    "arguments_changed": "block",
     "raised": "error",
 }
 
@@ -451,7 +537,10 @@ def _decision_details(
     }
     caller_digest, authority_digest = _digest_of(caller), _digest_of(authority)
     try:
-        unserializable = unserializable_arguments(call.arguments)
+        read = call.read
+        unserializable = (
+            list(read.unserializable) if read else unserializable_arguments(call.arguments)
+        )
     except Exception:  # noqa: BLE001 - arguments that do not bind are unread here
         unserializable = []
     details: dict[str, object] = {
@@ -729,6 +818,25 @@ def _decision_unrecorded(func_name: str) -> AirlockResponse:
     )
 
 
+def _arguments_changed(func_name: str) -> AirlockResponse:
+    """The refusal of an admitted call whose arguments changed before the tool ran."""
+    return AirlockResponse.blocked_response(
+        reason=BlockReason.POLICY_INDETERMINATE,
+        error=(
+            f"AIRLOCK_BLOCK: the arguments of '{func_name}' changed after they were checked, "
+            "so the call is not run"
+        ),
+        fix_hints=[
+            "Something else changed the arguments while the call waited to run",
+            "Send the call again; its arguments are checked as they are then",
+            "If parallel calls share an object their tools update, the host keeps it on the "
+            "run's context instead of passing it as an argument",
+        ],
+        metadata={"function": func_name},
+        rule_id=ARGUMENTS_CHANGED,
+    )
+
+
 def _escalate_irreversible(policy: SecurityPolicy, func_name: str, tool: Any) -> None:
     """Raise the escalation ``EffectGuard.require_approval_for_irreversible`` asks for.
 
@@ -755,6 +863,12 @@ def _effect_refusal_reason(refusal: str, guard: Any) -> str:
         return "an irreversible call names its target: pass one of " + ", ".join(guard.target_args)
     if refusal == "call_id_reused":
         return "this tool_call_id was used before for a call with other arguments or another tool"
+    if refusal == "looked_up":
+        return (
+            "the effect store still holds this tool_call_id under a look-up it did not give "
+            "back, so the call was not run; its release has to work, or it needs a "
+            "get(tool_call_id)"
+        )
     return (
         "the call carries no tool_call_id, so it cannot be run at most once; the host or "
         "adapter puts one on the call's context (AirlockContext(metadata={'tool_call_id': "
@@ -762,10 +876,42 @@ def _effect_refusal_reason(refusal: str, guard: Any) -> str:
     )
 
 
+def _not_the_checked_call(guard: EffectGuard, call_id: str, tool_name: str) -> str | None:
+    """Why a tool may not run under ``call_id`` after what a check recorded for it; None when
+    it may (1.3.14). Its arguments are not compared with the checked ones: a framework fills
+    in defaults and builds types on the way, and the tool's own policy judges them."""
+    if is_scoped_id(call_id):
+        return "this tool_call_id is spelled like the record of a check, which no framework sends"
+    record = held_under(guard.store, f"{IN_PROCESS_SCOPE}:{call_id}")
+    if record is not None and checked_another_tool(record, tool_name):
+        return "this tool_call_id was used before for a check of another tool"
+    return None
+
+
 def _effect_replay(context: AirlockContext[Any]) -> Any:
     """The committed record a replayed call returns instead of running, or None."""
     ticket: EffectTicket | None = context._effect
     return ticket.replay if ticket is not None else None
+
+
+def _held_for_record(
+    context: AirlockContext[Any], refusal: AirlockResponse | None
+) -> HeldArguments | None:
+    """What an admitted call's arguments hold before its decision is written (1.3.14); None
+    for a refused call and a replay, which run nothing."""
+    call = context._call
+    if refusal is not None or call is None or _effect_replay(context) is not None:
+        return None
+    held: HeldArguments = call.held()
+    return held
+
+
+def _changed_in_record(context: AirlockContext[Any], held: HeldArguments | None) -> bool:
+    """Whether the arguments changed while the decision was written."""
+    if held is None:
+        return False
+    arguments: Mapping[str, Any] = context._call.arguments
+    return held.changed(arguments)
 
 
 def _effect_released(context: AirlockContext[Any] | None) -> None:
@@ -1984,6 +2130,8 @@ def _refusal_reason(error: BaseException) -> BlockReason | None:
         return BlockReason.OUTPUT_REFUSED
     if isinstance(error, ToolOutputTrustError):
         return BlockReason.RUN_HALTED if error.aborted else BlockReason.OUTPUT_UNTRUSTED
+    if isinstance(error, ArgumentsChangedError):
+        return BlockReason.POLICY_INDETERMINATE
     return None
 
 
@@ -2001,6 +2149,64 @@ def _report_refusal(
             on_refusal(error)
     except Exception as e:  # the refusal still reaches the consumer
         logger.error("deferred_refusal_audit_failed", error=masked_for_log(str(e)))
+
+
+#: Where Python keeps the frame of a generator, an async generator and a coroutine.
+_FRAMES = ("gi_frame", "ag_frame", "cr_frame")
+
+
+def _locals_beside_hosts(held: Mapping[str, Any], arguments: Mapping[str, Any]) -> dict[str, Any]:
+    """What the body of a tool, or of a decorator around it, ``held`` of its arguments. A
+    decorator's ``*args`` and ``**kwargs`` name none, so what the host fills, which may
+    change, is taken out of those by the object it is."""
+    apart: frozenset[str] = getattr(arguments, "not_compared", frozenset())
+    hosts = {id(value) for name, value in arguments.items() if name in apart}
+    found = dict(held)
+    for name, value in held.items() if hosts else ():
+        if name in arguments:
+            continue
+        if type(value) is tuple:
+            found[name] = tuple(item for item in value if id(item) not in hosts)
+        elif type(value) is dict:
+            found[name] = {key: item for key, item in value.items() if id(item) not in hosts}
+    return found
+
+
+def _own_body_check(
+    result: Any, config: AirlockConfig, context: AirlockContext[Any] | None
+) -> Callable[[], None] | None:
+    """A check to make as ``result`` starts, when it is the tool's own body (1.3.14).
+
+    The body of a tool that is a generator starts when its result is first read, which may be
+    long after the call. The arguments it holds are then compared with what they held as the
+    call returned, and :class:`ArgumentsChangedError` raised when they changed. None when
+    ``result`` is not the tool's own body, or no gate and no decision record read the
+    arguments' values.
+    """
+    call = context._call if context is not None else None
+    frame = next((f for f in (getattr(result, name, None) for name in _FRAMES) if f), None)
+    if call is None or call.tool is None or frame is None:
+        return None
+    if frame.f_code not in _codes_of(call.tool):
+        return None
+    if not (call.walked or call.matched or config.decision_log is not None):
+        return None
+
+    def arguments() -> BoundArguments:
+        named = BoundArguments(_locals_beside_hosts(frame.f_locals, call.arguments))
+        named.model_written = getattr(call.arguments, "model_written", frozenset())
+        named.run_wrapper = getattr(call.arguments, "run_wrapper", {})
+        return named.filled_by_host(getattr(call.arguments, "host_params", frozenset()))
+
+    held = HeldArguments(arguments(), walked=call.walked, bound=call.matched)
+
+    def check() -> None:
+        if held.changed(arguments()):
+            if inspect.iscoroutine(result):
+                result.close()  # it never runs, and Python would warn that it was not awaited
+            raise ArgumentsChangedError(getattr(call.tool, "__name__", "tool"))
+
+    return check
 
 
 def _is_resource_handle(value: Any) -> bool:
@@ -2033,12 +2239,13 @@ def _guard_deferred(
     # 0.20.0: the call's known secrets, captured now, while the call's scope is open, and
     # re-entered for every step, report and sanitized value of the deferred result.
     secrets = current_call_secrets()
+    check = _own_body_check(result, config, context)
     if inspect.isgenerator(result):
-        return _guard_stream(result, config, func_name, context, on_refusal, secrets)
+        return _guard_stream(result, config, func_name, context, on_refusal, secrets, check)
     if inspect.isasyncgen(result):
-        return _guard_async_stream(result, config, func_name, context, on_refusal, secrets)
+        return _guard_async_stream(result, config, func_name, context, on_refusal, secrets, check)
     if inspect.iscoroutine(result):
-        return _guard_coroutine(result, config, func_name, context, on_refusal, secrets)
+        return _guard_coroutine(result, config, func_name, context, on_refusal, secrets, check)
     if _is_resource_handle(result):
         return None
     if isinstance(result, Iterator):
@@ -2256,6 +2463,25 @@ def _sanitize_stream_item(
         raise
 
 
+def _still_as_checked(
+    check: Callable[[], None] | None,
+    on_refusal: _RefusalReporter | None,
+    secrets: _CallSecrets | None = None,
+) -> None:
+    """Run a deferred result's ``check`` (:func:`_own_body_check`) before its body starts.
+
+    Raises:
+        ArgumentsChangedError: The arguments changed; ``on_refusal`` has audited it.
+    """
+    if check is None:
+        return
+    try:
+        check()
+    except ArgumentsChangedError as error:
+        _report_refusal(on_refusal, error, secrets)
+        raise
+
+
 def _guard_stream(
     stream: Generator[Any, Any, Any],
     config: AirlockConfig,
@@ -2263,6 +2489,7 @@ def _guard_stream(
     context: AirlockContext[Any] | None,
     on_refusal: _RefusalReporter | None = None,
     secrets: _CallSecrets | None = None,
+    check: Callable[[], None] | None = None,
 ) -> Generator[Any, Any, Any]:
     """Run a generator tool's body under the call's guards, one step at a time.
 
@@ -2277,6 +2504,8 @@ def _guard_stream(
     consumer; until 0.10.28 the stream's audit record was the only one.
     """
     try:
+        _still_as_checked(check, on_refusal, secrets)
+        check = None  # its reading is not kept while the body runs
         sent: Any = None
         while True:
             try:
@@ -2303,9 +2532,12 @@ async def _guard_async_stream(
     context: AirlockContext[Any] | None,
     on_refusal: _RefusalReporter | None = None,
     secrets: _CallSecrets | None = None,
+    check: Callable[[], None] | None = None,
 ) -> AsyncGenerator[Any, Any]:
     """The async-generator form of ``_guard_stream``."""
     try:
+        _still_as_checked(check, on_refusal, secrets)
+        check = None  # its reading is not kept while the body runs
         sent: Any = None
         while True:
             try:
@@ -2332,9 +2564,12 @@ async def _guard_coroutine(
     context: AirlockContext[Any] | None,
     on_refusal: _RefusalReporter | None = None,
     secrets: _CallSecrets | None = None,
+    check: Callable[[], None] | None = None,
 ) -> Any:
     """Await a coroutine a tool returned under the call's guards, and sanitize its value."""
     try:
+        _still_as_checked(check, None)
+        check = None
         with _call_scope(config, context, secrets):
             value = await coroutine
     except Exception as error:
@@ -2506,6 +2741,23 @@ def refusal_halt_reason(
     return None
 
 
+def _codes_of(func: Callable[..., Any]) -> set[Any]:
+    """The code of ``func`` and of every function its decorators wrap."""
+    found: dict[int, Any] = {}
+    layer: Any = func
+    while layer is not None and id(layer) not in found:
+        found[id(layer)] = layer
+        layer = getattr(layer, "__wrapped__", None)
+    return {getattr(each, "__code__", None) for each in found.values()} - {None}
+
+
+def _raised_in(error: BaseException, func: Callable[..., Any]) -> bool:
+    """Whether ``error`` came out of ``func``'s own body, which had started, rather than from
+    the check of its arguments."""
+    codes = _codes_of(func)
+    return any(frame.f_code in codes for frame, _ in traceback.walk_tb(error.__traceback__))
+
+
 def ambient_run(
     context: AirlockContext[Any], ambient: AirlockContext[Any] | None
 ) -> AirlockContext[Any] | None:
@@ -2648,12 +2900,15 @@ def join_run(context: AirlockContext[Any], run: AirlockContext[Any]) -> None:
 _RETIRED_CONTROL_ARGUMENTS = ("_airlock_tier", "_airlock_input_tokens")
 
 
-def _held_unscoped(guard: Any, call_id: str) -> bool:
-    """Whether ``guard``'s store holds a record under the bare ``call_id``, which a door
-    keys under its principal and session instead. A store that cannot be read by id (one
-    without ``get``) is not looked in."""
-    lookup = getattr(guard.store, "get", None)
-    return callable(lookup) and lookup(call_id) is not None
+def _held_unscoped(guard: Any, keys: tuple[str, ...]) -> bool:
+    """Whether ``guard``'s store holds a record under one of ``keys``, which stand for a
+    door's or a gate's call beside its own scoped key (``effect_guard.records_apart``). A
+    store with no ``get`` is asked by a claim, which ``EffectGuard.admit`` makes as it
+    claims the call: here only for a guard with an ``admit`` of its own."""
+    asked_later = getattr(type(guard), "admit", None) is EffectGuard.admit
+    if asked_later and not callable(getattr(guard.store, "get", None)):
+        return False
+    return any(held_under(guard.store, key) is not None for key in keys)
 
 
 def _call_metadata(context: AirlockContext[Any], key: str) -> Any:
@@ -2687,7 +2942,8 @@ def _framework_call_id(context: AirlockContext[Any]) -> str | None:
     """The framework's own id for this call, after any the host set (0.17.0): an adapter's
     :func:`~agent_airlock.context.tool_call_scope`, else the framework call-context object
     the call carries. Only a framework's object counts (``is_framework_object``): an
-    argument the model wrote is data and cannot name the call."""
+    argument the model wrote, or may have (``BoundArguments.model_written``), is data and
+    cannot name the call."""
     taken = _SCOPED_CALL_ID.get()
     scoped = taken[0] if taken is not None else framework_call_id()
     if scoped:
@@ -2697,7 +2953,8 @@ def _framework_call_id(context: AirlockContext[Any]) -> str | None:
     if call is not None:
         # Arguments that cannot be bound name no call.
         with contextlib.suppress(Exception):
-            candidates += list(call.arguments.values())
+            written: frozenset[str] = getattr(call.arguments, "model_written", frozenset())
+            candidates += [v for name, v in call.arguments.items() if name not in written]
     for candidate in candidates:
         if candidate is None or isinstance(candidate, str | bytes | int | float | dict | list):
             continue
@@ -3135,6 +3392,9 @@ class Airlock:
         # Positional arguments are named against this signature for the gates that read
         # argument values (`_arg_walk.bind_arguments`); built once, not per call.
         call_signature = signature_of(func)
+        host_filled = host_params(func, call_signature)
+        markers = dependency_markers(func, call_signature)
+        state_types = host_types(func, call_signature)
         # V0.10.29: the parameters an adapter's framework injects (a pydantic-ai RunContext)
         # are not the model's arguments, so no approval digest covers them.
         injected = injected_params(func)
@@ -3263,7 +3523,7 @@ class Airlock:
             _warn_on_retired_control_arguments(func_name, kwargs)
 
             # Extract context from function arguments
-            context = ContextExtractor.extract_from_args(args, kwargs)
+            context = ContextExtractor.extract_from_args(args, kwargs, func)
             _inherit_ambient_identity(context)
             _note_identity(context)
             run_context = _share_run_state(context)
@@ -3354,13 +3614,14 @@ class Airlock:
             # (`ContextExtractor.run_wrapper`, the predicate that admitted it).
             # (Not named `wrapper`: step 4 reads the decorator's own `wrapper` below.)
             run_wrapper = (
-                ContextExtractor.run_wrapper(context.user_context)
+                ContextExtractor.run_wrapper(context.user_context, func)
                 if context.user_context is not None
                 else None
             )
             skip_first = run_wrapper is not None and run_wrapper.host_object
-            call = _BoundCall(
-                lambda: without_injected(
+
+            def _bound() -> BoundArguments:
+                return without_injected(
                     bind_arguments(
                         call_signature,
                         _call_args(args, cleaned_kwargs),
@@ -3369,7 +3630,24 @@ class Airlock:
                     ),
                     injected,
                 )
-            )
+
+            # Told from the values as they came: a later step may put others in their place.
+            hosts = host_filled
+            if markers or state_types:
+                came = _bound()
+                hosts |= resolved_params(markers, came) | held_state(state_types, came)
+
+            def _named() -> BoundArguments:
+                bound = _bound().filled_by_host(hosts)
+                bound.model_written = model_written(func, bound)
+                if run_wrapper is not None and not run_wrapper.host_object:
+                    name = first_positional(func)
+                    if name is not None and bound.get(name) is run_wrapper.wrapper:
+                        bound.run_wrapper = {name: run_wrapper.attribute}
+                return bound
+
+            call = _BoundCall(_named)
+            call.tool = func
             context._call = call
 
             # Step 2: Resolve and check security policy (an escalation waits here on the
@@ -3481,6 +3759,12 @@ class Airlock:
             # its class, the only place pydantic builds one from the model's JSON
             # (`_arg_walk.NamedModels`); one in host-injected state is left alone.
             call_roles, call_free_text, call_segments = _call_roles()
+            reads_values = bool(call_segments) or self._reads_argument_values(
+                func_name, resolved_policy
+            )
+            call.walked = reads_values or (
+                getattr(resolved_policy, "shell_command_policy", None) is not None
+            )
             arguments = (
                 bind_arguments(
                     call_signature,
@@ -3489,7 +3773,7 @@ class Airlock:
                     skip_first=skip_first,
                     named=named_models(func),
                 )
-                if call_segments or self._reads_argument_values(func_name, resolved_policy)
+                if reads_values
                 else cleaned_kwargs
             )
 
@@ -3719,6 +4003,16 @@ class Airlock:
             if effect_error is not None:
                 context._refused_at = "6.5:effect_guard"
                 return kwargs, start_time, context, effect_error, None, None
+
+            # The store's claim may be a remote call: what was approved is looked at once more.
+            ticket = context._effect
+            if ticket is not None and ticket.recorded:
+                changed_error = self._changed_since_approval(func_name, call)
+                if changed_error is not None:
+                    ticket.released()
+                    context._effect = None
+                    context._refused_at = "2:approval_binding"
+                    return kwargs, start_time, context, changed_error, None, None
 
             # Step 2.4's other half: an untrusted source every gate admitted counts as running
             # in its run until the call ends (_end_source), so a serialize_batch sink waits for
@@ -4069,6 +4363,8 @@ class Airlock:
             """
             if isinstance(error, ValidationError):
                 response = handle_validation_error(error, func_name)
+                if context is not None and not _raised_in(error, func):
+                    self._halt_on_invalid_arguments(func_name, context, response)
                 self._safe_invoke_callback(
                     self.config.on_validation_error,
                     "on_validation_error",
@@ -4147,6 +4443,7 @@ class Airlock:
                     _telemetry.note_call(context, resolved_policy)
                 # V0.10.29: the decision is in the log before the tool can run.
                 if self.config.decision_log is not None:
+                    held = _held_for_record(context, error_response)
                     unrecorded = await asyncio.to_thread(
                         _decide,
                         func_name,
@@ -4157,6 +4454,9 @@ class Airlock:
                         error_response,
                     )
                     error_response = error_response or unrecorded
+                    if error_response is None and _changed_in_record(context, held):
+                        error_response = self._refuse_changed(func_name, context)
+                        await asyncio.to_thread(_settle, func_name, context, "arguments_changed")
 
                 if error_response is not None:
                     _end_source(context, ran=False)
@@ -4376,10 +4676,14 @@ class Airlock:
                     _telemetry.note_call(context, resolved_policy)
                 # V0.10.29: the decision is in the log before the tool can run.
                 if self.config.decision_log is not None:
+                    held = _held_for_record(context, error_response)
                     unrecorded = _decide(
                         func_name, args, dict(kwargs), context, resolved_policy, error_response
                     )
                     error_response = error_response or unrecorded
+                    if error_response is None and _changed_in_record(context, held):
+                        error_response = self._refuse_changed(func_name, context)
+                        _settle(func_name, context, "arguments_changed")
 
                 if error_response is not None:
                     _end_source(context, ran=False)
@@ -5052,7 +5356,7 @@ class Airlock:
             policy.check_reauthorization(
                 func_name,
                 context,
-                args_digest=(call.digest if policy.reauth_on_untrusted_reinvocation else None),
+                args_digest=(call.binding if policy.reauth_on_untrusted_reinvocation else None),
             )
             _hold_rate_charge(context, policy.check(func_name, agent=_caller_identity(context)))
             if tool is not None:
@@ -5437,9 +5741,9 @@ class Airlock:
         0.10.29 it ran inline and the timeout was only echoed on the request).
 
         Since 0.10.29 the approval binds to the call: a call whose arguments cannot be
-        read is refused, a standing grant or an approval claimed from the policy's ledger
-        admits the call without asking, and the request carries the arguments' digest
-        and masked preview.
+        read (since 1.3.14, one holding an object whose value cannot be) is refused, a
+        standing grant or an approval claimed from the policy's ledger admits the call
+        without asking, and the request carries the arguments' digest and masked preview.
 
         Args:
             policy: The resolved policy that escalated.
@@ -5466,6 +5770,11 @@ class Airlock:
             return None
 
         approver = policy.approver
+        asks = approver is not None or policy.approval_ledger is not None
+        if asks and call.read is not None and call.read.unbindable:
+            return self._escalation_refused(
+                func_name, escalation, self._unbindable(func_name, escalation, call.read.unbindable)
+            )
         # 1c bullet 4 — the case this feature exists for. A policy that escalates
         # with nothing to escalate to blocks, loudly, naming the configuration gap.
         if approver is None:
@@ -5481,11 +5790,12 @@ class Airlock:
             return self._escalation_refused(func_name, escalation, response)
 
         request = self._oversight_request(policy, func_name, escalation, context, call)
+        asked_about = call.read.given if call.read is not None else ""
         outcome = yield _ApprovalAsk(approver, request, request.timeout_seconds)
         refusal = self._read_approval(func_name, escalation, request, outcome, context)
         if refusal is not None:
             return self._escalation_refused(func_name, escalation, refusal)
-        call.approval = (request.args_digest, escalation)
+        call.approval = (asked_about, escalation)
         return None
 
     def _escalation_refused(
@@ -5501,8 +5811,11 @@ class Airlock:
         )
         return refusal
 
-    def _unbindable(self, func_name: str, escalation: PolicyEscalation) -> AirlockResponse:
-        """Refuse an escalation whose arguments cannot be read to bind an approval to."""
+    def _unbindable(
+        self, func_name: str, escalation: PolicyEscalation, names: Sequence[str] = ()
+    ) -> AirlockResponse:
+        """Refuse an escalation whose arguments cannot be read to bind an approval to:
+        ``names``, the ones holding an object whose value cannot be read, else all."""
         logger.warning(
             "policy_indeterminate", function=func_name, source="approval_args", rule=escalation.rule
         )
@@ -5511,8 +5824,15 @@ class Airlock:
             reason=escalation.reason,
             rule=escalation.rule,
             outcome="indeterminate",
-            detail="the call's arguments nest too deep or contain themselves, so no "
-            "approval can be bound to them",
+            detail=(
+                f"argument {', '.join(map(repr, names))} holds an object whose value cannot be "
+                "read, so no approval can be bound to it"
+                if names
+                else "the call's arguments nest too deep or contain themselves, so no "
+                "approval can be bound to them"
+            ),
+            cause="arguments",
+            arguments=names,
         )
 
     def _admitted_without_asking(
@@ -5531,6 +5851,8 @@ class Airlock:
         """
         grant = policy.standing_grant_for(func_name, call.arguments)
         if grant is not None:
+            call.grant_matched()
+            call.waiting()  # what it matched is read again before the tool runs
             context._standing_grant = grant.grant_id
             context._approvals.append(
                 {"via": "standing_grant", "grant_id": grant.grant_id, "rule": escalation.rule}
@@ -5542,12 +5864,14 @@ class Airlock:
                 grant_id=grant.grant_id,
             )
             return True
-        ledger = policy.approval_ledger
-        if ledger is None or call.digest is None:
+        ledger, binding = policy.approval_ledger, call.binding
+        if ledger is None or binding is None:
             return False
         call_id = str(uuid.uuid4())
+        call.grant_matched()
+        call.waiting()  # a claim can take as long as the store behind it does
         try:
-            claimed = ledger.claim(func_name, call.digest, call_id)
+            claimed = ledger.claim(func_name, binding, call_id)
         except Exception as exc:  # noqa: BLE001 - a ledger that fails claims nothing
             logger.warning("approval_ledger_error", tool=func_name, error_type=type(exc).__name__)
             return False
@@ -5572,7 +5896,7 @@ class Airlock:
 
         now = datetime.now(UTC)
         timeout = _seconds(policy.escalation_timeout_seconds)
-        preview, partial = AuditLogger._preview_args(dict(call.arguments))
+        preview, partial = AuditLogger._preview_args(shown_arguments(call.arguments))
         return OversightRequest(
             request_id=str(uuid.uuid4()),
             tool_name=func_name,
@@ -5580,7 +5904,7 @@ class Airlock:
             channel=policy.escalation_channel,
             timeout_seconds=timeout,
             requested_at=now.isoformat(),
-            args_digest=call.digest,
+            args_digest=call.binding,
             args_preview={str(name): value for name, value in preview.items()},
             agent_id=context.agent_id,
             session_id=context.session_id,
@@ -5590,18 +5914,30 @@ class Airlock:
         )
 
     def _changed_since_approval(self, func_name: str, call: _BoundCall) -> AirlockResponse | None:
-        """Refuse a granted call whose arguments no longer hash to what was approved."""
+        """Refuse a call whose arguments are no longer those an approver granted, or those it
+        was checked with, or a ledger approval or grant matched, before it waited (1.3.14).
+        What the host fills is not compared."""
         if call.approval is None:
-            return None
-        approved, escalation = call.approval
-        if call.fresh_digest() == approved:
-            return None
+            if not call.changed_while_waiting():
+                return None
+            escalation = PolicyEscalation(
+                f"Tool '{func_name}' was called with arguments that changed before it ran",
+                tool_name=func_name,
+                reason="its arguments changed after they were checked",
+                rule="arguments_changed",
+            )
+        else:
+            approved, escalation = call.approval
+            if call.given_now() == approved:
+                return None
         logger.warning(
             "policy_indeterminate",
             function=func_name,
             source="approval_args_changed",
             rule=escalation.rule,
         )
+        if call.approval is None:
+            return self._escalation_refused(func_name, escalation, _arguments_changed(func_name))
         return self._escalation_refused(
             func_name,
             escalation,
@@ -5611,8 +5947,23 @@ class Airlock:
                 rule=escalation.rule,
                 outcome="indeterminate",
                 detail="the call's arguments changed after the approval was asked",
+                cause="changed",
             ),
         )
+
+    def _refuse_changed(self, func_name: str, context: AirlockContext[Any]) -> AirlockResponse:
+        """Refuse an admitted call whose arguments changed while its decision was written."""
+        context._refused_at = "7:arguments_changed"
+        logger.warning("arguments_changed", function=func_name)
+        refusal = _arguments_changed(func_name)
+        self._safe_invoke_callback(
+            self.config.on_blocked,
+            "on_blocked",
+            func_name,
+            refusal.error,
+            {"violation_type": "arguments_changed", "block_reason": _block_reason_value(refusal)},
+        )
+        return refusal
 
     def _admit_effect(
         self,
@@ -5638,25 +5989,36 @@ class Airlock:
         # is refused by the door's answer (the context the door set around the call).
         door = get_current_context()
         scope = door._effect_scope if door is not None else None
+        apart: tuple[str, ...] = ()
         if call_id is not None and scope is not None:
-            if _held_unscoped(guard, call_id):
-                # Kept under the bare tool_call_id (by a door before 1.3.10, or by an
-                # @Airlock call on a shared store): a call this door did not admit.
-                refused = door._replay_refusal if door is not None else None
-                logger.warning("effect_replay_refused", function=func_name, unscoped=True)
-                if isinstance(refused, AirlockResponse):
-                    return self._effect_refused(func_name, refused.error or "", refused)
-                return self._effect_refused(
-                    func_name, "the effect guard already holds a call under this tool_call_id"
-                )
+            # Kept under the bare tool_call_id (by a check of an older release, or by an
+            # @Airlock call on a shared store), or for a door by a gate: a call this check
+            # did not admit. Read here, and again as it is claimed.
+            apart = records_apart(scope, call_id)
+            try:
+                if _held_unscoped(guard, apart):
+                    return self._held_apart_refused(func_name, door)
+            except EffectStoreUnreadable as error:
+                return self._store_unreadable(func_name, error)
             call_id = f"{scope}:{call_id}"  # the id as sent, after a fixed-length scope
+        elif call_id is not None:
+            try:
+                reason = _not_the_checked_call(guard, call_id, func_name)
+            except EffectStoreUnreadable as error:
+                return self._store_unreadable(func_name, error)
+            if reason is not None:
+                logger.warning("effect_guard_refused", function=func_name, refusal="checked_call")
+                return self._effect_refused(func_name, reason)
         try:
-            ticket = guard.admit(
-                tool_name=func_name,
-                tool_call_id=call_id,
-                arguments=call.arguments,
-                kind=get_reversibility(tool),
-            )
+            with held_apart(apart):
+                ticket = guard.admit(
+                    tool_name=func_name,
+                    tool_call_id=call_id,
+                    arguments=call.arguments,
+                    kind=get_reversibility(tool),
+                )
+        except EffectStoreUnreadable as error:
+            return self._store_unreadable(func_name, error)
         except ValueError:
             logger.warning("policy_indeterminate", function=func_name, source="effect_guard")
             return self._effect_refused(
@@ -5669,10 +6031,26 @@ class Airlock:
             if ticket.replay is not None and isinstance(refused, AirlockResponse):
                 logger.warning("effect_replay_refused", function=func_name, rule_id=refused.rule_id)
                 return self._effect_refused(func_name, refused.error or "", refused)
+            if ticket.replay is not None and is_check_result(ticket.replay.result):
+                logger.warning("effect_replay_refused", function=func_name, checked=True)
+                return self._effect_refused(
+                    func_name,
+                    "this tool_call_id was used before for a check of the call, which ran no tool",
+                )
             context._effect = ticket
             if ticket.replay is not None:
                 logger.info("effect_replayed", function=func_name, tool_call_id=call_id)
             return None
+        if ticket.refusal == "held_apart":
+            return self._held_apart_refused(func_name, door)
+        if ticket.refusal == "result_withheld":
+            refused = door._replay_refusal if door is not None else None
+            if not isinstance(refused, AirlockResponse):
+                refused = handle_effect_result_withheld(func_name, arguments=ticket.unreadable)
+            logger.warning(
+                "effect_result_withheld", function=func_name, arguments=ticket.unreadable
+            )
+            return self._effect_refused(func_name, refused.error or "", refused)
         logger.warning("effect_guard_refused", function=func_name, refusal=ticket.refusal)
         if ticket.refusal == "status_unknown" and ticket.held is not None:
             response = handle_effect_status_unknown(
@@ -5682,6 +6060,28 @@ class Airlock:
             )
             return self._effect_refused(func_name, response.error or "", response)
         return self._effect_refused(func_name, _effect_refusal_reason(ticket.refusal, guard))
+
+    def _store_unreadable(self, func_name: str, error: EffectStoreUnreadable) -> AirlockResponse:
+        """The refusal of a call the effect store could not be asked about (1.3.14)."""
+        logger.warning("effect_store_unreadable", function=func_name, cause=error.cause)
+        return self._effect_refused(
+            func_name,
+            "the effect store could not be asked whether this tool_call_id was used before "
+            f"({error.cause}), so the call was not run. The host can give its store a "
+            "get(tool_call_id) that returns the held record, or None",
+        )
+
+    def _held_apart_refused(
+        self, func_name: str, door: AirlockContext[Any] | None
+    ) -> AirlockResponse:
+        """The refusal of a door's or a gate's call that another key's record stands for."""
+        refused = door._replay_refusal if door is not None else None
+        logger.warning("effect_replay_refused", function=func_name, unscoped=True)
+        if isinstance(refused, AirlockResponse):
+            return self._effect_refused(func_name, refused.error or "", refused)
+        return self._effect_refused(
+            func_name, "the effect guard already holds a call under this tool_call_id"
+        )
 
     def _effect_refused(
         self, func_name: str, reason: str, response: AirlockResponse | None = None
@@ -6319,17 +6719,43 @@ class Airlock:
         block reason is in ``halt_on``, or the tool is one of ``irreversible_tools``. Also
         mark the run when its reauth guard refused the call: every refusal the call returns
         comes here, a shadowed one never does, and the mark lands on the run's state, shared
-        by reference, which a door's run store reads (``doors.runs.holds_refusals``)."""
+        by reference, which a door's run store reads (``doors.runs.holds_refusals``).
+        Arguments that changed while the call waited halt nothing."""
         if refusal.rule_id == ViolationType.REAUTH_REQUIRED.value:
             context._run_state.mark_reauth_refused()
+        if refusal.rule_id == ARGUMENTS_CHANGED:
+            return  # another task's change says nothing of the run (1.3.14)
         policy = context._resolved_policy
-        if policy is None and isinstance(self.policy, SecurityPolicy):
-            policy = self.policy  # a refusal before step 2 resolved nothing
+        if policy is None:  # a refusal before step 2 resolved nothing
+            door = get_current_context()
+            if isinstance(self.policy, SecurityPolicy):
+                policy = self.policy
+            elif (
+                door is not None
+                and isinstance(door._door_policy, SecurityPolicy)
+                # A door's sessions outlive a freeze: each call is refused while it lasts.
+                and refusal.block_reason is not BlockReason.KILL_SWITCH
+            ):
+                policy = door._door_policy  # what the door's resolver answered (1.3.14)
         reason = refusal.block_reason.value if refusal.block_reason is not None else None
         halt = refusal_halt_reason(policy, func_name, reason)
         if halt is None:
             return
         context._run_state.halt(halt)
+        logger.warning("run_halted", function=func_name, halt_reason=context._run_state.halt_reason)
+
+    def _halt_on_invalid_arguments(
+        self, func_name: str, context: AirlockContext[Any], refusal: AirlockResponse
+    ) -> None:
+        """Halt the run for arguments step 7 refuses only when the ``RunGuard``'s ``halt_on``
+        names the refusal's block reason (1.3.14), for an irreversible tool too: the model
+        may correct them and call again."""
+        policy = context._resolved_policy
+        guard = policy.run_guard if policy is not None else None
+        reason = refusal.block_reason.value if refusal.block_reason is not None else ""
+        if guard is None or reason not in guard.halt_on:
+            return
+        context._run_state.halt(reason)
         logger.warning("run_halted", function=func_name, halt_reason=context._run_state.halt_reason)
 
     def _check_data_flow(
@@ -6398,6 +6824,7 @@ class Airlock:
         flow, still_running = context._flow, 0
         if flow_policy.serialize_batch:
             wait = flow_policy.batch_wait_seconds
+            call.waiting()
             if is_async:
                 yield _ApprovalAsk(approver=_let_batch_start, request=None, timeout=wait)
             if flow.running():
@@ -6521,16 +6948,18 @@ class Airlock:
 
         # Lazy import to avoid the module-level cycle (sequence_guard
         # imports PolicyViolation from policy.py).
-        from .sequence_guard import SequenceViolation
+        from .sequence_guard import SequenceViolation, _refusals_shadowed
 
         try:
-            warned = guard.record_and_check(
-                session_key=session_key,
-                tool_name=func_name,
-                args=args,
-                kwargs=kwargs,
-                **_unkept(context),
-            )
+            # Shadow mode runs the call it would have refused, so the guard records the step.
+            with _refusals_shadowed(resolved_policy.enforcement == "shadow"):
+                warned = guard.record_and_check(
+                    session_key=session_key,
+                    tool_name=func_name,
+                    args=args,
+                    kwargs=kwargs,
+                    **_unkept(context),
+                )
         except SequenceViolation as e:
             response = handle_policy_violation(
                 func_name,
@@ -6626,7 +7055,7 @@ class Airlock:
                 context=context,
                 tool_name=func_name,
                 session_key=session_key,
-                args_digest=call.digest,
+                args_digest=call.binding,
                 **_unkept(context),
             )
         except ActionContradictionViolation as e:

@@ -79,7 +79,8 @@ class TestDecodedCommandWords:
         ``$'ls'`` meets no rule, so the line still asks."""
         assert ASK.decide("$'ls' -la").verdict == "ask"
 
-    @pytest.mark.parametrize("line", ["/bin/r? -rf /tmp/x", "{rm,-rf,/tmp/x}", "$rm -rf /tmp/x"])
+    # (1.3.14) glob and brace command words are tested in tests/test_shell_readings_1_3_14.py
+    @pytest.mark.parametrize("line", ["$rm -rf /tmp/x"])
     def test_a_word_the_shell_decides_still_meets_no_rule(self, line: str) -> None:
         assert (ASK.decide(line).verdict, ASK.decide(line).rule) == ("ask", "default")
         assert ALLOW.decide(line).verdict == "allow"

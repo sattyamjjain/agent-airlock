@@ -18,6 +18,7 @@ from agent_airlock.doors import runs
 from agent_airlock.doors.engine import DecisionEngine
 from agent_airlock.doors.hosts import HOSTS, decide_hook
 from agent_airlock.effect_guard import (
+    IN_PROCESS_SCOPE,
     EffectGuard,
     EffectRecord,
     EffectStatus,
@@ -476,7 +477,7 @@ class TestTheRecordsLifetime:
         )
         gate.check("send", SCHEMA, {"to": "x"}, tool_call_id="tu-1", session_id="s")
         gate.engine.end_run("s")
-        assert guard.store.get("tu-1") is not None  # type: ignore[attr-defined]
+        assert guard.store.get(f"{IN_PROCESS_SCOPE}:tu-1") is not None  # type: ignore[attr-defined]
 
 
 class TestAStrandsInterrupt:
