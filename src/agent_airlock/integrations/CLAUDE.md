@@ -214,6 +214,8 @@ vaccination in `../vaccine.py`; neither imports from here.
   so an escalation with no approver is refused and audited as a refusal rather than
   recorded as a provisional grant. The tool's own JSON Schema is the contract (a key it
   does not name is a ghost argument); a schema the adapter cannot read (`None`) refuses.
+  An async path decides through `ToolCallGate.acheck`, never `to_thread(gate.check, ...)`: it
+  refuses a call whose live arguments changed while the thread decided (1.3.14).
   `ToolCallGate.record` audits what the engine's record does not show: a refusal the engine
   never saw, a result withheld after the tool ran, a person's answer (approver
   `strands-interrupt`). Strands binds an approval to the input digest it asked about (a
@@ -310,7 +312,9 @@ vaccination in `../vaccine.py`; neither imports from here.
   `_arg_walk._FRAMEWORK_DISTRIBUTIONS` needs its top-level package and distribution names
   there too: `is_framework_object` verifies a class against that distribution's RECORD, and
   without the entry the value gates walk the framework's run-context dataclasses and
-  `ContextExtractor.run_wrapper` does not take them as a run wrapper.
+  `ContextExtractor.run_wrapper` does not take them as a run wrapper. A run context that is a
+  dataclass the framework passes by its annotation needs its class in
+  `_framework_state._INJECTED` too (1.3.14), or it is read as an argument the model wrote.
 
 <!-- END AUTO-MANAGED -->
 

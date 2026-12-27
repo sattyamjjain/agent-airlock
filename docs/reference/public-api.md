@@ -19,7 +19,7 @@ A field of a stable class whose type is provisional (`SecurityPolicy.trace_redac
 underscore carry no promise, and neither does a submodule's name unless the
 [Submodules](#submodules) table lists it.
 
-490 names: 132 stable, 358 provisional, 0 internal. 486 of them are in `__all__`.
+491 names: 133 stable, 358 provisional, 0 internal. 487 of them are in `__all__`.
 
 ## Removed from the root
 
@@ -190,6 +190,7 @@ Reading one of these from the root raises `AttributeError` (`ImportError` for `f
 |---|---|---|---|
 | `Airlock` | class | stable | 0.1.0 |
 | `airlock` | function | stable | 0.1.0 |
+| `ArgumentsChangedError` | exception | stable | 1.3.14 |
 | `OutputUnreadableError` | exception | stable | 0.10.28 |
 | `SandboxExecutionError` | exception | stable | 0.1.0 |
 | `SandboxUnavailableError` | exception | stable | 0.1.2 |

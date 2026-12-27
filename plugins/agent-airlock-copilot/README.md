@@ -15,7 +15,7 @@ The hook runs whichever `airlock` is first on `PATH`, so install the package whe
 Copilot runs and pin it to this plugin's version:
 
 ```console
-$ pip install "agent-airlock==1.3.13"
+$ pip install "agent-airlock==1.3.14"
 ```
 
 Then add this repository's marketplace (`.github/plugin/marketplace.json`) in Copilot and

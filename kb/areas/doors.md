@@ -292,7 +292,9 @@ carries `structuredContent` is refused as invalid, so the tool has no output sch
 Before 0.14.0 it decided by tool name only, so the shell-command policy never reached a
 `Bash` call (found 2026-12-06). Since 0.14.0 the CLI screens the input through the engine
 by default, as the Claude Code hook does: a `Write` the policy allows by name is still
-refused for `/etc/passwd`. It never falls back to unchecked input. The server module is
+refused for `/etc/passwd`. It never falls back to unchecked input. The input is copied
+first, and that copy is what a person is asked about, what is screened and what is returned
+(1.3.14). The server module is
 `src/agent_airlock/mcp/permission_prompt.py` ([framework adapters](framework-adapters.md)).
 
 ## Gateways and standards

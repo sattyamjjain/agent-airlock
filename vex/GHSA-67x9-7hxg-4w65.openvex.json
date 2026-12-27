@@ -1,0 +1,28 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://raw.githubusercontent.com/sattyamjjain/agent-airlock/main/vex/GHSA-67x9-7hxg-4w65.openvex.json",
+  "author": "agent-airlock maintainers (https://github.com/sattyamjjain/agent-airlock/blob/main/MAINTAINERS.md)",
+  "role": "Project maintainer",
+  "timestamp": "2026-12-27T05:55:25Z",
+  "version": 1,
+  "tooling": "scripts/gen_vex.py, from the fixed-advisory table in SECURITY.md",
+  "statements": [
+    {
+      "vulnerability": {
+        "@id": "https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-67x9-7hxg-4w65",
+        "name": "GHSA-67x9-7hxg-4w65",
+        "description": "@Airlock read the caller's agent_id and roles from a tool's first argument when it looked like a framework's run wrapper, one built from the model's JSON included, so with the OpenAI Agents SDK a parameter annotated RunContextWrapper[Me] or None in a strict_mode=False tool let the arguments name an admin (reproduced on v0.10.29 to v1.3.13), as did a pydantic.v1 model with a context field (v0.1.5 to v1.3.13)."
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/agent-airlock@1.3.14",
+          "identifiers": {
+            "purl": "pkg:pypi/agent-airlock@1.3.14"
+          }
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "SECURITY.md lists GHSA-67x9-7hxg-4w65 (severity high) as fixed in v1.3.14. Upgrade to the newest release on a supported minor line (SECURITY.md, Supported Versions)."
+    }
+  ]
+}

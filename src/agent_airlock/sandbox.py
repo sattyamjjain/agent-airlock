@@ -588,22 +588,32 @@ def execute_in_sandbox(
     Returns:
         SandboxResult with execution outcome. Failures are returned, not raised.
     """
-    kwargs = kwargs or {}
-    config = config or DEFAULT_CONFIG
     start_time = time.time()
+    code = _execution_code(func, args, kwargs or {})
+    if isinstance(code, SandboxResult):
+        return code
+    return _run_in_pool(code, config or DEFAULT_CONFIG, start_time)
 
+
+def _execution_code(
+    func: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any]
+) -> str | SandboxResult:
+    """The code that makes this call in a sandbox, its arguments as they are now; the
+    failure when a dependency is missing or the call cannot be serialized."""
     missing = _missing_dependency()
     if missing is not None:
         return SandboxResult(success=False, error=missing)
-
     try:
-        code = generate_execution_code(serialize_function_call(func, args, kwargs))
+        return generate_execution_code(serialize_function_call(func, args, kwargs))
     except Exception as e:
         return SandboxResult(
             success=False,
             error=f"Failed to serialize function: {e}",
         )
 
+
+def _run_in_pool(code: str, config: AirlockConfig, start_time: float) -> SandboxResult:
+    """Run ``code`` in a sandbox from the pool. Failures are returned, not raised."""
     try:
         with get_sandbox_pool(config).sandbox() as sandbox:
             execution = sandbox.run_code(code)
@@ -630,7 +640,9 @@ async def execute_in_sandbox_async(
 ) -> SandboxResult:
     """Async version of execute_in_sandbox.
 
-    Runs the synchronous execution in a worker thread so the event loop is not blocked.
+    Runs the synchronous execution in a worker thread so the event loop is not blocked. The
+    call is serialized first, on the loop, so the sandbox gets the arguments as they were
+    when this was called and checked, whatever changes them later (1.3.14).
     ``func`` may be sync or async; an async one is awaited inside the sandbox.
 
     Args:
@@ -642,7 +654,11 @@ async def execute_in_sandbox_async(
     Returns:
         SandboxResult with execution outcome.
     """
-    return await asyncio.to_thread(execute_in_sandbox, func, args, kwargs, config)
+    start_time = time.time()
+    code = _execution_code(func, args, kwargs or {})
+    if isinstance(code, SandboxResult):
+        return code
+    return await asyncio.to_thread(_run_in_pool, code, config or DEFAULT_CONFIG, start_time)
 
 
 # =============================================================================

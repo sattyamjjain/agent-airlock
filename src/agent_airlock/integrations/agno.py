@@ -45,7 +45,6 @@ agno is imported when the hook is built, so this module imports without it.
 
 from __future__ import annotations
 
-import asyncio
 import copy
 import inspect
 import warnings
@@ -55,6 +54,7 @@ from typing import Any
 from .._log import structlog
 from ..config import AirlockConfig
 from ..doors.engine import PolicySource
+from ..doors.schema import Verdict
 from ..exceptions import AirlockError
 from ._engine_hooks import ToolCallGate, message, tool_objects
 
@@ -265,7 +265,10 @@ class AirlockAgnoHook:
     ) -> Any:
         schema = _input_schema(name, owner, run_context)
         holders = _tool_objects(name, owner, run_context, function_call)
-        await asyncio.to_thread(self._admit, name, schema, arguments, owner, session, holders)
+        verdict = await self._gate.acheck(
+            name, schema, lambda: arguments, session_id=session, tags_from=holders
+        )
+        self._apply(verdict, name, arguments, owner, session)
         return self._masked(await function_call(**arguments), name, session)
 
     # -- the decision -------------------------------------------------------------------
@@ -279,14 +282,30 @@ class AirlockAgnoHook:
         session: str | None,
         holders: tuple[Any, ...] = (),
     ) -> None:
-        """Decide the call and apply what the gates changed to ``arguments``, in place.
-        ``holders`` are the ``Function`` and its callables, whose declarations apply.
+        """Decide the call and :meth:`_apply` the verdict. ``holders`` are the ``Function``
+        and its callables, whose declarations apply.
+
+        Raises:
+            AgnoToolRefused: as :meth:`_apply` raises it.
+        """
+        verdict = self._gate.check(name, schema, arguments, session_id=session, tags_from=holders)
+        self._apply(verdict, name, arguments, owner, session)
+
+    def _apply(
+        self,
+        verdict: Verdict,
+        name: str,
+        arguments: dict[str, Any],
+        owner: Any,
+        session: str | None,
+    ) -> None:
+        """Apply ``verdict``: refuse the call, or make what the gates changed of
+        ``arguments``, in place.
 
         Raises:
             AgnoToolRefused: the call is refused, or the gates changed it and the change
                 cannot reach the tool.
         """
-        verdict = self._gate.check(name, schema, arguments, session_id=session, tags_from=holders)
         if verdict.decision != "allow":
             # No deferral is configured, so "ask" cannot come back; refused all the same.
             logger.info("agno_call_refused", tool=name, decision=verdict.decision)

@@ -35,12 +35,23 @@ The order is a set of rulings, not an accident:
   arguments, as a server checks the caller before the request.
 - **A denied tool never enters run state.** The sequence guard (2.5) runs after the policy,
   and the contradiction gate (2.6) after the sequence guard, so a refused call advances
-  neither.
+  neither. Nor does one the sequence guard itself refuses (1.3.14): the next call is judged
+  from the last step it admitted, and a baseline does not learn a refused transition. A step
+  a warning or shadow mode lets through is recorded, and so is one a later gate refuses.
 - **A refused call is never charged.** The amplification budget (2.8) counts after the other
   step-2 gates.
 - **An approval binds to what the approver saw.** A call whose arguments changed while the
-  approver decided is refused (layer `2:approval_binding`), and the halt latch is checked
-  again after the wait, so a run halted meanwhile refuses the call.
+  approver decided, or after a ledger claim, a standing grant or a one-shot grant that names
+  its arguments admitted it, is refused, also when a later gate replaced a value (layer `2:approval_binding`). What the host fills is never compared: calls of one batch
+  share a toolkit's object, and each may move it (1.3.14). The run wrapper
+  is compared with what an approval bound to, its `AirlockContext`'s ids included, until the
+  gates are done, and not after the decision log's write (`BoundArguments.not_compared`).
+  What that context cannot give by value stops no approval, only at the attribute it was
+  accepted from (`approvals._RunContext`): one anywhere else refuses it as any object does.
+  After the decision log's write, objects are compared only where a value gate or an approval
+  read them, and rule `arguments_changed` never halts a run: parallel calls may share an object
+  their tools update. The
+  halt latch is checked again after the wait, so a run halted meanwhile refuses the call.
 - **A person is only asked about a call every check passed.** In the doors, an escalation
   with no approver becomes "ask" only after every later gate passed; otherwise a person
   would approve a call that was never screened. Since 0.14.0 more escalations reach "ask"
@@ -80,6 +91,14 @@ them. This is the rule most past fail-opens broke.
 - **Token time (0.6, 1.4.0)**: `exp` and `nbf` are read beside `aud`, with 30 seconds of
   leeway; a token with neither is judged by its audience alone, so a host that sends only
   `aud` keeps working.
+- **A framework's run-context dataclass is judged by the tool's annotation**, never by its
+  class (1.3.14): pydantic builds one from JSON where the annotation puts the parameter in
+  the schema (`RunContextWrapper | None`), and the object looks the same. It is the host's
+  under the class alone (for the classes in `_framework_state._INJECTED`), `Any`, `object`
+  or no annotation, or when it needs a value JSON cannot give; else it is an argument: the
+  value gates read it, an approval binds to it, and it names no caller and no call. An
+  `AirlockContext` it carries still counts, since pydantic never builds one, and dropping it
+  would lose the run's halt and delegation ceiling.
 
 ## Run state and identity
 
@@ -196,6 +215,12 @@ so warn-mode findings and shadow-mode refusals land in one place.
   `layer` reads it, and `tests/test_decision_record_0_10_29.py` fails when a gate forgets.
 - With a decision log on, an admitted call whose entry cannot be written is refused as
   `policy_indeterminate`: the record comes before the tool runs.
+- **What runs is what the gates read** (1.3.14). A wait between the last gate and the tool
+  compares the arguments across it (`_held_arguments.HeldArguments`) and refuses a change:
+  the decision log's write, an adapter's check in a worker thread, a generator tool whose
+  body starts when it is first read. The async sandbox serializes before it waits. Values
+  the host or framework fills are left out, since the host may change its own state; so is a
+  value that never reads twice alike. An object no gate can read counts as unchanged.
 - Attribution fields (approvals, tool origin, definition digest, delegation chain, guard
   note, shadow refusals) are added only when set, so a call without them keeps its old record
   bytes and decision hash ([why](../decisions/2026-12-05-audit-records-keep-their-bytes.md)).

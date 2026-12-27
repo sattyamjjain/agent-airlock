@@ -127,6 +127,10 @@ A response echoing an `args_digest` other than the request's raises `ValueError`
 so does a `GRANT` for a call whose arguments changed after the request was built. See
 [Approvals bound to the call](../guide/bound-approvals.md).
 
+Since 1.3.14 a call whose arguments cannot be digested (nested too deep, containing
+themselves, holding a number too long to write or an object whose value cannot be read)
+raises `ValueError` before the approver is asked, since no approval could be bound to it.
+
 ## Testing helper
 
 `InProcessRecordedApprover` returns pre-set verdicts per tool name;

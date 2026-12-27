@@ -2250,7 +2250,7 @@ class TestParallelInputIsAValueTheShellEvaluatesAgain:
             pytest.param("parallel -I XX 'let x=XX' :::: list.txt", id="renamed"),
             pytest.param("parallel --plus 'let x={+.}' :::: list.txt", id="plus"),
             pytest.param("parallel -q let x={} :::: list.txt", id="quoted-words"),
-            pytest.param("parallel 'make {}; let x={}' :::: list.txt", id="after-another"),
+            pytest.param("parallel 'test -f {}; let x={}' :::: list.txt", id="after-another"),
             pytest.param("sem --id j 'read {}'", id="sem-options"),
             pytest.param("ls | parallel 'echo [{}]; read {}'", id="after-a-bracket"),
             pytest.param("ls | parallel 'echo [{}]; let a[0]+={}'", id="after-a-subscript"),
@@ -2301,8 +2301,6 @@ class TestParallelInputIsAValueTheShellEvaluatesAgain:
             "echo [{}]",
             "echo a[{}]",
             "ls x[{}]",
-            "make {}",
-            "make -C {}",
             "git -C {} pull",
         ],
     )
@@ -2322,7 +2320,6 @@ class TestParallelInputIsAValueTheShellEvaluatesAgain:
             "parallel let ::: 1",
             "ls | parallel echo",
             "ls | parallel gzip",
-            "ls | parallel make",
         ],
     )
     def test_other_commands_keep_their_verdict(self, command: str) -> None:
@@ -2788,8 +2785,10 @@ class TestParallelInputExportedAsAValue:
     value into an array the line made, an option may make the value arithmetic, and a name
     or subscript the input gives is evaluated: each is still refused."""
 
+    # (1.3.14) these ran make, which reads an exported value as a variable of its own:
+    # those lines are refused now (tests/test_shell_readings_1_3_14.py)
     @pytest.mark.parametrize(
-        "template", ["export F={}; make", "readonly F={}", "export F={} G=x; make"]
+        "template", ["export F={}; true", "readonly F={}", "export F={} G=x; true"]
     )
     def test_the_line_keeps_its_verdict(self, template: str) -> None:
         _allowed(f"ls | parallel '{template}'")

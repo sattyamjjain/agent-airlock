@@ -41,7 +41,8 @@ around the calls. `_share_run_state` hands it to every call of the run.
 A call under a `RunGuard` that belongs to no run is refused as `run_guard_outside_run`,
 since the guard keeps its state on the run. A thread started without the caller's context
 (a bare `threading.Thread`) is outside the run; `asyncio.to_thread` and a run wrapper
-carry it.
+carry it. A tool called with no run gives the calls made inside it a run that lasts only
+for that one call.
 
 ## Hard stops
 
@@ -49,7 +50,37 @@ A refusal halts the run when:
 
 - its block reason is in `halt_on`, which is `kill_switch` and `policy_indeterminate` by
   default: a fleet freeze, and an approval answer nobody could read as consent or refusal;
-- or the refused call's tool matches one of `irreversible_tools`, whatever the reason.
+- or the refused call's tool matches one of `irreversible_tools`, whatever the reason, with
+  one exception: arguments that fail the tool's strict validation. The model can correct
+  those and call again, so they halt the run only when `halt_on` names `validation_error`.
+
+A call refused because its arguments changed while it waited (rule `arguments_changed`) halts
+nothing, whatever `halt_on` and `irreversible_tools` say: another task changed them, and the
+call can be sent again.
+
+A door or a framework adapter also refuses some arguments itself, before the tool. For an
+irreversible tool each of these halts the run without `validation_error` in `halt_on`; for
+any other tool it has to be listed:
+
+- the arguments could be read two ways (a number that parsers disagree on);
+- the tool's input schema cannot be built or enforced;
+- a property the schema does not allow, or one that does not fit what it says of extras;
+- a limit in the schema's `x-airlock` block, such as a URL host that is not allowed;
+- arguments that are not among the whole objects a root `enum` or `const` lists;
+- AuthZEN and ACS: arguments the tool's pinned shape does not cover;
+- a hook: an argument the door fills in itself;
+- LiteLLM: a call whose every argument would be stripped;
+- Agno: arguments the framework would not run as they were admitted.
+
+Refusals made before the policy step count too: a ghost argument, a token meant for another
+server, a startup hook, the kill switch. Under `@Airlock` they need a policy given as is: a
+`PolicyFile` or another resolver has not been asked yet when they are made, so they halt
+nothing there.
+
+Two refusals halt nothing through a door (`airlock serve`, a hook, a framework adapter): the
+kill switch, and a policy that no door can apply. Every call is refused while the cause lasts,
+and the session goes on once the operator lifts the freeze or fixes the policy. Under
+`@Airlock` itself a kill-switch refusal halts the run.
 
 From then on, every call in the run is refused as `run_halted`, whatever the call and
 whatever its own policy, even a tool with no `RunGuard` at all. The halt latch is step
@@ -122,7 +153,7 @@ over 256 characters makes no run.
 | Setting | Default | |
 | --- | --- | --- |
 | `halt_on` | `{"kill_switch", "policy_indeterminate"}` | block reasons (or `BlockReason` members) whose refusal halts the run |
-| `irreversible_tools` | `()` | tool-name globs: any refusal of a matching call halts the run |
+| `irreversible_tools` | `()` | tool-name globs: a refusal of a matching call halts the run (strict validation excepted, see above) |
 | `detect_loops` | `True` | look for repeated blocks of calls |
 | `loop_repeats` | `5` | repeats that make a loop, 2 to 100 |
 | `max_loop_period` | `5` | the longest block looked for, 1 to 10 |

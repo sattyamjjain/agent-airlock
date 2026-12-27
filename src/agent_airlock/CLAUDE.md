@@ -142,6 +142,13 @@ src/agent_airlock/
 │                      relative path under a base it cannot search or resolve,
 │                      `UnsearchableBase`); and `RELATIVE_PATH_HINT`.
 │                      Stdlib only (it imports `_url_host`, which imports nothing)
+├── _framework_state.py  whether a framework or the model fills a parameter typed as a
+│                      framework's dataclass (1.3.14); asked by _arg_walk.py
+├── _held_arguments.py  what a call's arguments held before a wait, and whether they still
+│                      do after it (1.3.14); used by core.py and the engine adapters
+├── _unread_state.py   the state a value holds that the approval digest leaves out (an
+│                      attribute on a scalar subclass, a set private attribute); asked by
+│                      approvals.py
 ├── _url_paths.py      `normalize_url_path`: resolves `.` / `..` segments (and `%2e`
 │                      spellings, `;` path parameters when asked); imports nothing, shared
 │                      by `network.py` (step 5), `mcp_spec/oidc_publish_window_guard.py` and
@@ -457,14 +464,18 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      `_share_run_state`); checked again at the end of `_pre_execution`, so a call that waited
      on an approver is refused too. The wrapper's refusal branch halts the run
      (`_halt_on_refusal`) on a block reason in `halt_on` or any refusal of an
-     `irreversible_tools` match
+     `irreversible_tools` match. A refusal before step 2 is judged by the static policy, or
+     through a door by the policy the engine resolved for the call (`_door_policy`, 1.3.14),
+     except that a door latches no halt for the kill switch or `door_policy_unapplied`;
+     an `@Airlock(policy=<resolver>)` has none there, so it does not halt
 1. Ghost arguments (BLOCK / STRIP_AND_LOG / STRIP_SILENT)
 2. Resolve policy (static, or `Callable[[AirlockContext], SecurityPolicy | None]`; a
    resolver that returns None refuses the call) and check it against the caller's identity
    (the context a run wrapper carries at a `ContextExtractor.CONTEXT_ATTRS` name such as
    `.context` / `.ctx`, else the one set around the call). Only a first positional argument
    `ContextExtractor.run_wrapper` accepts is a run wrapper: a verified agent-framework object
-   that is not a pydantic model, an object whose context is an `AirlockContext` (pydantic
+   that is not a pydantic model nor a dataclass the tool's annotation puts in its schema
+   (`RunContextWrapper | None`, 1.3.14, `_arg_walk.model_wrote`), an object whose context is an `AirlockContext` (pydantic
    cannot build one from JSON), or a plain host class. The tool's own model, dataclass,
    mapping or named tuple counts only through its `AirlockContext` (and is still walked),
    since the model writes the rest, and nothing is read from a wrapper whose context is
@@ -503,6 +514,25 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      (`pq_key_exchange_required`, `retryable: false`); the refusal and log quote the declared
      group, cut to 64 characters, and no other metadata value. Airlock sees no handshake: it
      checks the host's declaration. Only when True does the field join the policy digest
+   - Approvals and grants match on `binding_digest` (1.3.14), never on `args_digest` alone:
+     that one marks an object it cannot read by its type, for records, and leaves out state a
+     value holds beside its fields, items or text (`_unread_state`). The binding holds that
+     state as well (`approvals._read_state`: its place and value) and the approver is shown it
+     (`shown_arguments`: the first 50, the rest counted by name). A `cached_property`'s kept
+     value is state on a dataclass with no configuration of its own, and one first read while
+     the call waits is no change (`ReadArguments.kept`). What was matched stays compared when a
+     gate replaces a value (`_BoundCall.grant_matched`). `_BoundCall.binding` is None when an object or such state cannot be
+     read, or may be a dataclass's extra key, so nothing bound to arguments admits it: ledger approval, digest-bound
+     `authorize_once`, the approver (not asked). Exempt: `BoundArguments.host_params` (a
+     method's `self`, LangChain's injected parameters and its `RunnableConfig`,
+     `HOST_PARAMS_ATTR`, and per call what FastMCP resolved from a `Depends`,
+     `resolved_params`, and what holds the run context its annotation names, `host_types` and
+     `held_state`; under `Any` or no annotation, only a class of `_CALL_CONTEXTS`), and the own fields of the `AirlockContext` an accepted run
+     wrapper carries, at that attribute alone (`approvals._RunContext`; the digest still holds
+     its ids). No value is exempt by its look. The effect guard keys such a
+     call on `args_digest`, as any other, and withholds only a stored result (`result_withheld`);
+     nothing about it is stored, since an equal key means the held call was read no further.
+     A record a release before 1.3.14 wrote is found by `digest_before_1_3_14`
    - 2.3 loops in the run (V0.10.29, `run_guard`): `(tool, args digest)` history on the run;
      a block of 1 to `max_loop_period` calls repeated `loop_repeats` times refuses the call
      completing it (`loop_detected`), and the run's next trip halts it. A call under a run
@@ -515,7 +545,7 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      (`_begin_source`) until the wrapper's execution `finally` or refusal branch
      (`_end_source`). `serialize_batch` waits through a yielded `_ApprovalAsk`, so an async
      sink never blocks the loop
-   - 2.5 behavioral tool-call sequence guard
+   - 2.5 behavioral tool-call sequence guard; it records a step only once it admits it (1.3.14)
    - 2.6 action-time contradiction gate
    - 2.7 unsafe-deserialization content guard; its `require_authenticated_transport` reads
      the transport declaration from context metadata, never from an argument
@@ -1074,8 +1104,11 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
    `_arg_walk.FRAMEWORK_PACKAGES` and whose defining file that framework's installed
    distribution lists in its RECORD, each listed file resolved through symlinks
    (`_arg_walk.is_framework_object`), so a look-alike package named `agents` or `mcp` is
-   walked. A framework dataclass built from JSON is the one gap: pydantic builds them, and
-   no shipped framework does it for its own run context.
+   walked. A framework dataclass the tool's annotation lets the model write is the exception
+   (1.3.14, `_arg_walk.model_wrote`): `bind_arguments(named=...)` binds it as a dict of its
+   fields, so the gates and call guards read it. `_framework_state._INJECTED` lists the
+   classes a framework passes to a parameter annotated with the class alone; any other
+   annotation naming a framework dataclass JSON can build puts it in the tool's schema.
    Generator arguments are not walked: model JSON cannot produce one. A top-level string is
    a path by `_looks_like_path`: a path-named key, the absolute / drive-rooted / home-relative /
    traversing shape (`_is_absolute_or_escaping`, shared with the nested test), a separator,
@@ -1104,7 +1137,11 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
    `model_id` at the tracker's own model. A tag that cannot be read (a tier that is not a
    string, a token count that is not an integer of at least 0) refuses as
    `budget_exceeded`. Then an approved call whose arguments changed while the approver
-   decided is refused (`_changed_since_approval`, layer `2:approval_binding`); since 1.4.0 a
+   decided, or whose digest no longer holds after a ledger claim, a standing grant or a
+   `serialize_batch` wait, is refused (`_changed_since_approval`, layer `2:approval_binding`, and once more after 6.5 has claimed
+   the call in its store, which gets the claim back; `_BoundCall`
+   reads the arguments once, `approvals.read_arguments`, so a step that yields to other
+   tasks calls `call.waiting()`); since 1.4.0 a
    call that collected an approval (`context._approvals`) has step 0.6 and the signed
    identity of step 2 and 2.1 checked again (`_late_ceiling_identity_refusal` for 2.1), since a person can
    take longer than a token or identity lives; then 0.7 is checked again
@@ -1114,7 +1151,9 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      stored result without running (audited `effect="replayed"`); a `pending` / `unknown`
      one refuses as `effect_status_unknown` unless the tool is reversible; a non-reversible
      call with no id (`require_tool_call_id`), a reused id, or an irreversible call naming
-     none of `target_args` is refused. `require_approval_for_irreversible` makes step 2
+     none of `target_args` is refused. A tool under an id a gate (`ToolCallGate`) recorded for
+     another tool is refused (`_not_the_checked_call`; the gate names the functions its tool
+     runs, `_tool_tags.runs_as`). `require_approval_for_irreversible` makes step 2
      escalate an irreversible or untagged tool
 7. Execute (unnumbered in code) — Pydantic strict validation, reaching inside model,
    dataclass and TypedDict arguments passed as dicts, `*args` / `**kwargs` items annotated
@@ -1180,14 +1219,22 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
    (`_guard_nested_deferred` rebuilds them around it: `model_copy`, a shallow copy): its body runs after the call returns, so each step
    re-enters the call's airgap and context and each value is sanitized as it is produced;
    the call's audit record, written at return, counts none of its items, and a refusal
-   raised while it runs is audited as a block before it reaches the consumer
+   raised while it runs is audited as a block before it reaches the consumer. A deferred
+   result that is the tool's own body raises `ArgumentsChangedError` at its first step when
+   its arguments changed after the call returned (1.3.14, `_own_body_check`), if a gate or
+   the decision record had read them
 
 **Decision record** (V0.10.29, off by default): with
 `AirlockConfig(decision_log=DecisionLog(path))` set, the wrapper writes each call's `decision`
 entry after `_pre_execution`, refused calls included, before the tool can run, and an
 `outcome` entry naming its `record_hash` after
 (`_decide` / `_settle` in `core.py`; the async path awaits both through `asyncio.to_thread`).
-An admitted call whose entry cannot be written is refused as `policy_indeterminate`. The
+An admitted call whose entry cannot be written is refused as `policy_indeterminate`, and so is
+one whose arguments changed during the write (1.3.14, `_held_arguments.HeldArguments`, outcome
+and rule `arguments_changed`, which halts no run; without a value gate or a matched approval only
+JSON is compared, `_json_part`, and `BoundArguments.not_compared`, the host's parameters and the
+run wrapper, never is): any new wait between the last gate and the tool must compare them too.
+The async sandbox serializes the call before its thread hop for the same reason. The
 entry's `layer` is `context._refused_at`, which every refusal return in `_pre_execution`
 sets: a new gate's return must set it too, or `tests/test_decision_record_0_10_29.py` fails.
 
