@@ -22,6 +22,8 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
   `.txt` (`requirements/README.md` has the command). CI's `security` job also
   dry-run installs every lock on 3.11 (`scripts/CLAUDE.md`). The coverage-guided harnesses are in
   `fuzz/` (repo root, run by ClusterFuzzLite from `.clusterfuzzlite/`), not `tests/fuzz/`.
+  Both compare the five parsers with the references in `fuzz/_references.py` (1.4.0);
+  `tests/fuzz/test_fuzz_targets.py` weakens each guard and expects its target to fail.
 - **`tests/live/`** calls the Anthropic API and spends credit, so default `addopts` ignores
   it and each test also skips without `AIRLOCK_LIVE=1` and `ANTHROPIC_API_KEY`: no workflow
   runs it, `make test-live` does (recipe in `tests/live/README.md`).

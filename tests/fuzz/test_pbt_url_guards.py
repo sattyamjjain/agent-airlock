@@ -27,14 +27,13 @@ import dataclasses
 import gc
 import io
 import ipaddress
-import re
-import socket
 import sys
 import time
 from collections.abc import Callable, Iterator
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 
 import pytest
+from fuzz._references import PUBLIC, reference_finding, system_like_resolver
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from pydantic import TypeAdapter, ValidationError
@@ -42,141 +41,12 @@ from pydantic import TypeAdapter, ValidationError
 from agent_airlock.network import EndpointPolicy, NetworkBlockedError, validate_endpoint
 from agent_airlock.safe_types import (
     _CANONICAL_METADATA_IPS,
-    _METADATA_HOSTNAMES,
     SafeURL,
     SafeURLValidationError,
     SafeURLValidator,
 )
 from agent_airlock.ssrf_egress_guard import SSRFEgressBlocked, SSRFEgressGuard
 from tests._coverage_state import coverage_active
-
-Address = ipaddress.IPv4Address | ipaddress.IPv6Address
-
-#: An address the reference calls global; the stub resolver's answer for any other name.
-PUBLIC = "93.184.216.34"
-_SHARED = ipaddress.IPv4Network("100.64.0.0/10")
-_NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
-_SIIT = ipaddress.IPv6Network("::ffff:0:0:0/96")
-_LDH = re.compile(r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)*")
-_SPECIAL_SCHEMES = frozenset({"http", "https", "ws", "wss", "ftp"})
-
-
-# ---- the reference --------------------------------------------------------------------- #
-
-
-def _numeric(text: str) -> set[Address]:
-    """Every address the standard library reads ``text`` as, with no lookup."""
-    found: set[Address] = set()
-    with contextlib.suppress(OSError, ValueError, UnicodeError):
-        for info in socket.getaddrinfo(text, None, flags=socket.AI_NUMERICHOST):
-            found.add(ipaddress.ip_address(str(info[4][0]).partition("%")[0]))
-    with contextlib.suppress(OSError, ValueError, UnicodeError):
-        found.add(ipaddress.IPv4Address(socket.inet_aton(text)))
-    with contextlib.suppress(ValueError):
-        found.add(ipaddress.ip_address(text.partition("%")[0] if ":" in text else text))
-    with contextlib.suppress(ValueError):
-        found.add(ipaddress.ip_address(text.rstrip(".")))
-    return found
-
-
-def _hostname(url: str) -> str | None:
-    try:
-        return urlsplit(url).hostname
-    except ValueError:
-        return None
-
-
-def reference_hosts(url: str, *, bare: bool = False) -> set[str]:
-    """The hosts the standard library reads in ``url``: ``urlsplit``'s; for a special scheme
-    the same with ``\\`` read as ``/`` and the slashes after the scheme read as ``//`` (a
-    WHATWG parser's reading); and with ``bare`` a target with no ``://`` read as
-    ``//target``, the bare host ``SSRFEgressGuard`` and curl take."""
-    found = {_hostname(url)}
-    scheme, colon, rest = url.strip().partition(":")
-    if colon and scheme.lower() in _SPECIAL_SCHEMES:
-        found.add(_hostname(f"{scheme}://" + rest.replace("\\", "/").lstrip("/")))
-    if bare and "://" not in url:
-        found.add(_hostname("//" + url.strip()))
-    return {host for host in found if host}
-
-
-def _embedded(ip: ipaddress.IPv6Address) -> list[Address]:
-    """The IPv4 address an IPv6 transition form carries: mapped, 6to4, NAT64's well-known
-    prefix, SIIT and the deprecated IPv4-compatible form."""
-    out: list[Address] = [a for a in (ip.ipv4_mapped, ip.sixtofour) if a is not None]
-    value = int(ip)
-    if ip in _NAT64 or ip in _SIIT or (value >> 32 == 0 and value not in (0, 1)):
-        out.append(ipaddress.IPv4Address(value & 0xFFFFFFFF))
-    return out
-
-
-def internal_kind(ip: Address, *, reserved: bool = True) -> str | None:
-    """Why ``ip`` (or the IPv4 address it carries) is not a global target, or None."""
-    for address in (ip, *(_embedded(ip) if isinstance(ip, ipaddress.IPv6Address) else ())):
-        checks = (
-            (address in _CANONICAL_METADATA_IPS, "metadata"),
-            (address.is_loopback, "loopback"),
-            (address.is_link_local, "link-local"),
-            (address.is_unspecified, "unspecified"),
-            (address.is_multicast, "multicast"),
-            (address.is_private, "private"),
-            (isinstance(address, ipaddress.IPv4Address) and address in _SHARED, "shared"),
-            (isinstance(address, ipaddress.IPv6Address) and address.is_site_local, "site-local"),
-            (reserved and address.is_reserved, "reserved"),
-            (reserved and not address.is_global, "not global"),
-        )
-        for hit, kind in checks:
-            if hit:
-                return kind
-    return None
-
-
-def _name_kind(name: str) -> str | None:
-    if name == "localhost" or name.endswith(".localhost"):
-        return "loopback name"
-    return "metadata name" if name in _METADATA_HOSTNAMES else None
-
-
-def _names(form: str) -> set[str]:
-    names = {form.lower().rstrip(".")}
-    with contextlib.suppress(UnicodeError, ValueError):
-        names.add(form.encode("idna").decode("ascii").lower().rstrip("."))
-    return names
-
-
-def reference_finding(url: str, *, reserved: bool = True, bare: bool = False) -> str | None:
-    """Why the reference says ``url`` reaches an internal target, or None. ``reserved``
-    counts IETF-reserved space, a class only ``SSRFEgressGuard`` and the shell check state."""
-    for host in reference_hosts(url, bare=bare):
-        for form in {host, unquote(host)}:
-            for address in _numeric(form):
-                kind = internal_kind(address, reserved=reserved)
-                if kind is not None:
-                    return f"{kind} {address}"
-            for name in _names(form):
-                kind = _name_kind(name)
-                if kind is not None:
-                    return f"{kind} {name}"
-    return None
-
-
-def system_like_resolver(host: str) -> list[str]:
-    """A system resolver's answer, with no lookup: a numeric host's own address, loopback
-    for ``localhost`` and ``*.localhost``, the metadata address for the metadata names (as
-    on a cloud host), :data:`PUBLIC` for any other name DNS can hold, and no such name for
-    the rest. The idna codec's ``UnicodeError`` escapes, as it does from ``getaddrinfo``."""
-    numeric = _numeric(host)
-    if numeric:
-        return sorted(str(address) for address in numeric)
-    name = host.encode("idna").decode("ascii").lower().rstrip(".")
-    if not _LDH.fullmatch(name):
-        raise socket.gaierror(socket.EAI_NONAME, "no such name")
-    if name == "localhost" or name.endswith(".localhost"):
-        return ["127.0.0.1", "::1"]
-    if name in _METADATA_HOSTNAMES:
-        return ["169.254.169.254"]
-    return [PUBLIC]
-
 
 # ---- generation ------------------------------------------------------------------------ #
 

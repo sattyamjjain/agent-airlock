@@ -9,7 +9,7 @@
    URL whose host it cannot read (a curl glob, a backslash or control character in it).
 4. Admit implies the reference agrees: a ``curl`` or ``wget`` of a URL the policy allows
    names no address the standard library reads as internal, and no loopback or metadata
-   name (the reference is ``tests.fuzz.test_pbt_url_guards``'s, IETF-reserved space
+   name (the reference is ``fuzz/_references.py``'s, IETF-reserved space
    included, since the shell check states it).
 """
 
@@ -21,6 +21,7 @@ from collections.abc import Callable
 from urllib.parse import unquote
 
 import pytest
+from fuzz._references import reference_finding
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
@@ -33,7 +34,6 @@ from tests.fuzz.test_pbt_url_guards import (
     assert_linear,
     hosts,
     join_url,
-    reference_finding,
     strict_log_sink,
     url_parts,
     with_spellings,
