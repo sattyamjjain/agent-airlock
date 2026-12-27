@@ -65,9 +65,9 @@ import posixpath
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urlsplit
 
 from .._log import structlog
+from .._url_host import scheme_of
 from ..core import PATH_PARAM_NAMES, URL_PARAM_NAMES
 from ..exceptions import AirlockError
 from ..filesystem import PathValidationError
@@ -816,7 +816,7 @@ class ManagedAgentToolGate:
             if not isinstance(url, str):
                 return _gate_refusal("web_fetch", "the url is not a string")
             hostname, reason = "unknown", ""
-            if urlsplit(url).scheme.lower() not in ("http", "https"):
+            if scheme_of(url) not in ("http", "https"):
                 reason = "scheme_not_allowed"
             else:
                 try:

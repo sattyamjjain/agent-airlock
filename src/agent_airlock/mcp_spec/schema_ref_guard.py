@@ -57,6 +57,7 @@ from urllib.parse import urlsplit
 
 from .._log import structlog
 from ..exceptions import AirlockError
+from ..network import _printable
 from ..scan.schema import is_local_ref
 from ..ssrf_egress_guard import SSRFEgressDecision, SSRFEgressGuard
 
@@ -183,8 +184,10 @@ class SchemaRefGuard:
                 detail=f"local within-document pointer {ref!r}",
             )
 
-        parts = urlsplit(ref)
-        scheme = parts.scheme.lower()
+        try:
+            scheme = urlsplit(ref).scheme.lower()
+        except ValueError:  # an unclosed bracket: until 1.4.0 it escaped the guard
+            return self._deny_uninspectable(None, "a reference is a URL that cannot be parsed")
         if scheme in ("http", "https"):
             ssrf = self._ssrf.check_url(ref)
             return self._deny(
@@ -255,7 +258,7 @@ class SchemaRefGuard:
         logger.warning(
             "schema_external_ref_blocked",
             verdict=verdict.value,
-            ref=ref,
+            ref=_printable(ref),
             ssrf_verdict=(ssrf.verdict.value if ssrf is not None else None),
             advisory=self._advisory,
         )

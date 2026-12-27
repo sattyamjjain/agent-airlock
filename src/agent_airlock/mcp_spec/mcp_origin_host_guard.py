@@ -73,6 +73,7 @@ from urllib.parse import urlsplit
 
 from .._log import structlog
 from ..exceptions import AirlockError
+from ..network import _printable
 
 logger = structlog.get_logger("agent-airlock.mcp_spec.mcp_origin_host_guard")
 
@@ -214,9 +215,12 @@ def _is_loopback_peer(peer: object) -> bool:
 
 
 def _origin_host(origin: str) -> str | None:
-    """Extract the host of an ``Origin`` (``scheme://host[:port]``)."""
-    parts = urlsplit(origin.strip())
-    return parts.hostname
+    """Extract the host of an ``Origin`` (``scheme://host[:port]``), or None when
+    ``urlsplit`` refuses it (an unclosed bracket): until 1.4.0 its ``ValueError`` escaped."""
+    try:
+        return urlsplit(origin.strip()).hostname
+    except ValueError:
+        return None
 
 
 def _normalize(value: str) -> str:
@@ -471,7 +475,9 @@ class McpOriginHostGuard:
         )
 
     def _deny_origin(self, origin: str, host: str | None) -> McpOriginHostDecision:
-        logger.warning("mcp_origin_rebinding_blocked", origin=origin, advisory=self._advisory)
+        logger.warning(
+            "mcp_origin_rebinding_blocked", origin=_printable(origin), advisory=self._advisory
+        )
         return McpOriginHostDecision(
             allowed=False,
             verdict=McpOriginHostVerdict.DENY_FORBIDDEN_ORIGIN,

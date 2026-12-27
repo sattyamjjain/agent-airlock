@@ -46,6 +46,8 @@ Install commands and package specs are [package install checks](package-install-
 - A shared list has one home: metadata addresses in `safe_types._CANONICAL_METADATA_IPS`,
   metadata host names in `safe_types._METADATA_HOSTNAMES`, injected-directive and
   dangerous-shell text in `_risky_text.py`, http(s) host reading in `_url_host.http_host`.
+  `tests/test_one_url_host_reader_1_4_0.py` fails on a new `urlsplit` or `urlparse` elsewhere
+  until its function is listed there with the reason its reading is safe.
 
 ## Shell commands (`ShellCommandPolicy`, step 2.77)
 
