@@ -2,8 +2,9 @@
 
 Each may only return a path or refuse it with its documented error: the validator raises
 ``SafePathValidationError`` and ``validate_path`` ``PathValidationError``; anything else
-escaping is a crash. The rooted checks run against a small private tree (files, a deny-named
-file, a symlinked directory and a symlink out of the root) made once at start.
+escaping is a crash. So is a path a rooted check admits that the system resolves outside the
+root or to a deny-named file (``_references.py``). The tree is small and private, with
+symlinks inside it and out of it, made once at start.
 """
 
 from __future__ import annotations
@@ -15,43 +16,60 @@ import tempfile
 from pathlib import Path
 
 import atheris
+from _references import (
+    POLICY_DENY,
+    build_tree,
+    policy_path_disagreement,
+    validator_path_disagreement,
+)
 
 with atheris.instrument_imports():
     from agent_airlock.filesystem import FilesystemPolicy, PathValidationError, validate_path
     from agent_airlock.safe_types import SafePathValidationError, SafePathValidator
 
 
-def _tree() -> Path:
-    root = Path(os.path.realpath(tempfile.mkdtemp(prefix="airlock-fuzz-")))
-    outside = Path(os.path.realpath(tempfile.mkdtemp(prefix="airlock-fuzz-out-")))
-    for name in ("src/app.py", "data.txt", ".ssh/id_rsa", ".env", ".codex/hooks.json"):
-        (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_text("x")
-    (root / "linked_src").symlink_to(root / "src", target_is_directory=True)
-    (root / "escape").symlink_to(outside, target_is_directory=True)
-    return root
-
-
-_ROOT = _tree()
-_UNROOTED = SafePathValidator()
-_ROOTED = SafePathValidator(root_dir=_ROOT)
-_POLICIES = (
-    FilesystemPolicy(allowed_roots=[_ROOT], deny_patterns=[".ssh", ".env", "*.pem"]),
-    FilesystemPolicy(allowed_roots=[_ROOT], allow_symlinks=True, max_path_depth=200),
+_TREE = build_tree(
+    Path(tempfile.mkdtemp(prefix="airlock-fuzz-")),
+    Path(tempfile.mkdtemp(prefix="airlock-fuzz-out-")),
+    loops=False,
 )
+_ROOT = str(_TREE.root)
+_UNROOTED = SafePathValidator()
+_ROOTED = SafePathValidator(root_dir=_TREE.root)
+_POLICIES = tuple(
+    FilesystemPolicy(
+        allowed_roots=[_TREE.root],
+        allow_symlinks=links,
+        deny_patterns=POLICY_DENY,
+        max_path_depth=200,
+    )
+    for links in (False, True)
+)
+
+
+def _refused(check: str, given: str, finding: str | None) -> None:
+    if finding is not None:
+        raise AssertionError(f"{check} admitted {given!r}: {finding}")
 
 
 def TestOneInput(data: bytes) -> None:  # noqa: N802 - the name libFuzzer calls
     provider = atheris.FuzzedDataProvider(data)
     text = provider.ConsumeUnicode(len(data))
-    for validator in (_UNROOTED, _ROOTED):
-        with contextlib.suppress(SafePathValidationError):
-            validator(text)
+    given = os.path.join(_ROOT, text)
+    with contextlib.suppress(SafePathValidationError):
+        _UNROOTED(text)
+    with contextlib.suppress(SafePathValidationError):
+        admitted = _ROOTED(text)
+        _refused("SafePathValidator", given, validator_path_disagreement(_TREE, given, admitted))
     for policy in _POLICIES:
-        for path in (text, os.path.join(str(_ROOT), text)):
-            for must_exist in (False, True):
-                with contextlib.suppress(PathValidationError):
-                    validate_path(path, policy, must_exist=must_exist)
+        for must_exist in (False, True):
+            with contextlib.suppress(PathValidationError):
+                validate_path(text, policy, must_exist=must_exist)
+            with contextlib.suppress(PathValidationError):
+                admitted = validate_path(given, policy, must_exist=must_exist)
+                links = policy.allow_symlinks
+                finding = policy_path_disagreement(_TREE, given, admitted, links=links)
+                _refused("validate_path", given, finding)
 
 
 def main() -> None:
