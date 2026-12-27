@@ -133,7 +133,10 @@ def validate_streamable_http_request(
         )
 
     # 3. Token MUST NOT appear in the query string.
-    parsed = urlparse(url)
+    try:
+        parsed = urlparse(url)
+    except ValueError:  # an unclosed bracket: until 1.4.0 it escaped the documented error
+        raise MCPTransportError("the request URL cannot be parsed") from None
     if parsed.query:
         lowered = parsed.query.lower()
         if "access_token=" in lowered or "bearer=" in lowered:
