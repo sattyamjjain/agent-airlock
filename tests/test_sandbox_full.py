@@ -485,7 +485,10 @@ class TestExecuteInSandboxAsync:
 
         mock_result = SandboxResult(success=True, result=10)
 
-        with patch("agent_airlock.sandbox.execute_in_sandbox", return_value=mock_result):
+        with (
+            patch("agent_airlock.sandbox._execution_code", return_value="code"),
+            patch("agent_airlock.sandbox._run_in_pool", return_value=mock_result),
+        ):
             result = await execute_in_sandbox_async(func, (5,))
             assert result.success is True
             assert result.result == 10

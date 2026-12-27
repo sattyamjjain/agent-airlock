@@ -469,7 +469,15 @@ their scripts or options in the same way, and are read for them:
   option and `--macros` / `--rcfile` / `--load` (rpmquery, rpmspec, rpmbuild, rpmkeys and
   rpmsign too), and make's `$(shell ...)` in a command-line variable, `!=`, `-f -` and a
   `MAKEFLAGS` that carries `--eval` or a definition, and a variable make reads from the
-  command line or the environment that holds `$(`, `${` or shell syntax. `APT_CONFIG`,
+  command line or the environment that holds `$(`, `${` or shell syntax. Since 1.3.14 so is
+  input `find`, `xargs` or `parallel` puts at any word of make's, or in a variable the line
+  hands make, one that `cmake --build . --`, `mise exec` or another runner starts included:
+  `ls | xargs make` and `ls | xargs -I{} make -C {}` are refused, while
+  `parallel make ::: a b`, whose words the line shows, is not. So is Nix code since 1.3.14:
+  `-E` and `--expr` for `nix`, `nix-shell`, `nix-build`, `nix-instantiate`, `nix-env` and
+  `cached-nix-shell`, an expression a URL names (`nix-build https://...`, `-f https://...`),
+  and a `-p` operand other than an attribute path or `NAME.withPackages (ps: with ps; [ NAME
+  ])` and `(ps: [ ps.NAME ])`; a local expression file is not read. `APT_CONFIG`,
   `PSQLRC`, `PGSYSCONFDIR`, `MYSQL_HOME`, `LIBMYSQL_PLUGIN_DIR`, `LIBMYSQL_PLUGINS`,
   `MAKEFILES` and `RPM_CONFIGDIR` are refused in front of a command, as `TAR_OPTIONS` is,
   and so are `HOME=` and `XDG_CONFIG_HOME=` on a line that runs one of these tools, dpkg
@@ -597,7 +605,17 @@ What the policy cannot follow is refused, whatever the rules say:
 - since 1.2.1, `.` or `source` of stdin or another descriptor (`/dev/stdin`, `/dev/fd/N`,
   `/proc/*/fd/N`, however the path is spelled, after `--`, through a relative path or a
   value the line gives): it runs what that holds; and a `mapfile -C` callback is walked as
-  a line (since 1.3.4 whatever options come before `-C`). Since 1.3.4 a function the line
+  a line (since 1.3.4 whatever options come before `-C`). Since 1.3.14 a file the line writes
+  and then sources is read as commands, under every path that leads to it, and what it sets
+  is read in the commands after it. The line shows the text `echo` and `printf` write with
+  literal words, a `{ ...; }` group of those, and a heredoc `cat` writes whose delimiter is
+  quoted or whose body holds no `$`, backtick or backslash; a file written with other text
+  is refused. Since 1.3.14 a line that writes or downloads a file and then runs it as a program
+  (`curl -o f URL; chmod +x f; ./f`) is refused too, since the policy does not read what it
+  would run: write the file, check it, then run it in a separate step. A `cp`, `mv`, `ln` or
+  `install` counts when it copies such a file. What a compiler, a build tool, `tar` or `git
+  clone` makes does not (`gcc -o app a.c && ./app`), nor does a program run before the file is
+  written. Since 1.3.4 a function the line
   defines is followed under each name it gets (zsh's `function f g { ... }`), one named
   like a builtin (`function exec`) included;
 - since 1.3.4, text put into a table the shell runs from: zsh's `functions`, `aliases` and
@@ -976,12 +994,24 @@ at most 32 forms), an array with more than 32 literal assignments or 256 element
 element holding a `$`, an index of more than nine digits, which the shell reads in its own
 integer range, or more value forms than the line's length allows for, is refused as
 unanalyzable where a deny rule names its program, and asked about where only ask rules
-name it. Still not read: a `$X` inside another shell's double-quoted text (`bash -c "$X
--rf /tmp/x"`), a value that is itself another variable (`Y=$X; $Y`), a value set by
-`printf -v`, `set --`, `read` (`read X <<< -R`), `${X:=WORD}` in another command (`:
-${X:=-R}; chmod $X ...`) or a computed form (`${X#x}`), a value joined to a variable the
-line does not set (`X=-rf; rm $X$NOPE /tmp/x`), an element an array gets after its literal
-(`A[1]=-R`), and an assignment inside a compound command.
+name it.
+
+In such an argument, still not read: a value set by `printf -v`, `set --`, `read` (`read X
+<<< -R`) or `${X:=WORD}` in another command (`: ${X:=-R}; chmod $X ...`), a value joined
+to a variable the line does not set (`X=-R; chmod $X$NOPE /tmp/x`), and an element an
+array gets after its literal (`A[1]=-R`).
+
+For the command word, since 1.3.14 it also reads a `$X` inside another shell's
+double-quoted text (`bash -c "$X -rf /tmp/x"`), a value that is itself another variable
+(`Y=$X; $Y`), one `set --` or an array gives, and an assignment inside a compound command.
+A loop that joins text to a value's first word (`X=$X$c`) and a program word with more
+than 32 values are refused; flags added to a value (`C="$C -v"`) are not counted that way,
+and a value with its own default (`${PY:-python3}`) or with an end taken off (`${D%/}`)
+joins nothing. A heredoc's body is text to these readings unless something on the line may
+run it. An array's elements, the words of a `[[ ]]` test, a `case` pattern and the name
+after `command -v` are no program to them, unless the line runs the array. An array
+element `printf -v` sets (`printf -v 'a[0]' ls`) is read; still not read is a plain
+variable it sets (`printf -v X`).
 
 That reading also takes zsh's (it drops the backslash of an escape it does not know),
 stops at a NUL and wraps octal escapes past `\377` as both shells do, decodes a
@@ -1002,11 +1032,16 @@ contents take inside the destination (a tar renaming's own text aside), a link t
 there before the line ran,
 keys piped into a plain `vim`, a remote command `ssh` hands its server (a bare
 `{}` there included), a wrapper the policy does not know by name, the text `. FILE` or `source
-FILE` runs (judged as the command itself, unlike `sh FILE`), how nushell, elvish and xonsh
-name a program to run (`^rm`, `e:rm`, `![rm]`, read as POSIX words), a program named in
-another case on a case-insensitive file
-system (`RM` runs `rm` on macOS), and PowerShell (`pwsh -c`), whose text is not shell
-syntax. A shell named past one of the programs the policy knows to run their arguments
+FILE` runs when the line does not write that file (judged as the command itself, unlike `sh
+FILE`), how nushell, elvish and xonsh
+name a program to run (`^rm`, `e:rm`, `![rm]`, read as POSIX words), and PowerShell
+(`pwsh -c`), whose text is not shell syntax. Since 1.3.14 a deny or ask rule also meets
+a program named in another letter case (`RM`), by a path that leads to a system
+directory from where the line moves to (`cd /usr/bin && ./rm x`), or by zsh's `=rm`, and
+a line handed to a child shell or to another program that runs one is read with the
+values and arguments it is given (`sh -c '$1 x' _ rm`). A variable the child itself sets
+first keeps the child's value.
+A shell named past one of the programs the policy knows to run their arguments
 (`pkexec`, `ssh`, `strace`, `docker`, `caffeinate`, `arch` and others) on a line with a pipe
 or input redirection is refused: it reads the pipe. A program not on that list is not
 followed, and a shell's name that is only another program's argument behind one of them

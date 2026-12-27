@@ -708,6 +708,40 @@ def handle_effect_status_unknown(
     )
 
 
+def handle_effect_result_withheld(func_name: str, *, arguments: Sequence[str]) -> AirlockResponse:
+    """Create a response for a repeat of a call that ran, whose stored result is not returned
+    because nothing shows it belongs to this call.
+
+    Args:
+        func_name: Name of the tool.
+        arguments: The arguments holding an object whose value cannot be read, or an attribute
+            the call's key does not count; empty when the record is one an earlier release
+            wrote without reading every argument's value.
+
+    Returns:
+        AirlockResponse that says the call already ran, naming no argument's value.
+    """
+    if arguments:
+        named = ", ".join(map(repr, arguments))
+        why = f"argument {named} holds an object or an attribute that its record does not tell"
+        hint = (
+            f"The tool's author can take {named} from the call's context or a closure instead "
+            "of an argument, and repeated calls then get the stored result"
+        )
+    else:
+        why = "its record was written by an earlier release that did not read every value"
+        hint = "Only records written before the upgrade are withheld for this reason"
+    return AirlockResponse.blocked_response(
+        reason=BlockReason.POLICY_VIOLATION,
+        error=(
+            f"AIRLOCK_BLOCK: '{func_name}' already ran under this tool_call_id, and its stored "
+            f"result is not returned: {why}, so nothing shows that this is the same call"
+        ),
+        fix_hints=["Do not repeat this call: it already ran and took effect", hint],
+        metadata={"function": func_name, "effect_status": "committed", "policy": "EffectGuard"},
+    )
+
+
 def handle_argument_secret(
     func_name: str,
     *,
@@ -911,6 +945,24 @@ def handle_lease_scope_denied(
     )
 
 
+def _argument_hints(cause: str, arguments: Sequence[str]) -> list[str]:
+    """The hints of an escalated call refused over its arguments, not an approver's answer."""
+    if cause == "changed":
+        return [
+            "The arguments were changed after they were approved, so the call was not run",
+            "Call again with the arguments it should run with; they are approved anew",
+        ]
+    if not arguments:
+        return ["Send arguments that nest less deeply and do not contain themselves"]
+    named = ", ".join(map(repr, arguments))
+    return [
+        f"The tool's author can take {named} from the call's context or a closure instead of "
+        "an argument, or accept plain values (text, numbers, lists) and build it in the tool",
+        "If the argument is a dataclass that takes undeclared keys, declare them as its fields",
+        "Do not retry the same call; no approver was asked, and none could approve it",
+    ]
+
+
 def handle_escalation(
     func_name: str,
     *,
@@ -919,6 +971,8 @@ def handle_escalation(
     outcome: Literal["no_approver", "denied", "timeout", "indeterminate"],
     detail: str = "",
     approver: str | None = None,
+    cause: Literal["approver", "arguments", "changed"] = "approver",
+    arguments: Sequence[str] = (),
 ) -> AirlockResponse:
     """Create a response for a call that escalated and did not come back approved.
 
@@ -929,13 +983,18 @@ def handle_escalation(
         outcome: Why the call is blocked. ``"no_approver"`` means the policy escalated
             with nothing registered to escalate to — a **configuration** failure, and the
             reason this helper exists as its own block reason rather than reusing
-            ``POLICY_VIOLATION``. ``"indeterminate"`` means the approver's answer could not
-            be read as an approval (``POLICY_INDETERMINATE``).
+            ``POLICY_VIOLATION``. ``"indeterminate"`` means nothing that can be read as an
+            approval of this call exists (``POLICY_INDETERMINATE``); ``cause`` says why.
         detail: Free-form detail from the approver, when there was one.
         approver: Identifier of the human/system that decided, when known.
+        cause: Under ``"indeterminate"``, what the hints are about: the approver's answer,
+            arguments no approval can be bound to, or arguments that changed after they
+            were approved.
+        arguments: Under ``cause="arguments"``, the ones holding an object whose value
+            cannot be read; empty when the arguments nest too deep or contain themselves.
 
     Returns:
-        AirlockResponse explaining the escalation outcome.
+        AirlockResponse explaining the escalation outcome, naming no argument's value.
     """
     block_reason = {
         "no_approver": BlockReason.ESCALATION_REQUIRED,
@@ -963,6 +1022,9 @@ def handle_escalation(
             "A human reviewed this call and declined it",
             "Do not retry the same call; ask the operator why it was declined",
         ]
+    elif outcome == "indeterminate" and cause != "approver":
+        error = f"AIRLOCK_BLOCK: '{func_name}' requires approval ({reason}). {detail}"
+        fix_hints = _argument_hints(cause, arguments)
     elif outcome == "indeterminate":
         error = (
             f"AIRLOCK_BLOCK: the approval for '{func_name}' could not be read ({reason}). {detail}"

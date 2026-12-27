@@ -36,7 +36,8 @@ from typing import Any
 
 from .._arg_walk import bind_arguments, injected_params, signature_of, without_injected
 from .._log import structlog
-from ..approvals import args_digest
+from ..approvals import binding_digest, shown_state
+from ..audit import AuditLogger
 from ..policy import PolicyEscalation, PolicyViolation, SecurityPolicy
 
 logger = structlog.get_logger("agent-airlock.integrations.pydantic_ai_approvals")
@@ -78,13 +79,21 @@ def escalation_for(
     return None
 
 
-def approval_required(escalation: PolicyEscalation) -> Exception:
-    """pydantic-ai's ``ApprovalRequired``, with the Airlock rule and reason as its metadata."""
+def approval_required(escalation: PolicyEscalation, arguments: Mapping[str, Any]) -> Exception:
+    """pydantic-ai's ``ApprovalRequired``, with the Airlock rule and reason as its metadata,
+    and as ``state`` what the built arguments hold beside the call's JSON (1.3.14: an
+    attribute a dataclass's ``__post_init__`` sets).
+
+    The state is shown for information. pydantic-ai resumes a deferred call from its JSON and
+    builds the arguments again, so the state may then differ (a price looked up meanwhile):
+    the approval is recorded for, and binds to, the arguments of the resumed call."""
     from pydantic_ai.exceptions import ApprovalRequired
 
-    error: Exception = ApprovalRequired(
-        metadata={"airlock": {"rule": escalation.rule, "reason": escalation.reason}}
-    )
+    metadata: dict[str, Any] = {"rule": escalation.rule, "reason": escalation.reason}
+    state = AuditLogger._redact_args(shown_state(arguments))
+    if state:
+        metadata["state"] = state
+    error: Exception = ApprovalRequired(metadata={"airlock": metadata})
     return error
 
 
@@ -125,13 +134,19 @@ class Deferral:
         """Defer an escalated call nobody approved yet; record the approval of one resumed.
 
         A call with no run context (a tool pydantic-ai called outside a run toolset the
-        adapter wraps) is left to step 2, which asks the policy's approver or refuses.
+        adapter wraps) is left to step 2, which asks the policy's approver or refuses. So is
+        one whose arguments no approval can bind to (1.3.14), which step 2 refuses, rather
+        than ask a person about a call their yes could not admit.
 
         Raises:
             ApprovalRequired: The call escalates and pydantic-ai has not approved it.
         """
         escalation = escalation_for(policy, name, arguments)
         if escalation is None or ctx is None:
+            return
+        try:
+            digest = binding_digest(arguments)
+        except ValueError:
             return
         call_id = getattr(ctx, "tool_call_id", None)
         if not getattr(ctx, "tool_call_approved", False):
@@ -141,15 +156,15 @@ class Deferral:
                 rule=escalation.rule,
                 tool_call_id=call_id,
             )
-            raise approval_required(escalation)
-        self._record(name, policy, call_id, arguments, escalation)
+            raise approval_required(escalation, arguments)
+        self._record(name, policy, call_id, digest, escalation)
 
     def _record(
         self,
         name: str,
         policy: SecurityPolicy,
         call_id: Any,
-        arguments: Mapping[str, Any],
+        digest: str,
         escalation: PolicyEscalation,
     ) -> None:
         ledger = policy.approval_ledger
@@ -161,10 +176,6 @@ class Deferral:
                 reason="no approval ledger" if ledger is None else "replayed or unnamed call",
             )
             return
-        try:
-            digest = args_digest(arguments)
-        except ValueError:
-            return  # arguments that cannot be read: step 2 refuses the call
         ledger.grant(name, digest, expires_at=time.time() + self.grant_ttl_seconds)
         logger.info(
             "pydantic_ai_approval_recorded", tool=name, tool_call_id=call_id, rule=escalation.rule

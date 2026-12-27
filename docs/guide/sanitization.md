@@ -366,7 +366,10 @@ cursor loses `fetchall()` and a `csv.reader` its `line_num` (return `cursor.fetc
 hand back a list). An Airlock
 refusal raised while one of these runs (a `NetworkBlockedError`, say) is written to the
 audit log as a block before the consumer gets the exception; the call's own record, written
-when it returned, counts none of the values. What `StreamingAirlock` adds is a cap on the
+when it returned, counts none of the values. Since 1.3.14 a generator, async generator or
+coroutine that is the tool's own body raises `agent_airlock.ArgumentsChangedError` when it is
+first read, before any of it runs, if the arguments changed since the call returned and a value
+gate, an approval or a [decision log](decision-record.md) had read them; `function` on it names the tool, and the audit log has the block. What `StreamingAirlock` adds is a cap on the
 whole stream: `max_output_chars` counted across chunks, ending the stream once it is
 reached. Wrap the generator for that:
 

@@ -42,7 +42,6 @@ LlamaIndex is imported when the adapter is built, so this module imports without
 
 from __future__ import annotations
 
-import asyncio
 import functools
 import inspect
 import threading
@@ -53,6 +52,7 @@ from typing import Any
 from .._log import structlog
 from ..config import AirlockConfig
 from ..doors.engine import PolicySource
+from ..doors.schema import Verdict
 from ..exceptions import AirlockError
 from ._engine_hooks import ToolCallGate, message, tool_objects
 
@@ -245,6 +245,25 @@ class AirlockLlamaIndexTools:
         verdict = self._gate.check(
             name, schema, arguments, tags_from=tool_objects(tool, "_real_fn", "fn")
         )
+        return self._admitted(name, verdict, arguments)
+
+    async def _adecide(
+        self,
+        name: str,
+        schema: Mapping[str, Any] | None,
+        arguments: Mapping[str, Any],
+        tool: Any = None,
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """:meth:`_decide`, with the check in a worker thread."""
+        verdict = await self._gate.acheck(
+            name, schema, lambda: arguments, tags_from=tool_objects(tool, "_real_fn", "fn")
+        )
+        return self._admitted(name, verdict, arguments)
+
+    @staticmethod
+    def _admitted(
+        name: str, verdict: Verdict, arguments: Mapping[str, Any]
+    ) -> tuple[dict[str, Any] | None, str | None]:
         if verdict.decision != "allow":
             # No deferral is configured, so "ask" cannot come back; refused all the same.
             logger.info("llamaindex_call_refused", tool=name, decision=verdict.decision)
@@ -394,9 +413,7 @@ class _GuardedTool:
         name, schema, arguments, positional, refusal = self._airlock_prepare(args, kwargs)
         if refusal is not None:
             return None, refusal, arguments
-        admitted, refusal = await asyncio.to_thread(
-            owner._decide, name, schema, arguments, self._airlock_inner
-        )
+        admitted, refusal = await owner._adecide(name, schema, arguments, self._airlock_inner)
         if admitted is None:
             return None, refusal, arguments
         inner = _sdk()[4](self._airlock_inner)
@@ -488,9 +505,7 @@ class _GuardedFunctionTool(_GuardedTool):
         host, refusal = self._airlock_split(arguments)
         if refusal is not None:
             return None, refusal, arguments
-        admitted, refusal = await asyncio.to_thread(
-            owner._decide, name, schema, arguments, self._airlock_inner
-        )
+        admitted, refusal = await owner._adecide(name, schema, arguments, self._airlock_inner)
         if admitted is None:
             return None, refusal, arguments
         output = await self._airlock_inner.acall(**admitted, **host)

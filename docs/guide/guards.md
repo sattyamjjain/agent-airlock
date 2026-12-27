@@ -109,6 +109,25 @@ where it plugs in instead: `ToolOutputTrustGuard` goes to
 `AirlockConfig(output_trust_guard=...)`, `SequenceGuard` to
 `SecurityPolicy(sequence_guard=...)`, and so on.
 
+### A new tool under `SequenceGuard(mode="baseline")`
+
+A baseline flags a step (this tool after that one) seen in fewer than
+`low_probability_threshold` of the calls that followed that tool, once
+`min_baseline_samples` of them were seen. Since 1.3.14 it does not learn a step it refused, so
+under `action="block"` a tool you add later stays refused after such a tool, however often the
+agent calls it and after a restart too. Teach the baseline in one of these ways:
+
+- Run the same `baseline_path` with `action="warn"`, or the policy with
+  `enforcement="shadow"`, until the step is common enough. Both let the call run and learn it.
+- Stop the process and edit the JSON file, `{session key: {previous tool: {tool: count}}}`
+  (the previous tool of a first call is `__none__`). Add a count for the new tool, or delete
+  the previous tool's row, which lets every tool follow it until the samples are in again.
+- Start with a new `baseline_path`: the same, for every row.
+
+`reset()` is none of them: it forgets each session's last step, not the baseline. A running
+guard keeps the file in memory, so an edit counts from the next start. To name the permitted
+steps yourself, use `mode="declared"`.
+
 ## Presets
 
 Nineteen presets return a `PresetBundle` whose `attach(policy)` binds their guards for you;

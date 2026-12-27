@@ -29,7 +29,15 @@ A per-session, in-process transition observer with two complementary modes:
   it computes ``P(curr | prev) = count(prev→curr) / Σ count(prev→*)`` for
   the observed transition and, once the sample has at least
   ``min_baseline_samples`` outbound observations from ``prev``, flags
-  transitions with ``P < low_probability_threshold``.
+  transitions with ``P < low_probability_threshold``. Under ``action="block"`` a
+  flagged transition is refused and not learned (1.3.14), so a tool added after
+  the samples are in stays refused however often it is called, a restart
+  included, until the operator teaches the baseline. Run the same
+  ``baseline_path`` under ``action="warn"``, or the policy in shadow mode, until
+  the transition reaches the threshold; or stop the process and, in the file,
+  add the tool's count under the session key and previous tool, or delete that
+  previous tool's row to sample it anew. :meth:`SequenceGuard.reset` drops the
+  traces alone, and a running guard does not read the file again.
 
 What this module is NOT
 -----------------------
@@ -74,7 +82,9 @@ import os
 import tempfile
 import threading
 from collections import OrderedDict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -97,6 +107,20 @@ PREV_NONE_SENTINEL = "__none__"
 """Baseline-JSON key used for the synthetic ``prev`` of a session's first
 call. Without it, the first-call distribution cannot be learned.
 """
+
+#: Set by ``@Airlock`` around a call whose policy is in shadow mode: a violation is raised
+#: there and only recorded, and the call goes on, so it is a step of the session (1.3.14).
+_REFUSAL_IS_SHADOWED: ContextVar[bool] = ContextVar("airlock_sequence_shadowed", default=False)
+
+
+@contextmanager
+def _refusals_shadowed(shadowed: bool) -> Iterator[None]:
+    """Judge a call whose violation the policy's shadow mode only records."""
+    token = _REFUSAL_IS_SHADOWED.set(shadowed)
+    try:
+        yield
+    finally:
+        _REFUSAL_IS_SHADOWED.reset(token)
 
 
 # ---------------------------------------------------------------------------
@@ -293,7 +317,13 @@ class SequenceGuard:
         kwargs: Mapping[str, Any],
         keep: bool = True,
     ) -> SequenceViolation | None:
-        """Append the call to its session trace and flag if it violates.
+        """Judge the call against its session trace, and append it when it is admitted.
+
+        A call this guard refuses is no step of the session: it is appended to no trace and
+        taught to no baseline (1.3.14), so the next call is judged from the last step that
+        was admitted. One the guard admits (a clean
+        transition, one flagged under ``action="warn"``, or one a shadow-mode policy lets
+        through) is recorded even if a later gate refuses it.
 
         Args:
             session_key: Identifier for this session — typically
@@ -329,24 +359,37 @@ class SequenceGuard:
                         session_key=session_key, previous=None, tool_name=tool_name
                     )
                 return self._check_baseline(
-                    session_key=session_key, previous=None, tool_name=tool_name, record=False
+                    session_key=session_key, previous=None, tool_name=tool_name
                 )
-            trace = self._trace_for(session_key)
-            previous = trace.last_tool
-            trace.history.append((tool_name, shape))
-            trace.last_tool = tool_name
+            # A refused first call makes no trace, so it evicts no other session's.
+            held = self._trace_for(session_key) if session_key in self._traces else None
+            previous = held.last_tool if held is not None else None
+            judge = self._check_declared if self.mode == "declared" else self._check_baseline
+            # Judged first, under the lock that records it: after a refusal the next call is
+            # still judged from the last step the guard admitted (1.3.14).
+            try:
+                flagged = judge(session_key=session_key, previous=previous, tool_name=tool_name)
+            except SequenceViolation:
+                if _REFUSAL_IS_SHADOWED.get():
+                    self._record_step(session_key, previous, tool_name, shape)
+                raise
+            self._record_step(session_key, previous, tool_name, shape)
+            return flagged
 
-            if self.mode == "declared":
-                return self._check_declared(
-                    session_key=session_key,
-                    previous=previous,
-                    tool_name=tool_name,
-                )
-            return self._check_baseline(
-                session_key=session_key,
-                previous=previous,
-                tool_name=tool_name,
-            )
+    def _record_step(
+        self, session_key: str, previous: str | None, tool_name: str, shape: str
+    ) -> None:
+        """Make the call the session's last step, and teach it to the baseline in
+        ``"baseline"`` mode. Held under the lock that judged it."""
+        if self.mode == "baseline":
+            baseline = self._load_baseline()
+            prev_key = previous if previous is not None else PREV_NONE_SENTINEL
+            row = baseline.setdefault(session_key, {}).setdefault(prev_key, {})
+            row[tool_name] = row.get(tool_name, 0) + 1
+            self._persist_baseline(baseline)
+        trace = self._trace_for(session_key)
+        trace.history.append((tool_name, shape))
+        trace.last_tool = tool_name
 
     def reset(self, session_key: str | None = None) -> None:
         """Drop in-memory trace(s).
@@ -435,48 +478,37 @@ class SequenceGuard:
         return None
 
     def _check_baseline(
-        self, *, session_key: str, previous: str | None, tool_name: str, record: bool = True
+        self, *, session_key: str, previous: str | None, tool_name: str
     ) -> SequenceViolation | None:
-        """Judge ``previous -> tool_name`` against the baseline under ``session_key``, and
-        (unless ``record`` is False, 1.3.11) record it there first."""
-        baseline = self._load_baseline()
+        """Judge ``previous -> tool_name`` against the baseline under ``session_key``. The
+        baseline learns it in :meth:`_record_step`, once it is admitted: repeating a refused
+        transition does not teach the baseline to allow it (1.3.14)."""
         prev_key = previous if previous is not None else PREV_NONE_SENTINEL
-        if record:
-            outbound = baseline.setdefault(session_key, {}).setdefault(prev_key, {})
-        else:
-            outbound = baseline.get(session_key, {}).get(prev_key, {})
-        total_before = sum(outbound.values())
-        count_curr_before = outbound.get(tool_name, 0)
+        outbound = self._load_baseline().get(session_key, {}).get(prev_key, {})
+        total = sum(outbound.values())
 
-        if record:
-            # Record the transition BEFORE evaluating — so a re-run with the
-            # same ``baseline_path`` continues from a consistent state.
-            outbound[tool_name] = count_curr_before + 1
-            self._persist_baseline(baseline)
-
-        if total_before < self.min_baseline_samples:
-            # Cold-start: do not flag until enough outbound samples exist.
+        # Cold-start: do not flag until enough outbound samples exist.
+        if total < self.min_baseline_samples:
             return None
-
-        observed_p = count_curr_before / total_before
-        if observed_p < self.low_probability_threshold:
-            return self._raise_or_warn(
-                SequenceViolation(
-                    message=(
-                        f"sequence_guard: low-probability transition "
-                        f"{previous!r} -> {tool_name!r} "
-                        f"(observed P={observed_p:.4f}, threshold="
-                        f"{self.low_probability_threshold:.4f}, "
-                        f"samples_from_prev={total_before})"
-                    ),
-                    mode="baseline",
-                    from_tool=previous,
-                    to_tool=tool_name,
-                    session_key=session_key,
-                    observed_probability=observed_p,
+        observed_p = outbound.get(tool_name, 0) / total
+        if observed_p >= self.low_probability_threshold:
+            return None
+        return self._raise_or_warn(
+            SequenceViolation(
+                message=(
+                    f"sequence_guard: low-probability transition "
+                    f"{previous!r} -> {tool_name!r} "
+                    f"(observed P={observed_p:.4f}, threshold="
+                    f"{self.low_probability_threshold:.4f}, "
+                    f"samples_from_prev={total})"
                 ),
-            )
-        return None
+                mode="baseline",
+                from_tool=previous,
+                to_tool=tool_name,
+                session_key=session_key,
+                observed_probability=observed_p,
+            ),
+        )
 
     def _load_baseline(self) -> dict[str, dict[str, dict[str, int]]]:
         """Load (or lazily initialise) the baseline JSON cache.

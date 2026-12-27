@@ -207,6 +207,7 @@ ROOT: Final[dict[str, Row]] = {
     # agent_airlock.core
     "Airlock": Row("core", "stable", "0.1.0"),
     "airlock": Row("core", "stable", "0.1.0"),
+    "ArgumentsChangedError": Row("core", "stable", "1.3.14"),
     "OutputUnreadableError": Row("core", "stable", "0.10.28"),
     "SandboxExecutionError": Row("core", "stable", "0.1.0"),
     "SandboxUnavailableError": Row("core", "stable", "0.1.2"),

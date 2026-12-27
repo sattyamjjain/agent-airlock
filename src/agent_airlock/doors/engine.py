@@ -74,6 +74,7 @@ from ..core import (
     join_run,
     refusal_halt_reason,
 )
+from ..effect_guard import IN_PROCESS_SCOPE, RUNS_AS_ATTR, check_result
 from ..exceptions import AirlockError
 from ..oversight import OversightRequest, OversightResponse, OversightVerdict
 from ..policy import PolicyMutationError, SecurityPolicy
@@ -99,9 +100,6 @@ logger = structlog.get_logger("agent-airlock.doors.engine")
 #: used first out: a client sending many schemas cannot grow it without bound.
 MAX_CACHED_CONTRACTS = 512
 
-#: What the proxy's body returns: it never runs the tool.
-NOT_RUN = "airlock door: checked, not run"
-
 #: How many (settings, policy digest) pairs one engine remembers having logged, for a
 #: refusal of what every door refuses and, apart, for a warning about what a door does not
 #: apply; oldest first out: a resolver with endless answers cannot grow either without
@@ -115,6 +113,9 @@ _ASKED: ContextVar[list[OversightRequest] | None] = ContextVar("airlock_door_ask
 #: The digest of each policy the proxy's ``@Airlock`` was handed for a call, as it stood
 #: when it was handed over (:meth:`DecisionEngine._resolve`): the first is the verdict's.
 _POLICY_USED: ContextVar[list[str] | None] = ContextVar("airlock_door_policy", default=None)
+#: Where a check puts the ticket of an untrusted source it admitted, for a caller that may yet
+#: refuse the call and take its taint back (``ToolCallGate.acheck``, 1.3.14).
+ADMITTED_SOURCE: ContextVar[list[Any] | None] = ContextVar("airlock_door_source", default=None)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -970,14 +971,24 @@ class DecisionEngine:
         schema's roles and the tool's own declarations (``tags``; a role there wins over
         the schema's, except that a ``path_segment`` role in either stands)."""
 
+        result = check_result(tags.get(RUNS_AS_ATTR, ()))  # it never runs the tool
+
         def body(**kwargs: Any) -> str:
             captured = _CAPTURED.get()
             if captured is not None:
                 call = get_current_context()
                 shadow = list(call._shadow_refusals) if call is not None else []
                 effect = call._effect if call is not None else None
-                captured.append({"arguments": dict(kwargs), "shadow": shadow, "effect": effect})
-            return NOT_RUN
+                source = call._flow_ticket if call is not None else None
+                captured.append(
+                    {
+                        "arguments": dict(kwargs),
+                        "shadow": shadow,
+                        "effect": effect,
+                        "source": source,
+                    }
+                )
+            return result
 
         proxy: Any = body
         proxy.__name__ = contract.name
@@ -1209,6 +1220,8 @@ class DecisionEngine:
         self._refresh_config(answer)
         unapplied = self._unapplied_refusal(answer, request_id, input_digest)
         if unapplied is not None:
+            # Halts nothing: every call is refused while the policy stands, and the session
+            # goes on once the operator has fixed it.
             self.audit_refusal(request.tool.name, unapplied, principal=recorded)
             return unapplied
         # A refusal below, made outside the proxy, halts the call's run as one the proxy
@@ -1555,12 +1568,15 @@ class DecisionEngine:
         call_id = call.metadata.get("tool_call_id")
         call_id = call_id if isinstance(call_id, str) and call_id else None
         session = request.context.session_id
+        call._door_policy = answer.policy  # for a refusal before step 2 resolves it
         if call_id is not None:
             # The effect guard's terms for a door's call (core._admit_effect): its record is
-            # kept under its principal, and a replay is refused, named a replay only when
-            # this engine admitted that call in this session.
-            if self._runs.guard_keys:
-                call._effect_scope = effect_scope(_keyed(call))
+            # kept under its principal (an in-process gate's under one scope for them all,
+            # so it is never taken for the host tool's own), and a replay is refused, named
+            # a replay only when this engine admitted that call in this session.
+            call._effect_scope = (
+                effect_scope(_keyed(call)) if self._runs.guard_keys else IN_PROCESS_SCOPE
+            )
             admitted = self._runs.admitted(_keyed(call), session, call_id)
             call._replay_refusal = _replay_refusal(request.tool.name, admitted=admitted)
         tokens = (
@@ -1569,13 +1585,21 @@ class DecisionEngine:
             _REFUSAL_OBSERVER.set(refusals),
             _POLICY_USED.set(used),
             _RESOLVED.set(answer),
+            ADMITTED_SOURCE.set(None),  # a check the approver makes is not this one
         )
         try:
             with call:
                 wrapped(**request.arguments)
         finally:
             for var, token in zip(
-                (_CAPTURED, _ASKED, _REFUSAL_OBSERVER, _POLICY_USED, _RESOLVED),
+                (
+                    _CAPTURED,
+                    _ASKED,
+                    _REFUSAL_OBSERVER,
+                    _POLICY_USED,
+                    _RESOLVED,
+                    ADMITTED_SOURCE,
+                ),
                 tokens,
                 strict=True,
             ):
@@ -1589,6 +1613,9 @@ class DecisionEngine:
         except BaseException:
             _give_back(effect)
             raise
+        sources = ADMITTED_SOURCE.get()
+        if sources is not None and verdict.decision == "allow":
+            sources.extend(taken["source"] for taken in captured if taken["source"] is not None)
         kept = verdict.decision == "allow" or (verdict.decision == "ask" and resumed)
         if kept and effect is not None and call_id is not None:
             # Allowed, or asked again on a resume, after which the person's approval runs
