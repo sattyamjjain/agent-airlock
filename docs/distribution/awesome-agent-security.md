@@ -14,7 +14,7 @@ already on four of them; read 2026-12-08:
 
 The corrected lines, titles and pull request bodies for each are in
 [`submissions.md`](submissions.md). Refresh any test count to the README TEST-BADGE value at
-submission time (v1.3.13 = 33,762).
+submission time (v1.3.14 = 33,762).
 
 ## Entry for a new list (free-form bullet)
 
