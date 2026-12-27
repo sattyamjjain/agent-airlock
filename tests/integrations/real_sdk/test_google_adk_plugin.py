@@ -35,9 +35,11 @@ from google.adk.cli.agent_test_runner import MockModel
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.genai import types
+from pydantic import TypeAdapter
+from pydantic.errors import PydanticSchemaGenerationError
 
 import agent_airlock.core as core
-from agent_airlock import AirlockConfig, SecurityPolicy
+from agent_airlock import Airlock, AirlockConfig, SecurityPolicy
 from agent_airlock.amplification import AmplificationBudget
 from agent_airlock.capabilities import Capability, CapabilityPolicy, requires
 from agent_airlock.context import get_current_context
@@ -45,6 +47,11 @@ from agent_airlock.integrations.google_adk import GoogleADKAdapter
 from agent_airlock.integrations.google_adk_plugin import (
     RUN_KEY_PREFIX,
     AirlockAdkPlugin,
+)
+from agent_airlock.oversight import (
+    OversightRequest,
+    OversightResponse,
+    OversightVerdict,
 )
 from agent_airlock.unknown_args import UnknownArgsMode
 
@@ -214,3 +221,52 @@ class TestDeclarations:
             GoogleADKAdapter().wrap_agent(agent, policy=policy)
         result = agent.tools[0].func(command="ls", tool_context=None)
         assert result["block_reason"] == "capability_denied" and ran == []
+
+
+class TestTheToolContext:
+    """``@Airlock`` on a tool that takes ``tool_context`` (1.3.14): ADK makes the context for
+    each call, so an approval binds to the arguments beside it."""
+
+    @staticmethod
+    def _run(tool: Any, arguments: dict[str, Any]) -> list[OversightRequest]:
+        asked: list[OversightRequest] = []
+
+        def approver(request: OversightRequest) -> OversightResponse:
+            asked.append(request)
+            return OversightResponse(request.request_id, OversightVerdict.GRANT)
+
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"pay": "moves money"}, approver=approver
+        )
+        agent = LlmAgent(
+            name="assistant",
+            model=_script([[("pay", arguments)]]),
+            tools=[Airlock(policy=policy)(tool)],
+        )
+        asyncio.run(_invoke(agent, None, 1))
+        return asked
+
+    @pytest.mark.parametrize("annotated", [True, False])
+    def test_an_approver_is_asked_and_the_call_runs(self, annotated: bool) -> None:
+        from google.adk.tools.tool_context import ToolContext
+
+        got: list[Any] = []
+
+        def pay(amount: int, tool_context: Any) -> str:
+            """Pay."""
+            got.append(tool_context)
+            return "paid"
+
+        if not annotated:
+            del pay.__annotations__["tool_context"]
+        # What the model writes under the name is replaced by ADK's own object.
+        asked = self._run(pay, {"amount": 1, "tool_context": {"state": {}}})
+        assert len(asked) == 1 and len(got) == 1 and isinstance(got[0], ToolContext)
+        assert asked[0].args_digest is not None
+
+    def test_json_never_becomes_one(self) -> None:
+        from google.adk.tools.tool_context import ToolContext
+
+        assert type(TypeAdapter(Any).validate_json('{"invocation_context": {}}')) is dict
+        with pytest.raises(PydanticSchemaGenerationError):
+            TypeAdapter(ToolContext)

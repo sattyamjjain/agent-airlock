@@ -48,7 +48,14 @@ class RunGuard:
     Attributes:
         halt_on: Block reasons (:class:`BlockReason` members or their values) whose refusal
             halts the run.
-        irreversible_tools: Tool-name globs: any refusal of a matching call halts the run.
+        irreversible_tools: Tool-name globs: a gate's refusal of a matching call halts the
+            run, whatever its reason. Arguments refused as the tool is about to run (step 7,
+            strict validation) halt it only when ``halt_on`` names ``validation_error``:
+            the model may correct them. A refusal of the arguments that a door or a
+            framework adapter makes itself, before the tool, halts the run without being
+            listed: for the tool's schema, its ``x-airlock`` limits, a pin, an argument that
+            reads two ways or that the door fills in, or arguments that would not run as
+            checked (``docs/guide/run-guard.md`` lists them).
         detect_loops: Refuse, then halt on, calls that repeat as described below.
         loop_repeats: How many times in a row a block of calls must repeat to count as a
             loop (at least 2).

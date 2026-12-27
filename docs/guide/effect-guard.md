@@ -61,9 +61,24 @@ A call whose `tool_call_id` the guard has seen:
 | Earlier attempt | The replay |
 | --- | --- |
 | `committed` | returns the stored value without running, audited with `effect: "replayed"` |
+| `committed`, an argument holds an object whose value cannot be read, or an attribute the key does not count | refused, saying the call already ran: nothing shows the stored value is this call's |
 | `pending` or `unknown`, tool not reversible | refused as `effect_status_unknown`: do not retry, ask the backend about the idempotency key |
 | `pending` or `unknown`, tool `@reversibility("reversible")` | runs again |
 | any, with other arguments or another tool | refused as a policy violation |
+
+A framework adapter that checks a call before the framework runs it (Strands, Microsoft
+Agent Framework, Semantic Kernel, Haystack) keeps its own record of the check, apart from
+the tool's. An `@Airlock` tool on the same policy runs once after it, under the function
+name the adapter's check saw; another tool under that `tool_call_id` is refused. The
+arguments are not compared with the checked ones, since a framework fills in defaults and
+builds types between the two: the tool's own policy judges the arguments it gets. A plain
+function that calls an `@Airlock` tool of another name hides that name from the check:
+decorate it with `functools.wraps`, or register the tool itself. A second check by an
+adapter under the same `tool_call_id` is refused, and so is a later one by a door
+(`airlock serve`, a hook) sharing the store. A door can come first: an adapter still admits
+a call that a door admitted. A check runs no tool, so what it recorded is never returned as
+a tool's result, and a `tool_call_id` spelled like the key of a check's record
+(`gate:in-process:...`) is refused.
 
 Every gate runs again on a replay, the policy and an escalation included: a policy that
 now denies the tool refuses the replay, and the first attempt's approval is never reused.
@@ -82,11 +97,30 @@ name and its canonical arguments (`agent_airlock.effect_guard.idempotency_key`).
 same for the same business input whatever the `tool_call_id`, so a tool can send it to its
 backend, which can then refuse a duplicate the guard never saw.
 
+An object whose value cannot be read (a database session passed as an argument) counts in
+the key by its type alone. Two calls that differ only inside such an object carry the same
+key, so pass what tells them apart as an argument of its own, or take the object from the
+call's context or a closure instead. The same goes for an attribute the key does not count
+(one a dataclass sets in `__post_init__`; [which ones](bound-approvals.md)).
+
+Since 1.3.14 URLs, secrets, email addresses, durations, IP addresses, time zones, patterns,
+fractions, ranges, deques and numpy scalars count by value, so a call holding one has
+another key than under an earlier release. A `SQLiteEffectStore` file from an earlier
+release still answers for such a call: a `pending` or `unknown` record as in the table, with
+the key the earlier attempt used, and a `committed` one by refusing, since that release did
+not record the value. An adapter's check of a call has a record of its own since 1.3.14,
+which a process on an earlier release does not read: upgrade every process that shares the
+file together. That record's key is `gate:in-process:` and the `tool_call_id`, 16 characters
+longer than the bare id the earlier release used. A check an earlier release stored under the
+bare id is still found, and refuses a second check and the tool's run, as before. A store of
+your own is now asked for the longer key on every guarded call: give it a `get`, and a key
+column wide enough, or calls are refused as unreadable.
+
 ## Options
 
 | Option | Default | What it does |
 | --- | --- | --- |
-| `store` | `InMemoryEffectStore()` | Where statuses live. The default holds one process's; pass a shared `EffectStore` to cover replicas |
+| `store` | `InMemoryEffectStore()` | Where statuses live. The default holds one process's; pass a shared `EffectStore` to cover replicas. One of your own needs `begin`, `finish` and `release`. Give it `get(tool_call_id)` too if you can: it returns the held `EffectRecord`, or `None`. Without it, or when it raises or returns anything else, an id is looked up by claiming it (`begin`) and giving it back (`release`). A store that can answer neither way refuses the call, and one whose `release` raises keeps a pending `airlock look-up` record under that id |
 | `require_tool_call_id` | `True` | Refuse a call to a tool that is not reversible when its context carries no `tool_call_id` (a non-empty string), since it cannot be run at most once |
 | `require_approval_for_irreversible` | `False` | Escalate every call to an irreversible tool to the policy's approver, whatever `escalate_tools` says |
 | `target_args` | `()` | When set, a call to an irreversible tool must pass at least one of these arguments with a value, the way a destructive command should name its `--project` |

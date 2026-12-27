@@ -64,6 +64,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .._base_dir import reading_under
+from .._held_arguments import ARGUMENTS_CHANGED, HeldArguments, set_apart
 from .._log import structlog
 from ..exceptions import AirlockError
 
@@ -314,6 +315,10 @@ def _hooks(event_hook: Any) -> set[str]:
     return {str(getattr(hook, "value", hook)) for hook in hooks if hook is not None}
 
 
+#: Where a request holds the arguments a server would receive.
+_ARGUMENTS = ("modified_arguments", "mcp_arguments")
+
+
 class AirlockGuardrail(_Base):  # type: ignore[misc]
     """A LiteLLM ``CustomGuardrail`` that decides each MCP ``tools/call`` with Airlock.
 
@@ -398,7 +403,9 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
         caller: Any = None
         try:
             caller = _litellm_caller(user_api_key_dict)
-            verdict = await asyncio.to_thread(self._verdict, data, caller)
+            sent = {key: data.get(key) for key in _ARGUMENTS}
+            held = HeldArguments(sent, walked=True)
+            verdict = await asyncio.to_thread(self._verdict, {**data, **set_apart(sent)}, caller)
         except Exception as exc:  # noqa: BLE001 - a check that cannot finish refuses
             logger.error(
                 "litellm_guardrail_failed", tool=name, error_type=type(exc).__name__, error=str(exc)
@@ -417,6 +424,10 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
             raise _refuse(self.guardrail_name, text)
         updated = verdict.updated_arguments
         if updated is None:
+            if held.changed({key: data.get(key) for key in _ARGUMENTS}):  # (1.3.14)
+                text = f"AIRLOCK_BLOCK: the arguments of '{name}' changed while they were checked"
+                self._audit(name, text, ARGUMENTS_CHANGED, data, caller)
+                raise _refuse(self.guardrail_name, text)
             return data
         if not updated:  # LiteLLM ignores an empty modified_arguments and would send the original
             text = (
@@ -451,6 +462,8 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
             input_digest="-",
         )
         self.airlock_engine.audit_refusal(name, refused)
+        if rule_id == ARGUMENTS_CHANGED:
+            return  # another guardrail's change says nothing of the run (1.3.14)
         try:
             tenant, session = _key_session(data, user_api_key_dict)
             metadata = _call_metadata(data, user_api_key_dict)

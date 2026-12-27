@@ -39,7 +39,6 @@ DSPy is imported when the adapter is built, so this module imports without it.
 
 from __future__ import annotations
 
-import asyncio
 import functools
 import inspect
 import threading
@@ -50,6 +49,7 @@ from typing import Any
 from .._log import structlog
 from ..config import AirlockConfig
 from ..doors.engine import PolicySource
+from ..doors.schema import Verdict
 from ..exceptions import AirlockError
 from ._engine_hooks import ToolCallGate, message, tool_objects
 
@@ -259,6 +259,21 @@ class AirlockDSPyTools:
         verdict = self._gate.check(
             name, _input_schema(tool), dict(arguments), tags_from=tool_objects(tool, "func")
         )
+        return self._admitted(name, verdict, arguments)
+
+    async def _adecide(self, tool: Any, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """:meth:`_decide`, with the check in a worker thread."""
+        name = str(getattr(tool, "name", "") or "")
+        verdict = await self._gate.acheck(
+            name,
+            _input_schema(tool),
+            lambda: dict(arguments),
+            tags_from=tool_objects(tool, "func"),
+        )
+        return self._admitted(name, verdict, arguments)
+
+    @staticmethod
+    def _admitted(name: str, verdict: Verdict, arguments: Mapping[str, Any]) -> dict[str, Any]:
         if verdict.decision != "allow":
             # No deferral is configured, so "ask" cannot come back; refused all the same.
             logger.info("dspy_call_refused", tool=name, decision=verdict.decision)
@@ -284,7 +299,7 @@ class AirlockDSPyTools:
         return self._masked(tool, tool(**admitted))
 
     async def _acall(self, tool: Any, arguments: Mapping[str, Any]) -> Any:
-        admitted = await asyncio.to_thread(self._decide, tool, arguments)
+        admitted = await self._adecide(tool, arguments)
         return self._masked(tool, await tool.acall(**admitted))
 
 

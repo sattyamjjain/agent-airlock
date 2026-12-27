@@ -42,16 +42,19 @@ when the invocation ends, ``end_run``), and one that names none belongs to no ru
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import asyncio
+from collections.abc import Callable, Mapping
 from typing import Any
 
+from .._held_arguments import ARGUMENTS_CHANGED, HeldArguments, set_apart
 from .._log import structlog
-from .._tool_tags import tool_tags
+from .._tool_tags import runs_as, tool_tags
 from ..audit import AuditLogger
 from ..config import AirlockConfig
 from ..context import AirlockContext, get_current_context
-from ..doors.engine import DecisionEngine, PolicySource
+from ..doors.engine import ADMITTED_SOURCE, DecisionEngine, PolicySource
 from ..doors.schema import Verdict
+from ..effect_guard import RUNS_AS_ATTR
 from ..self_heal import refusal_text
 
 logger = structlog.get_logger("agent-airlock.integrations._engine_hooks")
@@ -198,6 +201,9 @@ class ToolCallGate:
                 if isinstance(holder, _UnreadableHolder):
                     raise holder.error
             tags = tool_tags(*tags_from)
+            names = runs_as(*tags_from)
+            if any(other != name for other in names):
+                tags[RUNS_AS_ATTR] = names
         except Exception as exc:  # noqa: BLE001 - declarations that cannot be read refuse
             logger.warning(
                 "tool_call_gate_tags_unreadable",
@@ -219,6 +225,47 @@ class ToolCallGate:
                 error_type=type(exc).__name__,
             )
             return self._refused(name, f"Airlock could not check the call to '{name}'", session_id)
+
+    async def acheck(
+        self,
+        name: str,
+        schema: Mapping[str, Any] | None,
+        live: Callable[[], Any],
+        *,
+        tool_call_id: str | None = None,
+        session_id: str | None = None,
+        tags_from: tuple[Any, ...] = (),
+    ) -> Verdict:
+        """:meth:`check` in a worker thread, for an adapter that then runs the tool with the
+        framework's own arguments. ``live`` gives them as they are when it is called: the
+        call is refused when they changed while it was checked (1.3.14). Arguments the
+        gates changed are the verdict's own, and are not compared."""
+        arguments = live()
+        held = HeldArguments(arguments, walked=True) if isinstance(arguments, Mapping) else None
+        sources: list[Any] = []
+        token = ADMITTED_SOURCE.set(sources)  # the thread's context is a copy of this one
+        try:
+            verdict = await asyncio.to_thread(
+                self.check,
+                name,
+                schema,
+                set_apart(arguments),
+                tool_call_id=tool_call_id,
+                session_id=session_id,
+                tags_from=tags_from,
+            )
+        finally:
+            ADMITTED_SOURCE.reset(token)
+        if verdict.decision != "allow" or verdict.updated_arguments is not None or held is None:
+            return verdict
+        now = live()
+        if isinstance(now, Mapping) and not held.changed(now):
+            return verdict
+        self.withdraw(tool_call_id, session_id)
+        for ticket in sources:
+            ticket.withdraw()
+        reason = f"the arguments of '{name}' changed while the call was checked"
+        return self._refused(name, reason, self.identity(session_id)[1], ARGUMENTS_CHANGED)
 
     def _decide(
         self,
@@ -268,7 +315,8 @@ class ToolCallGate:
         call's run when the policy's ``RunGuard`` says so, as ``@Airlock`` halts it for a
         refusal before the tool runs: the host's run (:meth:`host_run`), else the engine's
         for the agent and session. A result withheld after the tool ran (``ran``) halts
-        nothing, as under ``@Airlock``."""
+        nothing, as under ``@Airlock``, and nor do arguments that changed while the call
+        was checked."""
         agent, session_id = self.identity(session_id)
         approvals = None
         if approver is not None:
@@ -292,7 +340,7 @@ class ToolCallGate:
             logger.error(
                 "tool_call_gate_unaudited", host=self.host, tool=tool, error_type=type(exc).__name__
             )
-        if blocked and not ran:
+        if blocked and not ran and rule_id != ARGUMENTS_CHANGED:
             self.engine.halt_on_refusal(
                 tool,
                 _HALTS_AS.get(rule_id, block_reason),
@@ -333,17 +381,19 @@ class ToolCallGate:
             return None, refusal_text({"error": text})
         return masked, None
 
-    def _refused(self, tool: str, reason: str, session_id: str | None) -> Verdict:
+    def _refused(
+        self, tool: str, reason: str, session_id: str | None, rule_id: str = "adapter_error"
+    ) -> Verdict:
         """Refuse a call the gate could not hand the engine, audited, and halt its run (the
         host's, else the engine's for the agent and session) when the policy's
         ``RunGuard`` says so, as the engine does for its own refusals."""
-        verdict = _deny(reason)
+        verdict = _deny(reason, rule_id)
         self.record(
             tool,
             blocked=True,
             reason=verdict.reason,
             block_reason=verdict.block_reason,
-            rule_id="adapter_error",
+            rule_id=rule_id,
             session_id=session_id,
         )
         return verdict
@@ -393,14 +443,14 @@ def approved(answer: Any) -> bool:
     return False
 
 
-def _deny(reason: str) -> Verdict:
+def _deny(reason: str, rule_id: str = "adapter_error") -> Verdict:
     return Verdict(
         request_id="adapter",
         decision="deny",
         reason=f"AIRLOCK_BLOCK: {reason}, so it is refused",
         fix_hints=["The operator can find the error in Airlock's log"],
         block_reason="policy_indeterminate",
-        rule_id="adapter_error",
+        rule_id=rule_id,
         retryable=False,
         input_digest="",
     )

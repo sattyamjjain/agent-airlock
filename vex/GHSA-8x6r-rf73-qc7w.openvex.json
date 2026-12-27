@@ -1,0 +1,28 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://raw.githubusercontent.com/sattyamjjain/agent-airlock/main/vex/GHSA-8x6r-rf73-qc7w.openvex.json",
+  "author": "agent-airlock maintainers (https://github.com/sattyamjjain/agent-airlock/blob/main/MAINTAINERS.md)",
+  "role": "Project maintainer",
+  "timestamp": "2026-12-27T05:55:25Z",
+  "version": 1,
+  "tooling": "scripts/gen_vex.py, from the fixed-advisory table in SECURITY.md",
+  "statements": [
+    {
+      "vulnerability": {
+        "@id": "https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-8x6r-rf73-qc7w",
+        "name": "GHSA-8x6r-rf73-qc7w",
+        "description": "ShellCommandPolicy deny rules (v0.10.29 to v1.3.13) did not match a program spelled in another letter case, by a glob or brace word, or by a value the line sets in a loop, a trap, an array or with read, nor a line that writes a file and then sources it, input handed to make or a Nix expression, so a deny rule did not refuse RM -rf /tmp/x, {touch,} m, /usr/bin/tou[c]h m, X=true; trap '$X m' EXIT; X=touch or printf 'touch m' > f; . ./f. An allow list with default=\"deny\" refused them."
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/agent-airlock@1.3.14",
+          "identifiers": {
+            "purl": "pkg:pypi/agent-airlock@1.3.14"
+          }
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "SECURITY.md lists GHSA-8x6r-rf73-qc7w (severity medium) as fixed in v1.3.14. Upgrade to the newest release on a supported minor line (SECURITY.md, Supported Versions)."
+    }
+  ]
+}

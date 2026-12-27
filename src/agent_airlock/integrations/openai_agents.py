@@ -33,7 +33,7 @@ from typing import Any
 
 from .._arg_walk import bind_arguments, signature_of
 from .._log import structlog
-from ..approvals import args_digest
+from ..approvals import binding_digest
 from ..context import AirlockContext, get_current_context
 from ..nested_runs import RunBudgetExhausted, current_run_budget, nested_run, spend_turn
 from ..policy import PolicyViolation, SecurityPolicy
@@ -128,12 +128,12 @@ def _approval_digest(item: Any, name: str, arguments: str, parsed: dict[str, Any
             func = None
     prepared: Any = prepare(arguments, name) if func is not None else None
     if prepared is None or (parsed and not (prepared.args or prepared.kwargs)):
-        return args_digest(parsed)
+        return binding_digest(parsed)
     leading = (None,) if _takes_context(func) else ()
     bound = bind_arguments(
         signature_of(func), (*leading, *prepared.args), prepared.kwargs, skip_first=bool(leading)
     )
-    return args_digest(bound)
+    return binding_digest(bound)
 
 
 def _arguments_object(call_id: str, arguments: str) -> dict[str, Any]:
@@ -224,7 +224,8 @@ class InterruptionApprovals:
 
         Raises:
             ValueError: ``item`` is not one of ``state``'s interruptions, was approved
-                already, or its arguments are not a JSON object.
+                already, its arguments are not a JSON object, or (1.3.14) the SDK builds an
+                object from them whose value cannot be read, so no approval binds to it.
         """
         pending, call_id, name, arguments = self._pending(state, item)
         digest = _approval_digest(pending, name, arguments, _arguments_object(call_id, arguments))
