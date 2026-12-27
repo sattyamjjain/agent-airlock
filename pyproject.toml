@@ -253,6 +253,13 @@ haystack = [
 semantic-kernel = [
     "semantic-kernel>=1.47,<2.0",
 ]
+# Microsoft's Agent Governance Toolkit (1.4.0): AirlockPolicyBackend, a policy backend for
+# agent_os.policies.PolicyEvaluator.add_backend() that decides each tool call it is asked
+# about. The floor is the release it was verified on through the toolkit's own evaluator.
+# Not in [all]. Install with: pip install "agent-airlock[agt]"
+agt = [
+    "agent-governance-toolkit-core>=5.0.0,<6.0",
+]
 # agentgateway's remote MCP guardrail (0.16.0): `airlock ext-mcp` serves the ExtMcp gRPC
 # service. grpcio only: the messages are encoded by hand, so no protobuf runtime.
 # Install with: pip install "agent-airlock[grpc]"
@@ -531,6 +538,8 @@ module = [
     "haystack.*",
     "semantic_kernel",
     "semantic_kernel.*",
+    "agent_os",
+    "agent_os.*",
 ]
 ignore_missing_imports = true
 

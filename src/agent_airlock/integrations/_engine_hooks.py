@@ -66,8 +66,13 @@ APPROVED_ANSWERS = frozenset({"y", "yes", "approve", "approved", "allow"})
 #: call: the run is halted with the block reason they stand for, so the default ``halt_on``
 #: (answers nobody could read) does not halt on them, while ``irreversible_tools`` still
 #: does. agno would run the model's arguments rather than the admitted ones, as a call
-#: whose arguments its schema refuses.
-_HALTS_AS = {"arguments_not_applied": "validation_error"}
+#: whose arguments its schema refuses. The Agent Governance Toolkit backend refuses an
+#: evaluation of an action that is not a tool call, which Airlock does not decide, as a door
+#: refuses an AuthZEN action it does not decide.
+_HALTS_AS = {
+    "arguments_not_applied": "validation_error",
+    "agt_not_a_tool_call": "policy_violation",
+}
 
 
 class ToolCallGate:
@@ -86,6 +91,20 @@ class ToolCallGate:
             person). False, the default, has the engine refuse it. An adapter that answers
             ``ask`` checks the call again before it runs it (Strands' interrupt resumes
             through :meth:`check`), so the engine gives an asked call's effect record back.
+        sees_declarations: The adapter hands each call the declarations of the tool's own
+            function and object (``check(tags_from=)``), so the gates that read them
+            (``data_flow_policy``, ``capability_policy``) apply as under ``@Airlock`` (the
+            default). False, for a caller that holds a tool's schema and never its function
+            (the Agent Governance Toolkit backend): the engine refuses ``data_flow_policy``
+            and warns of ``capability_policy``, as a door does, since neither could ever
+            apply (``DecisionEngine(tags_unseen=True)``).
+        ecma_patterns: Read a schema's ``pattern`` as ECMA-262 reads it as well as as
+            pydantic does, as the doors do, for a caller whose schemas are JSON Schemas
+            written for any validator (the Agent Governance Toolkit backend). False, the
+            default, keeps pydantic's reading only, as in 1.3.9.
+        engine_type: The :class:`DecisionEngine` class to build, for a caller that adds a
+            check of its own to how the engine resolves a call's policy (the Agent
+            Governance Toolkit backend). The default builds ``DecisionEngine`` itself.
     """
 
     def __init__(
@@ -98,9 +117,12 @@ class ToolCallGate:
         agent_roles: tuple[str, ...] = (),
         strict_contracts: bool = True,
         defer_to_host: bool = False,
+        sees_declarations: bool = True,
+        ecma_patterns: bool = False,
+        engine_type: type[DecisionEngine] = DecisionEngine,
     ) -> None:
         self.host = host
-        self.engine = DecisionEngine(
+        self.engine = engine_type(
             policy,
             config=config,
             agent_id=agent_id,
@@ -111,8 +133,9 @@ class ToolCallGate:
             door_session_guards=False,
             # Each call hands the engine the tool's own declarations (check(tags=)), so the
             # gates that read them (data_flow_policy, capability_policy) apply as @Airlock
-            # applies them, where a door refuses or warns of them.
-            tags_unseen=False,
+            # applies them, where a door refuses or warns of them. A caller that never
+            # holds the tool's function refuses or warns of them as a door does.
+            tags_unseen=not sees_declarations,
             # A call answered ask is checked again on resume, not run as asked.
             rechecks_asked_calls=True,
         )
@@ -120,8 +143,9 @@ class ToolCallGate:
         # ECMA-262 (1.3.10). A Python tool's schema is what pydantic generated from its
         # annotations, and the tool validates with pydantic's reading. An MCP server's own
         # schema handed on by Strands' hooks, Agno's MCP toolkit or Haystack's MCPTool is
-        # read the same way, as in 1.3.9; reading those as ECMA-262 is for 1.4.0.
-        self.engine._ecma_patterns = False
+        # read the same way, as in 1.3.9; reading those as ECMA-262 is for 1.4.0. A caller
+        # whose schemas are JSON Schemas written for any validator reads both, as a door.
+        self.engine._ecma_patterns = ecma_patterns
 
     @property
     def config(self) -> AirlockConfig:
@@ -304,6 +328,7 @@ class ToolCallGate:
         session_id: str | None,
         approver: str | None = None,
         ran: bool = False,
+        halts: bool = True,
     ) -> None:
         """Audit what happened to a call after (or instead of) the engine's decision: a
         person's answer, a refusal the engine never saw, a withheld result. Never raises:
@@ -315,8 +340,10 @@ class ToolCallGate:
         call's run when the policy's ``RunGuard`` says so, as ``@Airlock`` halts it for a
         refusal before the tool runs: the host's run (:meth:`host_run`), else the engine's
         for the agent and session. A result withheld after the tool ran (``ran``) halts
-        nothing, as under ``@Airlock``, and nor do arguments that changed while the call
-        was checked."""
+        nothing, as under ``@Airlock``, and neither do arguments that changed while the call
+        was checked, nor the record of a refusal the engine's own check already applied to
+        the run (``halts=False``: a call a honeypot answered, whose refusal ``@Airlock``
+        judged before it answered)."""
         agent, session_id = self.identity(session_id)
         approvals = None
         if approver is not None:
@@ -340,15 +367,25 @@ class ToolCallGate:
             logger.error(
                 "tool_call_gate_unaudited", host=self.host, tool=tool, error_type=type(exc).__name__
             )
-        if blocked and not ran and rule_id != ARGUMENTS_CHANGED:
-            self.engine.halt_on_refusal(
-                tool,
-                _HALTS_AS.get(rule_id, block_reason),
-                principal=agent,
-                session_id=session_id,
-                run=self.host_run(),
-                ambient=get_current_context(),  # its metadata, as check() read it
-            )
+        if blocked and not ran and halts and rule_id != ARGUMENTS_CHANGED:
+            self.halt_on_refusal(tool, _HALTS_AS.get(rule_id, block_reason), session_id=session_id)
+
+    def halt_on_refusal(
+        self, tool: str, block_reason: str | None, *, session_id: str | None = None
+    ) -> None:
+        """Halt the call's run when the policy's ``RunGuard`` says a refusal of ``tool``
+        with ``block_reason`` halts it, writing no record: the host's run
+        (:meth:`host_run`), else the engine's for the agent and session. A run already
+        halted keeps its first reason. Never raises."""
+        agent, session_id = self.identity(session_id)
+        self.engine.halt_on_refusal(
+            tool,
+            block_reason,
+            principal=agent,
+            session_id=session_id,
+            run=self.host_run(),
+            ambient=get_current_context(),  # its metadata, as check() read it
+        )
 
     def sanitized(
         self, result: Any, tool: str, *, session_id: str | None = None

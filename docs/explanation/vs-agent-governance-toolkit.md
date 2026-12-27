@@ -106,12 +106,14 @@ The toolkit documents a place for a custom evaluator.
 [Tutorial 08](https://github.com/microsoft/agent-governance-toolkit/blob/v5.0.0/docs/tutorials/08-opa-rego-cedar-policies.md)
 describes `PolicyEvaluator.add_backend()`: an object with a `name` and an
 `evaluate(context)` that returns a `BackendDecision`.
+Since 1.4.0 Airlock ships one:
+[`AirlockPolicyBackend`](../integrations/agt.md), in the `[agt]` extra, runs Airlock's
+argument contract and policy as a backend of the toolkit's own evaluator, and CI runs it
+through that evaluator and the toolkit's LangGraph kernel.
 [`examples/agt_policy_backend.py`](https://github.com/sattyamjjain/agent-airlock/blob/main/examples/agt_policy_backend.py)
-runs Airlock's argument contract as one such backend, and in the pinned environment it
-makes 6 of 6 decisions as expected. It is an example, not a shipped adapter. The tutorial
-also says backends are consulted only when no YAML rule matches, so a YAML rule that
-allows a tool by name decides the call before the contract sees it. Whether Airlock should
-ship this as a plug-in for the toolkit is not decided.
+makes 6 of 6 decisions as expected with it. The evaluator asks a backend only when no YAML
+rule matches, so a YAML rule that allows a tool by name decides the call before the
+contract sees it; the integration page lists that and the other limits.
 
 ## Re-running it
 

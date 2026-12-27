@@ -80,6 +80,64 @@ vaccination in `../vaccine.py`; neither imports from here.
   returns changed arguments as `modified_arguments` (so a call the checks would strip bare
   is refused), and raises `GuardrailRaisedException` to refuse. It imports without LiteLLM
   and refuses to be built without it.
+- **`agt` (1.4.0) is a policy backend, not an adapter.** `AirlockPolicyBackend` implements the
+  Agent Governance Toolkit's `ExternalPolicyBackend` protocol (`name`,
+  `evaluate(context) -> BackendDecision`) for `PolicyEvaluator.add_backend()`
+  (`agent_os.policies`) and decides each evaluation through `ToolCallGate`
+  (`defer_to_host=False`) against each tool's input JSON Schema, built at construction as
+  the engine builds it (`engine._tool`), so a contract the check cannot build (an
+  uncompilable `pattern`) raises then, as does a key that is not a string anywhere in it.
+  A function, a class or any other non-mapping is refused as a contract, the error naming
+  it: a schema made from one drops validators, format types (`SafePath`, `HttpUrl`), roles
+  and `@requires`, and a class becomes all-`Any` (both 1.4.0 reviews). A policy with an
+  `effect_guard` is refused at build, and each call whose policy has one at step 2
+  (`policy_resolver_error`, then the backend's `agt_effect_guard`) before step 6.5 could
+  store the engine's stand-in under its call id: `_BackendEngine` (`ToolCallGate(
+  engine_type=)`) checks in `_resolve`, which the proxy asks for every call, a policy given
+  as is included. Never wrap the resolver for this: a wrapped `PolicyFile` is no longer read
+  one load per check (`doors.engine._reads_one_load`). The check raises only inside the
+  backend's check, so a refusal's halt reads the policy's `RunGuard`. Its `ToolCallGate` is built with
+  `sees_declarations=False` (`data_flow_policy` refused, `capability_policy` warned, as a
+  door: no tool function ever reaches it) and `ecma_patterns=True` (a `pattern` read as a
+  door reads it). A call is decided in the run of the `AirlockContext` around the
+  evaluation (the toolkit's context names no session); every engine deny halts it as the
+  `RunGuard` says (`ToolCallGate.halt_on_refusal`, idempotent, so a refusal before step 2
+  resolved a policy halts too), a honeypot's `door_not_admitted` as a refusal with no
+  reason (only an `irreversible_tools` match halts: the answer hides which refusal it
+  was); `agt_not_a_tool_call` halts as `policy_violation` (`_engine_hooks._HALTS_AS`), and
+  the `door_not_admitted` record halts nothing (`record(halts=False)`).
+  It reads `tool_name`, `tool_args` or `arguments` (both present must be the same JSON
+  value, `_same_arguments`: Python's `==` equates `1` and `True`, and `0.0` and `-0.0`)
+  and `action_type` (absent or `tool_call`); never the context's `agent_id`. Every refusal
+  the engine did not audit is recorded through `ToolCallGate.record` (rules `agt_*`, and
+  `door_not_admitted`, a honeypot's answer), its log line unable to raise and its tool name
+  read apart from the record; an exception is a deny through `allowed=False` alone, `error`
+  left empty (before toolkit #2992 an errored backend was skipped), and a call the gates
+  would change is denied, since the evaluator drops `raw_result`, before the run counts it:
+  `_BackendEngine._placed` reads every config's ghost arguments as `BLOCK` (always a
+  copy; the host's config is untouched, and `_BackendEngine.check` copies it again when a
+  field of the host's config changed, `_settings` by identity), and `_resolve` refuses a
+  value a `mask`-mode `argument_secret_guard` would mask (`_would_mask`, the guard's own
+  `evaluate` on the call's arguments less the contract's `secret_ok` ones, set in
+  `_CHECKING`) and a config whose filesystem policy sets `bind_resolved_paths` (also
+  refused at build). Arguments that are not a JSON value (`_not_json`: the engine compares
+  sent and received as JSON) are refused before the check. The refusal after an allow carrying
+  `updated_arguments` stays as a backstop, after the engine's not-blocked "checked, not
+  run" record. `require_run=True` refuses a call `ToolCallGate.host_run()` finds no run for
+  (`agt_no_run`), and each `_OUTPUT_SETTINGS` and `_EXECUTION_SETTINGS` field set away
+  from its default (`_set_away`; `e2b_api_key` read from `E2B_API_KEY` does not count)
+  warns at build, since no result reaches the backend and it never runs the tool. A new
+  `SecurityPolicy` or `AirlockConfig` field fails `TestEveryFieldIsClassified` until the
+  stub test's `_POLICY_FIELDS` / `_CONFIG_FIELDS` name it applied, warned or refused. The toolkit's evaluator asks a
+  backend only when no YAML rule matches and asks only the first one (5.0.0 source); a
+  kernel's `pre_execute` and `LangGraphKernel.before_tool_call` hand it a tool call's
+  arguments when the host calls them, while the toolkit's own integrations do not (a
+  wrapped graph asks per node, CrewAI's crew at kickoff with no tool name, the Agent
+  Framework middleware per run with no tool name, OpenAI Agents' run hook with `{}`). The
+  real-SDK test pins each; its CI entry installs `langgraph`.
+  `BackendDecision` is imported when the backend is built (`AgtMissingError`, `[agt]`); the
+  toolkit is in `_NOT_FRAMEWORK_ADAPTERS`, not the README count, and not in
+  `_FRAMEWORK_DISTRIBUTIONS`.
 - **`haystack` and `semantic_kernel` (0.18.0) wrap no tool.** `AirlockToolHooks` sets
   Haystack's Agent `before_tool` / `after_tool` hooks (Haystack 3.0 removed `ToolInvoker`);
   `AirlockKernelFilter` is a Semantic Kernel auto function invocation filter, and
@@ -264,8 +322,8 @@ vaccination in `../vaccine.py`; neither imports from here.
 ## Key Dependencies
 
 **External:** `claude_agent_sdk`, `crewai`, `pydantic_ai`, `google.adk`, `google.cloud`
-(Model Armor), `strands` (`[strands]`) and `agent_framework` (`[agent-framework]`, 0.15.0)
-each have a pyproject extra; `langchain_core` and `opentelemetry` have no
+(Model Armor), `strands` (`[strands]`), `agent_framework` (`[agent-framework]`, 0.15.0)
+and `agent_os` (`[agt]`, 1.4.0) each have a pyproject extra; `langchain_core` and `opentelemetry` have no
 extra of their own (`opentelemetry-api` arrives transitively through `[mcp]`'s FastMCP).
 `anthropic` and `smolagents` are never imported: those modules use duck typing,
 `importlib.util.find_spec` or `importlib.metadata` probes instead. `langgraph` (`interrupt`),

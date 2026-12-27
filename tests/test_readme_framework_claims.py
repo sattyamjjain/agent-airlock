@@ -100,6 +100,7 @@ _NOT_FRAMEWORK_ADAPTERS: dict[str, str] = {
     "_engine_hooks.py": "shared by the hook and middleware adapters",
     "_tool_proxy.py": "shared by the tool-walking adapters",
     "agent_commerce_caps.py": "spend caps, a policy helper",
+    "agt.py": "a policy backend for Microsoft's Agent Governance Toolkit, not an agent framework",
     "cisco_ide_scanner_bridge.py": "a scanner bridge",
     "claude_auto_memory.py": "a memory read/write guard",
     "claude_managed_agents.py": "a user-invoked approval gate that wraps no tool",
