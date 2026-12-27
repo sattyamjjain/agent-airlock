@@ -1,6 +1,6 @@
 ---
 owners: [Sattyam Jain]
-last_verified: 2026-12-22
+last_verified: 2026-12-26
 ---
 # Argument value gates
 
@@ -315,9 +315,197 @@ prints the git email.
   name pattern is a glob with no dot rule against bare-name entries only (`-name '*.py'`
   stays allowed; `-name '*.json'` finds `.mcp.json`). A grep pattern with a `/` or a leading
   `~` is read as a path (a config file can add `-e`).
-- Any `ValueError`, `TypeError`, `OverflowError`, `RecursionError` or `UnicodeError` in
-  `decide()` refuses as unanalyzable (`'²'.isdigit()` is True and `int('²')` raised).
+- Any exception in `decide()` but an `AssertionError` (which no reader raises; a test's
+  check that a reader ran does) refuses as unanalyzable, "it cannot be read"
+  (`'²'.isdigit()` is True and `int('²')` raised; its budget is worked out inside that
+  `try` too). That refusal, a NUL, a value that is neither text nor an argv, bytes that are
+  not UTF-8, the nesting limits (more separately judged commands than the budget (64) or
+  known commands and the text su runs past the character budget, and wrappers, Python
+  modules, expansions, subscripts nested too deep) and a URL host no reading can decide are
+  marked unreadable (`_Unreadable`, `ShellCommandDecision.unreadable`), which shadow mode
+  enforces. A budget an ordinary line can reach (the values, texts or readings of its words,
+  `file:` text, and 1.3.10's module readings, "its readings run more modules than the
+  policy reads") stays a plain `_Unanalyzable`, waivable: a loop over four files with three
+  `$f` options passes the values budget. 1.3.10's reader errors in `_walk_item` and `_Walk.of`
+  ("it cannot be read") are `_Unreadable` too, and `_read_unset` passes one on. After a refusal `decide(shadow=True)` reads on only to look
+  for a marked part (`_unreadable_part`), keeping the first refusal's words; step 2.77
+  passes `shadow` only under `enforcement="shadow"` (`evaluate(shadow=True)`), and without
+  it nothing is read on, so an enforcing decision is 1.3.x's in output and cost. The
+  read-on spends within a work budget (`_Work` in the `_WORK` context variable). A step is
+  a walked command and each `_WORD_STEP` (8) of its words, a scan and each `_SCAN_STEP` (64)
+  characters it read, up to where it stopped, and each 64 steps a span reader takes (counted
+  every `_COUNT_EVERY` steps, so a reader that reads the same text again from each opener is
+  stopped as it reads). The read-on may spend `_READ_ON_FACTOR` (2) times the decision's work
+  or a step per `_READ_ON_SHARE` (16) characters of the command, whichever is more, plus
+  `_READ_ON_FLOOR`; past it every step raises `_Unreadable` and the refusal is marked. So
+  its time grows with the line (60 to 80 microseconds a step: about 6 seconds a MiB at most),
+  and an ordinary line (12,000 `mkdir` lines, the shell tests' strings) is read whole; the
+  tests count the work on n and 2n copies, never the clock
+  ([why](../decisions/2026-12-23-read-on-reads-a-line-as-bash-does.md)). Each reading is a
+  read-past `_Walk`
+  (`read_past`): `_past` undoes a command's additions to the walk's lists and settings
+  (`_past_mark` / `_past_restore`; `_PAST_KEPT` keeps the variable journal and the module
+  caches, which 1.3.10's own `_mark` / `_put_back` manage) and walks on, and after a plain
+  reason at a command reads on into what it launches (`_launched_past`: the command again
+  with `lenient_vars` when a `NAME=value` word refused it, a later word `_runs_programs`
+  names, a shell's `-c` line through `_walk_line_past`). `_walk_item` reads a line holding
+  xargs's or find's input marker in a read-past walk. In a read-past walk
+  an `_Unreadable` or `_ReadUpTo` leaves `_walk_item`, `command`'s groups, `_walk_commands`
+  and `_defer` at once rather than after the rest is walked, as the enforcing walk does. The URL hosts of a reading whose judging stopped are read alone
+  (`_names_unreadable_host`). The read-past scan (`_Line.scan(read_past=True)`) steps over a
+  substitution as a word (`_SUBSTITUTED_VALUE`, `_SUBSTITUTED_PATH` for `<(` / `>(`) and
+  keeps its text on `_Line.substituted`, which `_segments` walks as lines of their own
+  (`_substituted`, to `_MAX_DEPTH`). Its span ends where bash 5 ends it (`_SpanReader`
+  behind `_span_end` and `_Line._span`): quotes, nested spans, `${...}` to its first `}`,
+  arithmetic, comments, a `case` to its `esac` wherever a command starts (after `then`,
+  `do`, `{`, `!`, `time -p`, a pattern's `)`, `f()`; not after `in`), `${ ...; }` and
+  `${| ...; }` to a `}` where a command starts, and heredocs inside it with their bodies
+  (bash 5.3 also ends a body, and the span, at a delimiter line followed by `)`). It places
+  a heredoc only where bash does: none inside `((...))` at a command start, `$((...))`,
+  `$[...]`, `${...}` or a `name[...]` subscript where an assignment stands, which are read
+  whole; a `<<` with no word places none. The delimiter is the word as bash takes it
+  (`_heredoc_word`: quotes removed, `$'...'` decoded, `$"..."` as `"..."`, substitution text
+  kept, a carriage return part of it; a `$'...'` or `$"..."` part makes it unsure, since dash
+  reads it as `$` and a quoted word), and body lines are compared as written (`<<-` strips
+  tabs); bodies are read in bash's order (`_line_ends`, `_read_bodies`), an unquoted body's
+  substitutions too. Where the scan is unsure (`_Line.unsure`, `_Work.unsure`: a delimiter
+  holding `$`, a backtick or a carriage return, a body that reaches the end of the text, or
+  a span whose end bash 3.2 puts elsewhere, since it reads no heredoc, comment or `case`
+  there), `_unreadable_part` reads the command a second time (`_Walk.unsure_reading`):
+  unsure heredocs as commands, spans ended as bash 3.2 ends them, and what is not closed
+  only a stop (`_not_closed`); either reading's finding counts, and each nested command
+  saves and restores `_Work.unsure` for its own. The first reading raises `_Unreadable` for
+  an unclosed quote or substitution and passes over an array the shell runs from. An
+  extended glob, and in the second reading what is not closed, are plain stops:
+  `_scanned_lines` then reads the text up to the last line break read whole before which
+  only whole commands stand (`_Line._whole_cut`, `_last_whole`, one pass;
+  `_Unanalyzable.newline`), checked again with `_whole_commands` (every compound closed, a
+  function's name followed by its body, so `f()` with its body on the next line is not
+  whole, nothing waiting at the end); otherwise it raises the first stop. In a program a
+  command runs, the cut text
+  is raised as `_ReadUpTo` (empty when nothing is read): `_past` re-raises it out of every
+  command that holds the program, so the outermost one is passed over whole (its words hold
+  the rest of the program), and `_walk_whole` then walks the cut text where the innermost
+  command would have (`_read_up_to`). `_refuse_shell_text` is skipped in a read-past walk when the walk runs the shell's
+  program itself (`_reads_its_shell`: a launched shell argv, `script -c`, `flock -c` or `sg`'s
+  line, runuser's argv, each compared once as the suffix it would be), never for
+  `_SHELL_TEXT_STOPS` (eval, trap, alias, su); `_launched_past` then walks eval's words as
+  the line eval runs, whatever stopped eval, and a `!` git alias's line (`_GitAlias`). A
+  precommand word the walk passed over (`_Walk.prefixed`) schedules bash's further reading,
+  which reads the command it runs. Not read: a line ssh runs, a heredoc's data, `sh -s`'s
+  parameters, and the words of trap, alias and su past a substitution marker
+  ([why](../decisions/2026-12-20-shadow-never-waives-unreadable-shell.md)). A shell that
+  reads its program from stdin on a fed line is unreadable there: `_shell`, the bare
+  runners, `script`, `sudo -s`, `doas -s`, a bare `chroot` and `_su_commands`'
+  `_opens_a_shell` branch raise `_StdinScript` (an `_Unanalyzable`, so enforce output is
+  unchanged), and `_Walk._command` raises it again as `_Unreadable` when the walk reads past
+  and the line or a module walk feeds stdin (`stdin_fed`, `_fed_stdin`). `_runs_through_ssh`
+  (ssh, or ssh behind `_RUNNERS` whose options it reads) keeps a remote shell plain, and
+  `_reads_unreadable` counts a `_StdinScript` out of `_su_commands`, and its known-argv loop
+  passes the readings' own `stdin_fed`
+  ([why](../decisions/2026-12-23-shadow-enforces-stdin-scripts.md)). So do 1.3.11's readers:
+  `_starter_search` for a bare `_Starter`, `_parallel` when any reading of its words may run
+  lines from stdin (`_parallel_fed_files`: no input source, a `::::` / `-a` file
+  `_names_stdin` reads as stdin: `-`, a descriptor however spelled, or a name the shell
+  decides; a word `+` leads where the command would start, which Getopt::Long may read as an
+  option; under `--retry-failed` a joblog `_names_stdin` reads as stdin, with or without its
+  `+`, or one beside no `-a` file, since parallel 20261122 empties the command line when
+  the joblog holds no job and reads stdin), in the words of whatever refusal its reader met
+  first, and `_queued` when `_queue_files` does (at and
+  batch with no `-f` file or such a one, crontab with `-` or no operand, or `-e`, whose editor
+  reads a fed stdin). A process substitution among those files (`crontab <(...)`, `at -f
+  <(...)`, `parallel :::: <(...)`) raises `_SubstitutedScript`, marked on any line, fed or
+  not, as `sh <(...)` is. A named file stays a plain refusal, waivable. `_TOO_MANY_STARTS` (both
+  `_Walk._spend_started` and `_innermost_argvs(strict=True)`) and `_UNREAD_DELIMITER` (the
+  three `_Joiner` raises) are `_Unreadable`: the first stops a line part read, and zsh runs
+  past a `<<E(x)` delimiter where bash and dash stop. `_unreadable_part` reads each joined
+  text after the text as written (`_text_unreadable` with `joined`, the walks it makes kept
+  in `made`) where `_read_on_reads` says so: the made walks' `_bash_differs` /
+  `_dash_differs`, as `_decide` asks them, or, when no walk was made, `_read_on_texts`'
+  characters. The blank texts (`_BLANK_BASH` / `_BLANK_DASH`) are read on only when every
+  heredoc body is text alone (`_blanked_unreadable`), dash's only where it differs, and
+  such a line has two allowances more. `_read_on`
+  gives each text `_read_on_texts` may read its own allowance and sets a fresh
+  `_STARTS_LEFT` cell, `_READ_ON_FACTOR` times a decision's (`_START_WORK * _length +
+  _START_WORK_FLOOR`) for each such text, since a decision that walked its runners within
+  its budget leaves too little for a second walk, and the read-on reads past what stopped
+  the decision; a cell spent below zero marks the line whatever the walk returned (a reader
+  that catches `_Unanalyzable` around `_commands_of` may have swallowed the refusal).
+  `_within_starts` raises `_ManyStarts`, and `_launched_past` reads such a command again with
+  `_ALL_STARTS` set, every place followed, within the cell. In a read-past walk
+  `_feeds_a_script` counts a script, a `.` / `source` file and a startup file
+  (`_STARTUP_FILE_VARIABLES`, `_STARTUP_FILE_OPTIONS`) that is a process substitution
+  (`_SUBSTITUTED_PATH`) or, on a fed line, a descriptor; `_reads_unreadable` also checks a
+  first reading's `walk.scripts`, since a script verdict reuses the walk that read no
+  further. `_shell` reads `sh -s --`, `sh -s x --` and `sh -i --` as stdin shells (only `sh --
+  FILE` names a script), and its `-c` with no command raises `_StdinScript`. That reading is
+  an enforce change too: through 1.3 these lines named a script file, which
+  `shell_command_defaults()` asked about, and from 1.4.0 every policy refuses them as
+  `unanalyzable` ([why](../decisions/2026-12-26-stdin-shell-options-enforce.md)).
+  `_command_words(read_past=True)` follows `GIT_PAGER` (`_READ_PAST_PAGERS`): an enforcing
+  walk refuses every `GIT_*` assignment, and `cli/run.py`'s strict reading must stay as it
+  was. `_walk_item` marks a shell line holding a substitution or an input marker on a fed
+  line, except eval's when every substitution in its words is a listed setup printer. `_Walk._runs_values` reads the values of the names evaluated again (`rerun`,
+  `rerun_operands`, `evaluated`, which `_declared_arithmetic`, `_zsh_evaluated` (`${(e)...}`
+  with any text after the flags, `print -P`), `_loop_math_names` (`for ((...))`) and, in
+  `_launched_past` before its lenient walk returns, a setter's operands,
+  `_evaluated_operand_names` (a declaring builtin's `$` name, a nameref's target, `compgen
+  -W`'s words) fill) for `_RERUN_CODE` or `_EXPANDING_SUBSCRIPT`; `rerun_code` itself is not
+  converted, since `for i in $(seq 3); do (( n++ )); done` sets it. The read-on also reads:
+  what eval and trap run of a line-given value (`_Walk.read_on_argvs`, with `_handed_words`
+  for a function's `"$@"`); a program word the shell decides as it runs (`_named_as_it_runs`),
+  whose later words `_Walk._run_time_program` walks and whose `run_time_programs` entry
+  `_refuse_fed_run_time_programs` refuses on a fed line when it is given, substituted or of no
+  known value (not in the unsure reading, which dash may read otherwise); a variable stdin
+  fills (`_stdin_read_names` into `stdin_names` and `fed_stdin_names`), followed through the
+  line's values into what eval, trap, alias and the `$` texts in `run_texts` run
+  (`_Walk.fed_values_run`); zsh's own forms (`_zsh_only_form`, at the top of `_walk_command`, first or after the
+  reserved words of `_ZSH_LEADING`, for a `_Segment` only: an argv runs without a shell, and
+  so does a wrapper's command)
+  and program words (`_zsh_named_program`: `=sh`, `$commands[sh]`); a heredoc body or
+  here-string a command writes into a file (`_Line.body_texts`, `_written_scripts`,
+  `_Walk.written_scripts`), read as the script when a shell runs or sources that file
+  (`_read_written_script`); and a link the line makes at a descriptor, run on a fed line
+  (`_links_a_descriptor`). A first reading that holds such a program word or runs a file it
+  writes is walked again (`_names_programs_as_it_runs`, `_runs_a_written_file`), and
+  `fed_values_run` is also read on a reused first reading. eval, trap or alias of a
+  command's output is refused unless that command only prints a shell's setup
+  (`_SHELL_SETUP_PRINTERS`, `_Walk._refuse_evaluated_output`)
+  ([why](../decisions/2026-12-26-shadow-eval-of-command-output.md)), and by the same rule so is
+  a line another program starts (`_Walk.launched_lines`, `_refuse_launched_output`; not
+  `ssh`'s, which runs on another machine) ([why](../decisions/2026-12-27-shadow-refuses-unread-scripts-and-built-commands.md)); awk's `system()` and
+  print to a pipe, and an interpreter reading stdin, stay waivable
+  ([why](../decisions/2026-12-23-shadow-enforces-stdin-scripts.md)). `_bare_names` reads a
+  long bare name by the names the line gives when they are fewer than its prefixes, and
+  `_Line._assignment_position` reads back only over tokens added since its last call; both
+  were quadratic.
   Glob text compared per line is capped at 4,096 characters, values per name at 32.
+- The read-on also reads each command 1.3.14 decides on its own (`_read_on_commands`): what an
+  alias, a brace, glob or unset program word may name, a program in another spelling, values
+  and arrays put in (`_Walk._read_on_arrays`, over 1.3.14's `_array_commands`), what a child
+  runs with what the line gives it (`_Carried`), a sourced file's text, and the line again with
+  what that file sets (`_sourced_gives`). Each reader runs in `_until_refused`, so a cap one
+  meets does not hide the next, and each command, child or array inside a reader in
+  `_one_part`, so a waivable reason ends that one alone: what is left of the line is still
+  read. `_glob_commands` passes over a glob that no known program makes unreadable
+  (`_holds_nothing_unread`), which spares the read-on some 300 readings of `* m`. A reader added to `_read`, `_known` or `_expansions_of` must be
+  added there too, or a refusal found first hides what it would have read. When a reader's
+  waivable refusal stops a command before the line it runs is walked, `_launched_past` must
+  read past it (`_NixCode`: `nix-shell -p 'a b' --run LINE`). When the bodies of a line's
+  heredocs are text alone (`_bodies_apart`), these are read of the line with the bodies
+  blanked (`_blanked_unreadable`), as an enforcing policy reads them: `*** End Patch` in a
+  patch is no glob program.
+- The class of each refusal 1.3.14 added: `_Unreadable` for its nesting limits, its separately
+  judged commands and characters, a file the line writes and then sources or runs by a path
+  and whose text it does not show (`_WRITTEN_UNREAD`, `_WRITTEN_RUN`, waivable where
+  `_written_runs` knows the text, which the read-on then reads as `bash run.sh`'s). For the
+  read-on alone, `_shell_file_runs` does the same for a file a shell runs (`sh f`) or reads as
+  it starts (`_Walk.script_runs`), from the writes `. ./f` counts, so a copy counts too
+  ([why](../decisions/2026-12-27-shadow-refuses-unread-scripts-and-built-commands.md)). `_Unreadable` too is a value `read` or `mapfile` takes from what the
+  line feeds (`_READ_RUN`). Waivable: its value, alias, brace and glob budgets
+  (`_MORE_VALUES` and the like), Nix code or a Nix URL on the line, make given `find`'s or
+  `xargs`'s input, `busybox --install`, and a shell or program run on that input, which is
+  unreadable only on a line that feeds stdin.
 - Aliases of a path (`/private/etc`, `/System/Volumes/Data`, `/proc/<pid>[/task/<tid>]/root`,
   `/Volumes/Macintosh HD`, WSL's `/mnt/c`, `/var/home`) are rewritten before `..` is resolved,
   until nothing changes: `/proc/self/root/..` is `/`. Below `/proc/<pid>/cwd` is relative.

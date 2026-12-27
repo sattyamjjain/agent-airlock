@@ -838,7 +838,8 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      joins `_unread_variables`. `_working_directories` returns `_Directories` (known places
      plus `undecided`), never dropping what it followed. `find -exec` / `xargs -I` pass a
      `marker` down the walk and a shell line holding it is refused; `_su_commands` refuses a
-     shell `_opens_a_shell` names on a line with `stdin_fed`. `_Rule._first_start` matches in
+     shell `_opens_a_shell` names on a line with `stdin_fed` (a `_StdinScript` since 1.4.0,
+     unless ssh opens it). `_Rule._first_start` matches in
      linear time (`_git_globals` in place, each option part's last match once).
      `_innermost_argvs(strict=True)` raises where a further reading fails or the budget runs
      out; the install checks (`OIDCPublishWindowGuard`, `cli/run.py` `_installs`,
@@ -928,16 +929,20 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      add links; `_read_unset` passes over only a stdin program with no fed stdin and
      Python's `-m` naming no module (`_NamesNoModule`), recording what runs first. What a
      command runs is walked item by item (`_Walk._walk_item`): a refusal, or a reader's
-     exception (`_READER_ERRORS`, refused as "it cannot be read"), leaves the rest walked
-     and the first is raised after, as `_Walk.of` does for the line's segments. Since
-     1.3.11 `_commands_of` also walks the line as the shells read it where they part from
-     the scanner (`_joined` / `_Joiner`: `_JOINED_BASH` with backslash-newlines deleted and
+     exception (`_READER_ERRORS`, refused as "it cannot be read", an `_Unreadable` since
+     1.4.0), leaves the rest walked and the first is raised after, as `_Walk.of` does for
+     the line's segments; a read-past walk (1.4.0, shadow mode's read-on) raises an
+     `_Unreadable` or `_ReadUpTo` at once. Since 1.3.11 `_commands_of` also walks the line
+     as the shells read it where they part from the scanner (`_joined` / `_Joiner`: `_JOINED_BASH` with backslash-newlines deleted and
      a lone carriage return a word character, `_JOINED_DASH` with dash's `$'` and `&>`,
      `_BLANK_BASH` / `_BLANK_DASH` with heredoc bodies blanked where a quote follows a
-     body's first line break; a delimiter they cannot end is `_UNREAD_DELIMITER`), each made
-     only where it differs; `_STARTERS` (`_Starter`) walks the command a package or
-     environment runner starts beside it, refused past `_MAX_STARTS` places or past one
-     `_start_budget` per decision. Since 1.3.13 `at`, `batch`, `crontab`, the nix-shell
+     body's first line break; a delimiter they cannot end is `_UNREAD_DELIMITER`, an
+     `_Unreadable` since 1.4.0), each made only where it differs; `_STARTERS` (`_Starter`)
+     walks the command a package or environment runner starts beside it, refused past
+     `_MAX_STARTS` places (`_ManyStarts`, which shadow mode's read-on reads again at every
+     place) or past one `_start_budget` per decision (`_TOO_MANY_STARTS`, an `_Unreadable`
+     since 1.4.0; shadow mode's read-on spends a larger budget of its own, and a cell spent
+     below zero marks the line). Since 1.3.13 `at`, `batch`, `crontab`, the nix-shell
      family and GNU `parallel` / `sem` are read with their own option tables, the input
      `xargs`, `find`, `parallel` and `sem` hand on is marked through every wrapper to the
      program that runs it (`_shell_runs_marked`), and each command is judged past its
@@ -1247,8 +1252,43 @@ the config's own gates), `_NEVER_SHADOWED_LAYERS` (`2:approval_binding`),
 `_NEVER_SHADOWED_REASONS`, `_NEVER_SHADOWED_RULES` (a changed frozen policy, a resolver
 that failed), `_NEVER_SHADOWED_POLICIES` (a delegation chain's own refusal, `DelegationCeiling`),
 `_UNDECIDABLE` (unreadable input: `deny_uninspectable` / `uninspectable_argument` in a
-verdict, violation type or rule) and a step-2 denial of a tool `_would_escalate` (step 2
-denies before it weighs the escalation). A new shadowable gate uses the same wrapper; the
+verdict, violation type or rule; since 1.4.0 a shell command the policy could not read at all,
+`ShellCommandDecision.unreadable`: an `_Unreadable` raise, a reader failure, a URL host no
+reading can decide, or such a part `_unreadable_part` finds after a refusal (only under
+shadow mode, `evaluate(shadow=True)`, within the `_Work` budget, which counts what is read
+and grows with the line: a read-past scan that steps over substitutions to the end bash
+gives them (`_SpanReader`) and reads their text, places heredocs and reads their bodies as
+bash does, and reads an unsure text a second way too (`_Walk.unsure_reading`, bash 3.2's
+span ends and unsure heredocs as commands), and raises `_Unreadable` on a construct bash 5.3,
+bash 3.2, dash and zsh read differently (a heredoc left due, `EOF)`, `_comment_is_text`, an
+unpaired paren in `${`, `_GROUP_CODE`, `_qualifier_runs`, `=(`, a zsh range,
+any `((` command bar `for ((` and `_Arithmetic` texts, `_SUBSCRIPT_SPLITS`), a read-past walk, `_Walk.read_past`, of the
+text as written and of each shell's text where it differs (1.3.11's `_JOINED_BASH` and
+`_JOINED_DASH`, `_read_on_reads`), that reads
+on into what a stopped command launches and counts a script the line feeds a shell on stdin
+(`_StdinScript`, raised again as `_Unreadable` by `_Walk._command` on a fed line, and raised
+by a bare `_Starter` and by parallel, at, batch and crontab reading stdin,
+`_parallel_fed_files` (a `--retry-failed` joblog too, whatever parallel's reader refused
+first) / `_queue_files`, `crontab -e` included, and on any line when one of
+those files is a process substitution, `_SubstitutedScript`; a heredoc delimiter
+written with `$'...'` or `$"..."` makes the read-past scan unsure, since dash ends it
+elsewhere; a shell ssh opens, `_runs_through_ssh`, stays
+plain) or reads from a descriptor or a process substitution
+(`_feeds_a_script`), a shell's `-c` program a substitution builds, fed or not
+(`_Walk._refuse_built_program`), eval, trap or alias run on what a command printed unless
+it is one of `_SHELL_SETUP_PRINTERS` (`_Walk._refuse_evaluated_output`), a value the shell
+evaluates again that holds a command
+(`_Walk._runs_values`), eval's text and a `!` git alias's line, each command 1.3.14 decides on its own
+(`_read_on_commands`: add a new reader there too), and the whole earlier lines
+before a line it cannot split), which step 2.77
+gives the rule id `shell_command:uninspectable_argument` unless the host's own
+`unreadable_host` decides) and a step-2 denial of a tool `_would_escalate` (step 2
+denies before it weighs the escalation). `_shadowed`'s test is `_shadow_waives` (1.4.0):
+step 2.77 reads it before it returns a deny and, when the policy names an approver
+(`_names_approver`: not the `_DeferToHost` object a door installs, which `_stand_in` records by
+identity), asks it (`_resolve_escalation`) about a refusal shadow mode would waive, as about an
+`ask` verdict, recording the refusal with `_note_shadowed` only on a grant (a denial is an
+enforced refusal). A new shadowable gate uses the same wrapper; the
 decision-record test's regex reads it. The gates' `on_blocked` calls are held while
 `_pre_execution`'s own code runs (`_HeldCallbacks.holding()`: active, on the owning thread,
 not yet released; `_drive` / `_drive_async` clear `active` while an approver decides, so a

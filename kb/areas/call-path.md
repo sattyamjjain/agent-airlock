@@ -191,9 +191,129 @@ Shadow mode never waives a refusal that protects the run or that the policy does
 - input a gate could not read (`guards.UNDECIDABLE_REASONS`: `deny_uninspectable`,
   `uninspectable_argument` and, since 1.3.8, a URL host no check can read, such as
   `malformed_authority` and the shell's `unreadable_host`). A guard that refuses several
-  values reports one of these first, so a waived refusal never stands in front of it;
+  values reports one of these first, so a waived refusal does not stand in front of it.
+  Since 1.4.0 this includes a shell command the shell policy could not read at all (a NUL
+  character, a value that is neither text nor an argv, bytes that are not UTF-8, a reader
+  failure, and the nesting limits: more separately judged commands than the budget (64) or
+  known commands and the text su runs past the character budget, and wrappers, Python
+  modules, expansions or subscripts nested too deep) and, of 1.3.14's refusals, a file the
+  line writes and then sources or runs by a path without showing its text, and a value `read` takes from what the line
+  feeds): `ShellCommandDecision.unreadable`, rule
+  id `shell_command:uninspectable_argument`. A refusal found first on the line or on another
+  argument keeps its words and takes the mark: under shadow mode only (step 2.77 passes
+  `evaluate(shadow=True)`; an enforcing decision never reads on and costs what 1.3.x did),
+  the read-on walks past each command it cannot follow and reads the URL hosts of a reading
+  it stopped judging, within a work budget that grows with the line (`_Work`: twice the
+  decision's work or a step per 16 characters of the command, whichever is more, plus a
+  floor; the work counted is what was read; past it the refusal is marked). The scanner
+  reads past what stops it (`_Line.scan(read_past=True)`): a substitution is a word whose
+  text is read as a line of its own (`_substituted`) and ends where bash ends it, heredocs,
+  comments and `case` inside it read; a heredoc is placed only where bash places one, its
+  delimiter the word as bash takes it, and its body read where bash reads it (an unquoted
+  one's substitutions too); an array the shell runs from is read past, and an unclosed quote
+  or substitution is unreadable, so twenty `env` wrappers beside `: $(:)` are refused
+  wherever either sits. Where the scan is unsure of a heredoc, or bash 3.2 ends a
+  substitution elsewhere, the command is read a second time that way too, and either
+  reading's finding counts ([why](../decisions/2026-12-23-read-on-reads-a-line-as-bash-does.md)).
+  Where a shell's own text of the line differs from the text as written (1.3.11's joined
+  texts: bash's, without backslash-newlines and with a lone carriage return a word
+  character, then dash's, with its `$'` and `&>`), that text is read on the same way after
+  it, so a script fed to a shell that only bash's or dash's text shows is not waived; the
+  texts with heredoc bodies blanked are read on only when every body is text alone
+  (`_blanked_unreadable`), as an enforcing policy reads them. Each text read gets its own work allowance, and the runners the read-on
+  walks spend a start budget of their own, `_READ_ON_FACTOR` times a decision's for each
+  text, since the read-on reads more than the decision did; spent past zero, the line is
+  marked even where a reader turned the budget's refusal into one of its own. A starter a
+  decision refuses for more places than it follows (`_ManyStarts`, past `_MAX_STARTS`) is
+  read on at every place, within that budget.
+  A construct the supported shells (bash 5.3, bash 3.2, dash, zsh) read differently, or one
+  the scan could only approximate, is unreadable instead: a heredoc left due past the end of
+  what holds it (`_SpanReader._pop`) or a delimiter line that also closes it (`EOF)`); a
+  comment in a substitution whose text read as commands would move its end
+  (`_comment_is_text`); a parameter expansion there with an unpaired `(` or `)`; a glob group
+  holding a substitution or a quote (`_GROUP_CODE`), a zsh qualifier that runs code
+  (`_qualifier_runs`), zsh's `=(...)` and a zsh range; any `((...))` command, whose text
+  dash runs as commands (`_Line._arithmetic_command`; `for ((` and the `((` texts the scan
+  makes of `$((...))`, `$[...]` and subscripts, `_Arithmetic`, are exempt); and a subscript
+  holding `_SUBSCRIPT_SPLITS`; a heredoc delimiter 1.3.11's joiner cannot end (`E(x)`, which
+  zsh runs past where bash and dash stop, or an expansion other than a plain `$NAME`), while
+  one written with `$'...'` or `$"..."`, which dash ends at a `$EOF` line where bash ends it at
+  `EOF`, makes the scan unsure, so the body is also read as commands; and a
+  line whose runners start more than 1.3.11's start budget follows. So is a shell's `-c` program, or the operand it runs, that a
+  substitution builds at run time, fed or not (`_Walk._refuse_built_program`: the marker in
+  the text, in a value the line gives it or in an array element, `_array_forms_in`; a
+  shell the walk runs, an other shell, sg's line,
+  the `-c` line `_launched_past` reads, and su's or runuser's through `_su_commands`);
+  single-quoted text is not
+  ([why](../decisions/2026-12-23-shadow-refuses-ambiguous-lines.md)). So is an eval, trap or
+  alias run on what a command printed, in its words or through a value the line set from a
+  substitution, unless each such command is a shell-setup printer of `_SHELL_SETUP_PRINTERS`
+  (`_Walk._refuse_evaluated_output`, `_prints_shell_setup`; the scan keeps each word's
+  substitution texts in `_Line.word_substitutions`, the walk in `word_bodies`,
+  `substituted_values` and `value_names`)
+  ([why](../decisions/2026-12-26-shadow-eval-of-command-output.md)). By the same rule so is a
+  command line another program starts (`watch "$(cat f)"`, `flock -c`, `script -c`, a `!` git
+  alias; `_Walk._refuse_launched_output`), and so is a file the line writes, whose text it does
+  not show, that a shell runs or reads as it starts (`curl -o f URL; sh f`,
+  `bash --rcfile f -i`; `_shell_file_runs`) ([why](../decisions/2026-12-27-shadow-refuses-unread-scripts-and-built-commands.md)).
+  Only an extended glob still stops a line; the lines before it,
+  up to the last line break before which only whole commands stand, are read (`f()` with
+  its body on the next line, an open loop or a trailing `|` is not whole). A program a shell runs with `-c`
+  is read the same way wherever the walk runs that shell, every command around it passed
+  over whole; a command stopped by a reason it cannot follow is read on into what it starts
+  (`_Walk._launched_past`: its `NAME=value` words passed over, a later word naming a
+  program, a shell's `-c` line, the line xargs or find hands a shell, eval's words as a line
+  (with array elements put in, `_Walk._read_on_arrays`, as bash and as zsh read an
+  index or a bare `$X`, in a shell's, su's and sg's words too; since 1.3.14 an enforcing policy reads the same
+  `array_sets`),
+  the line a `!` git alias runs, `_GitAlias`). `trap`, `alias`, `su` and `runuser` stop at
+  a substitution anywhere in their words first (`_SHELL_TEXT_STOPS`), bar a `-c` program
+  built at run time (above); a line ssh runs and a heredoc's data are not read. A script
+  the line feeds a shell on stdin (a pipe, `<`, a
+  heredoc, a here-string, `coproc`, `>(...)`, which sets `_Line.feeds`, a pager or filter a
+  program feeds, `GIT_PAGER`, which only a read-past walk follows) is unreadable, and so is a
+  command that opens such a shell (su, `sudo -s`, `chroot` or a runner with no command, one
+  a value names, a package or environment starter with none, such as `nix-shell` or `nix
+  develop`), one that hands what stdin holds to a shell (parallel with no command and no
+  input file but stdin's, or `--retry-failed` with a joblog that may be stdin or no `-a`
+  file, whatever refused it first; at and batch with no `-f` file, crontab given `-` or no
+  file), a
+  shell reading its program from a descriptor the line feeds or from a
+  process substitution (`_Walk._feeds_a_script`: a script, `.` / `source`, `BASH_ENV` /
+  `ENV`, `--rcfile` / `--init-file`), `sh -c` with no command, and a shell line built from
+  a substitution on a fed line, wherever the read-on reaches it: `_StdinScript`, raised
+  where 1.3.x raised a plain `_Unanalyzable`, becomes `_Unreadable` in a read-past walk on a
+  line with `stdin_fed` ([why](../decisions/2026-12-23-shadow-enforces-stdin-scripts.md)). A
+  shell with nothing fed to it, one ssh opens (`_runs_through_ssh`), an interpreter or
+  tool reading stdin, parallel, at, batch or crontab reading a named file, and `crontab -e`
+  on a line that feeds nothing stay waivable (on a fed line the editor reads stdin: vi as
+  keystrokes, `EDITOR=tee` copying it into the crontab). A value the line gives a variable the shell evaluates
+  again (`rerun`, `rerun_operands`, `_Walk.evaluated_names`: `${x@P}`, zsh's `${(e)x}` and
+  `print -P`, arithmetic and `for ((...))`, `declare -i`, a setter's `$` operand, a
+  nameref's target, `compgen -W`'s words) that holds `_RERUN_CODE` or
+  `_EXPANDING_SUBSCRIPT` is unreadable too (`_Walk._runs_values`); a plain subscript is not
+  (`$((x))` over `x='a[1]'`), since the first reading allows `x='a[1]'; (( x ))`. A URL host no reading can
+  decide is read further: since 1.3.10 the walk reads every command of a line and of a
+  program a command runs past a refusal there, and such a host is the refusal's own reason
+  (`unreadable_host`) in both modes. A command it read but cannot follow (substitution,
+  inline code, more values, readings or `file:` text than it reads, more module readings
+  than it reads) is still waived, so a shadow rollout sees no new refusal of ordinary
+  complex lines ([why](../decisions/2026-12-20-shadow-never-waives-unreadable-shell.md));
 - a step-2 denial of a tool that would escalate (otherwise `pay` ran with no approval);
 - a quarantine ([why](../decisions/2026-12-07-quarantine-enforced-under-shadow.md)).
+
+A shadow policy with an approver asks it, since 1.4.0, about a step-2.77 refusal shadow mode
+would waive (`_shadow_waives`, the test `_shadowed` uses), as it asks about a command the
+rules answer `ask`: otherwise a reading that turned an ask into a deny ran the call
+unasked. The approver's deny, timeout or failure refuses, as an enforced refusal: no
+`shadow_refusals` entry and an `on_blocked` call with no `shadow` mark. Its grant runs the
+call, and only then is what 2.77 found recorded (`_note_shadowed`). Only an approver the
+policy names is asked (`_names_approver`): the exact `_DeferToHost` object a door installs
+when the policy names none is recorded by `core._stand_in` (by identity, held weakly), so a
+door keeps recording the refusal and allowing the call, while a `_DeferToHost` or a subclass
+the policy names itself is asked.
+With no approver, and in enforce mode, nothing changed
+([why](../decisions/2026-12-22-shadow-approver-asked-about-shell-refusals.md)).
 
 Also: delegation refuses a shadow child under an enforcing parent. A gate configured to warn
 (`ToolArgSinkGuard`, `SequenceGuard`, `ActionContradictionGate`, `AmplificationBudget`)

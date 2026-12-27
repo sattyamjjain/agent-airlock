@@ -1050,7 +1050,27 @@ followed, and a shell's name that is only another program's argument behind one 
 
 The refusal names the program, never the rule or the whole command: `policy_violation`
 with `violation_type` `shell_command_denied`, or `shell_command_unanalyzable` saying what
-could not be followed. The decision record's layer is `2.77:shell_command`.
+could not be followed. The decision record's layer is `2.77:shell_command`. A command the
+policy could not read at all (a NUL character, a value that is neither text nor an argv,
+bytes that are not UTF-8, a reader failure, more separately judged commands than the budget
+(64) or a line whose known commands and the text su runs outrun the character budget, or
+wrappers, Python modules, expansions or subscripts nested past their limits) has the rule id
+`shell_command:uninspectable_argument` in the audit record, and since 1.4.0
+[shadow mode](shadow-mode.md) enforces its refusal. So does a refusal whose line or call also
+holds such a command: the refusal keeps its words, so it may name another command's rule.
+A shadow-mode policy reads on past the commands it cannot follow to find one, within a
+work budget (a line it cannot finish reading counts as unreadable); an enforcing one does not
+read on. The [shadow mode](shadow-mode.md) page says what the read-on passes over
+(substitutions, read as lines of their own, heredoc bodies, unclosed quotes, which are
+unreadable, the program a command it cannot follow starts, `eval`'s text and a `!` git
+alias), where a reason still stops it (an extended glob, and `trap` and `su -c`), that a
+heredoc's data and a line `ssh` runs are not read, and that a script the line feeds a shell
+on stdin (`bash <<EOF`, `echo ... | sh`, `sh < script.sh`, `echo id | sh /dev/stdin`), a
+process substitution a shell runs as a script (`sh <(curl ...)`, `. <(...)`) and a value the
+shell evaluates again that holds a command (`x='$(id)'; : "${x@P}"`) are refused as
+unreadable. A URL host no reading can decide that
+the walk reaches past a refusal (since 1.3.10) is the refusal's own reason,
+`shell_command:unreadable_host`.
 
 ## Git remotes
 
