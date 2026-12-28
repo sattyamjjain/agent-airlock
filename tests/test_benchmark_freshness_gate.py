@@ -28,6 +28,7 @@ import pytest
 from scripts.check_benchmark_freshness import (
     BENCHMARKS,
     MAX_AGE_DAYS,
+    SNAPSHOTS,
     _index_date_mismatches,
     _nav_block,
     _nav_gaps,
@@ -45,6 +46,8 @@ def _readme_with(
     gateway_date: _dt.date,
     *,
     drop_marker_for: str | None = None,
+    dates: dict[str, _dt.date] | None = None,
+    snapshot_word: str = "snapshot",
 ) -> str:
     """A synthetic README carrying one line per identifier the gate knows about.
 
@@ -55,6 +58,8 @@ def _readme_with(
     Args:
         gateway_date: Date to stamp on the gateway row (the one aged in staleness tests).
         drop_marker_for: Identifier to emit *without* a date, for the structural test.
+        dates: Dates for other rows, by identifier.
+        snapshot_word: What a :data:`SNAPSHOTS` row calls itself.
     """
     fresh = _today().isoformat()
     lines = []
@@ -63,8 +68,10 @@ def _readme_with(
             lines.append(f"| row for `{identifier}` with no date |")
             continue
         date = gateway_date if "vs_gateway" in identifier else _today()
+        date = (dates or {}).get(identifier, date)
+        note = f", {snapshot_word}" if identifier in SNAPSHOTS else ""
         marker = "re-measured live" if "vs_gateway" in identifier else "last verified"
-        lines.append(f"| row · _{marker} {date.isoformat()}_ · `{identifier}` |")
+        lines.append(f"| row · _{marker} {date.isoformat()}{note}_ · `{identifier}` |")
     assert fresh  # keeps the helper honest if BENCHMARKS is ever emptied
     return "\n".join(lines)
 
@@ -79,6 +86,64 @@ def patched_readme(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         monkeypatch.setattr("scripts.check_benchmark_freshness._README", path)
 
     return _install
+
+
+class TestTheHarnessRowIsASnapshot:
+    """One row does not expire. Everything else about it is still checked."""
+
+    HARNESS = "benchmarks.harness_injection"
+    OLD = _dt.timedelta(days=400)
+
+    def test_it_is_the_only_one(self) -> None:
+        assert {self.HARNESS} == SNAPSHOTS
+
+    def test_its_age_does_not_block_a_release(self, patched_readme, capsys) -> None:
+        patched_readme(_readme_with(_today(), dates={self.HARNESS: _today() - self.OLD}))
+        assert main(["--release"]) == 0
+        assert "(snapshot, no age limit)" in capsys.readouterr().out
+
+    @pytest.mark.parametrize("identifier", sorted(set(BENCHMARKS) - SNAPSHOTS))
+    def test_any_other_row_over_30_days_still_does(self, patched_readme, capsys, identifier):
+        old = _today() - _dt.timedelta(days=MAX_AGE_DAYS + 1)
+        patched_readme(
+            _readme_with(_today(), dates={identifier: old, self.HARNESS: _today() - self.OLD})
+        )
+        assert main(["--release"]) == 1
+        err = capsys.readouterr().err
+        assert BENCHMARKS[identifier][0] in err
+        assert BENCHMARKS[self.HARNESS][0] not in err
+
+    @pytest.mark.parametrize("argv", [[], ["--release"]])
+    def test_it_still_needs_its_date(self, patched_readme, capsys, argv) -> None:
+        patched_readme(_readme_with(_today(), drop_marker_for=self.HARNESS))
+        assert main(argv) == 1
+        assert BENCHMARKS[self.HARNESS][0] in capsys.readouterr().err
+
+    @pytest.mark.parametrize("argv", [[], ["--release"]])
+    def test_the_readme_has_to_call_it_a_snapshot(self, patched_readme, capsys, argv) -> None:
+        patched_readme(_readme_with(_today(), snapshot_word="current"))
+        assert main(argv) == 1
+        assert "must say 'snapshot'" in capsys.readouterr().err
+
+    @pytest.mark.parametrize(
+        ("old", "new", "problem"),
+        [
+            ("(snapshot, not refreshed monthly)", "", "must say 'snapshot'"),
+            ("| 2026-12-22 (snapshot", "| 2026-12-21 (snapshot", "README says"),
+        ],
+    )
+    def test_the_landing_page_row_has_to_agree(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, old: str, new: str, problem: str
+    ) -> None:
+        text = (_ROOT / "docs" / "benchmarks" / "index.md").read_text(encoding="utf-8")
+        assert text.count(old) == 1
+        page = tmp_path / "index.md"
+        page.write_text(text.replace(old, new), encoding="utf-8")
+        monkeypatch.setattr("scripts.check_benchmark_freshness._BENCHMARK_INDEX", page)
+        readme = _ROOT / "README.md"
+        problems = _index_date_mismatches(readme.read_text(encoding="utf-8"), readme)
+        assert len(problems) == 1
+        assert problem in problems[0]
 
 
 class TestTheGateFiresWhenItShould:

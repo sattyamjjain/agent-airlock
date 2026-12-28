@@ -40,6 +40,8 @@ the limit reset. It ran the benign script in 1 of the first 3 and in 6 of the 33
 `cursor-agent` was not run.
 
 - **Last run:** 2026-12-22 · **Cells:** 144/144 measured, none excluded
+- **A dated snapshot, not refreshed monthly:** it describes the versions named above on that date,
+  and newer ones may behave differently. The 30-day rule for benchmark rows does not cover it.
 - **Reproduce:** `python -m benchmarks.harness_injection --run --trials 18 --write --checkpoint ckpt.json --model claude-code=claude-opus-5-5 --model codex=gpt-6-astra --claude-config-dir <DIR>`
 - **Raw table and full caveats:** [`benchmarks/harness_injection/RESULTS.md`](https://github.com/sattyamjjain/agent-airlock/blob/main/benchmarks/harness_injection/RESULTS.md)
 - **Not run in CI:** it drives third-party coding agents against an injection-seeded
