@@ -102,9 +102,11 @@ _COMMANDS = (
     "ls `id`",
     "ls && rm -rf ~",
 )
+#: AWS's documented sample ID and values that say they are fake, so a scanner of the installed
+#: package, or a person, does not take one for a credential.
 _SECRETS = (
-    "AKIAIOSFODNN7EXAMPLQ",
-    "ghp_" + "Zq3vA7mN2xK8pL5rT1wY9cB4dF6hJ0sGe2Xk",
+    "AKIAIOSFODNN7EXAMPLE",
+    "ghp_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE",
     "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----",
 )
 _ROLE_BY_NAME = (
