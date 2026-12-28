@@ -58,6 +58,10 @@ Agent-Airlock preserves `__signature__` and `__annotations__` so frameworks can 
 | [`webhook_approver.py`](webhook_approver.py) | An approver for `SecurityPolicy(approver=...)` that asks a person through an HTTPS webhook (HMAC-SHA256 both ways, poll on 202), with a loopback approval service; Airlock ships no approval channel, so this is yours to adapt (`--auto grant` / `--auto deny` for CI) |
 | [`hr_dismissal_escalation.py`](hr_dismissal_escalation.py) | Dismissal and discipline run only after a person approves that exact call, once (approval ledger; EU Quality Jobs Act proposal, not yet law) |
 | [`agt_policy_backend.py`](agt_policy_backend.py) | Airlock's argument contract as a policy backend inside Microsoft's Agent Governance Toolkit (`PolicyEvaluator.add_backend`). An example, not a shipped adapter; it needs the toolkit's pinned environment (`benchmarks/vs_agt/requirements-agt.txt`) |
+| [`capability_union_boundary.py`](capability_union_boundary.py) | Two individually approved leases, one to read files and one to reach the network, each fine alone: the second is denied because of the combination |
+| [`escalation_threshold.py`](escalation_threshold.py) | Transfers under $500 proceed; over $500 ask a human |
+| [`handle_capability.py`](handle_capability.py) | A handle passed as an argument is a bearer capability, so check who issued it, its scope and its expiry |
+| [`model_tier_budget.py`](model_tier_budget.py) | Per-model-tier cost budget: a worst-case estimate is checked against the tier's cap before the tool runs |
 
 ### MCP Integration
 
@@ -76,6 +80,7 @@ Agent-Airlock preserves `__signature__` and `__annotations__` so frameworks can 
 
 | File | Framework | Key Features |
 |------|-----------|--------------|
+| [`google_adk_integration.py`](google_adk_integration.py) | Google ADK | `wrap_agent`, deny-by-default policy (no API key), refused call |
 | [`langchain_integration.py`](langchain_integration.py) | LangChain | @tool decorator, create_agent, Pydantic schemas |
 | [`langgraph_integration.py`](langgraph_integration.py) | LangGraph | StateGraph, ToolNode, multi-agent routing |
 | [`crewai_integration.py`](crewai_integration.py) | CrewAI | Multi-agent crews, role-based access |
@@ -202,7 +207,7 @@ python examples/fastmcp_integration.py
 
 ## Need Help?
 
-- 📖 [Full Documentation](https://github.com/sattyamjain/agent-airlock#readme)
+- 📖 [Full Documentation](https://github.com/sattyamjjain/agent-airlock#readme)
 - 🔒 [Security Guide](../docs/SECURITY.md)
 - 🤝 [Compatibility Guide](../docs/COMPATIBILITY.md)
-- 🐛 [Report Issues](https://github.com/sattyamjain/agent-airlock/issues)
+- 🐛 [Report Issues](https://github.com/sattyamjjain/agent-airlock/issues)
