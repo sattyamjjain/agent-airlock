@@ -12,7 +12,7 @@ though no test here runs either. The hook wraps no tool.
 pip install "agent-airlock[agno]"
 ```
 
-Verified on agno 3.3.1 by real agent runs in CI (`tests/integrations/real_sdk/test_agno.py`);
+Verified on agno 3.3.1 and 3.3.6 by real agent runs in CI (`tests/integrations/real_sdk/test_agno.py`);
 another version gets a one-time `UserWarning`.
 
 ## Quickstart

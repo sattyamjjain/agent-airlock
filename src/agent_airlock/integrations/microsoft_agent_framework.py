@@ -52,7 +52,7 @@ __all__ = [
     "AirlockFunctionMiddleware",
 ]
 
-SUPPORTED_AGENT_FRAMEWORK_VERSIONS: tuple[str, ...] = ("1.26.0",)
+SUPPORTED_AGENT_FRAMEWORK_VERSIONS: tuple[str, ...] = ("1.26.0", "1.29.0")
 """agent-framework-core versions this adapter has been verified against, by real agent
 runs (``tests/integrations/real_sdk/test_microsoft_agent_framework.py``). Another version
 warns once."""

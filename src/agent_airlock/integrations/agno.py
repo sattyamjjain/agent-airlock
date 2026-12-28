@@ -67,7 +67,7 @@ __all__ = [
     "AirlockAgnoHook",
 ]
 
-SUPPORTED_AGNO_VERSIONS: tuple[str, ...] = ("3.3.1",)
+SUPPORTED_AGNO_VERSIONS: tuple[str, ...] = ("3.3.1", "3.3.6")
 """agno versions this hook has been verified against, by real agent runs
 (``tests/integrations/real_sdk/test_agno.py``). Another version warns once."""
 

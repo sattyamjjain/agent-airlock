@@ -11,7 +11,7 @@ pip install "agent-airlock[agent-framework]"
 ```
 
 The extra installs `agent-framework-core`; add the provider package you use. Verified on
-agent-framework-core 1.26.0 by real agent runs in CI
+agent-framework-core 1.26.0 and 1.29.0 by real agent runs in CI
 (`tests/integrations/real_sdk/test_microsoft_agent_framework.py`); another version gets a
 one-time `UserWarning`.
 

@@ -94,6 +94,7 @@ SUPPORTED_CREWAI_VERSIONS: tuple[str, ...] = (
     "1.14.5a2",
     "1.15.22",
     "1.15.44",
+    "1.15.55",
 )
 """CrewAI versions this adapter has been smoke-tested against.
 
@@ -108,7 +109,8 @@ wrapped, and under a deny-all policy ``Tool.run`` and the structured-tool
 path an agent run uses were both refused without the tool body running.
 
 1.15.44 is verified by the real-SDK tests CI's ``integrations`` job runs (0.15.0,
-``tests/integrations/real_sdk/test_crewai.py``) on a real ``Crew``.
+``tests/integrations/real_sdk/test_crewai.py``) on a real ``Crew``. So is
+1.15.55 (run 2026-12-27).
 """
 
 _INSTALL_HINT = (
