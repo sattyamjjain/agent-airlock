@@ -10,8 +10,8 @@ class AgentAirlock < Formula
 
   desc "Type-checker and contract layer for AI agent tool calls"
   homepage "https://github.com/sattyamjjain/agent-airlock"
-  url "https://files.pythonhosted.org/packages/9d/d9/8028992ed18ed6b0f1ebe69d73c9a9b8748aeb91b5da423d9c1658d6e014/agent_airlock-1.3.13.tar.gz"
-  sha256 "8e41ecf9e7f36de895a2844c51ad8a0a9fd5c4ffe0cf5b4de59c14aaa1740916"
+  url "https://files.pythonhosted.org/packages/a7/0f/f87612e6e0a8e22ea04881542bc4099c79d4f9ca9b382e4b13419b3fe4a0/agent_airlock-1.3.14.tar.gz"
+  sha256 "0fc94ffef52812910a48d473adfe1511bab679f30951ad5fd42ecb01d4edd31c"
   license "Apache-2.0"
 
   depends_on "pydantic" => :no_linkage
