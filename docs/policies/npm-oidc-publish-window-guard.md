@@ -564,13 +564,14 @@ someone edited a JSON file.
   authenticated rate limit. `--since YYYY-MM-DD` limits it to advisories published since
   then. It filters on the publish date because GitHub re-touches old malware advisories in
   bulk, so an update-date window is most of the feed.
-- The shipped snapshot, `malware_blast_2026_11_20.json`, holds advisories published since
-  2026-10-11: 2,860 advisories, 4,450 entries (2,619 exact releases, 1,831 whole packages),
-  531 KB, among them GHSA-m5xq-h2p4-962g. It replaces `malware_blast_2026_11_14.json`
-  (2,376 advisories, 3,857 entries); the older files stay in `data/` and the loader reads
-  the newest. One advisory in the 2026-11-14 file, GHSA-q2mc-9hgr-vmx2
+- The shipped snapshot, `malware_blast_2026_12_27.json`, holds advisories published since
+  2026-10-11: 5,207 advisories, 9,372 entries (6,123 exact releases, 3,249 whole packages),
+  1.1 MB. It replaces `malware_blast_2026_11_20.json` (2,860 advisories, 4,450 entries,
+  among them GHSA-m5xq-h2p4-962g); the older files stay in `data/` and the loader reads
+  the newest. GitHub withdrew GHSA-68q3-vw3h-2mrf (`futrou` 2.0.40) on 2026-12-25, so it is
+  not in the new one. One advisory in the 2026-11-14 file, GHSA-q2mc-9hgr-vmx2
   (`screenshot-desktop` 1.16.0), was withdrawn by GitHub on 2026-11-16 and is not in the
-  new one; two in the 2026-11-11 file were withdrawn on 2026-11-13. When
+  2026-11-20 one; two in the 2026-11-11 file were withdrawn on 2026-11-13. When
   counted on 2026-11-10, the whole feed was 121,888 malware advisories, mostly from three
   waves (July, August and September 2026); a snapshot of the last 90 days alone was 87,842
   entries and 9.8 MB, took about 0.7 s and 73 MB to load, and would add that much to the

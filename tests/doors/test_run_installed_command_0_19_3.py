@@ -17,13 +17,14 @@ from __future__ import annotations
 
 import argparse
 import os
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from agent_airlock.cli import run as run_cli
-from agent_airlock.mcp_spec import malware_lookup, release_age
+from agent_airlock.mcp_spec import malware_advisory_feed, malware_lookup, release_age
 from tests._installed_trees import executable, npm_prefix, python_prefix
 
 MALWARE: dict[tuple[str, str, str], tuple[str, ...] | None] = {
@@ -40,6 +41,18 @@ class _NoRegistry:
 
     def __call__(self, kind: str, name: str, version: str | None) -> Any:
         raise AssertionError(f"registry asked about {kind} {name} {version}")
+
+
+@pytest.fixture(autouse=True)
+def pinned_snapshot(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The 2026-11-20 malware snapshot, which lists none of these packages: the lookup has to
+    find them, whatever a later snapshot holds."""
+    monkeypatch.setattr(
+        malware_advisory_feed, "_newest_snapshot_name", lambda root: "malware_blast_2026_11_20.json"
+    )
+    malware_advisory_feed.load_malware_blast_snapshot.cache_clear()
+    yield
+    malware_advisory_feed.load_malware_blast_snapshot.cache_clear()
 
 
 @pytest.fixture

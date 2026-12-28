@@ -101,8 +101,10 @@ class _Events:
 
 @pytest.fixture(autouse=True)
 def snapshot_2026_11_20(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """The 2026-11-20 snapshot, which lists none of the five, whatever ships later."""
+    """The 2026-11-20 snapshot, which lists none of the five, whatever ships later, and its
+    day as the clock its age is read by (``tests/conftest.py`` gives the newest one's)."""
     monkeypatch.setattr(malware_advisory_feed, "_newest_snapshot_name", lambda root: SNAPSHOT)
+    monkeypatch.setattr(guard_module, "_utc_now", lambda: datetime(2026, 11, 20, 12, tzinfo=UTC))
     malware_advisory_feed.load_malware_blast_snapshot.cache_clear()
     yield
     malware_advisory_feed.load_malware_blast_snapshot.cache_clear()
