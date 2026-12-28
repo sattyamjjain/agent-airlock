@@ -81,7 +81,7 @@ share is refused, and a namespaced tool is checked under its qualified name (`fs
 
 Both forms check exactly what the tool receives: the arguments are parsed once, a number
 JSON cannot carry (`1e400`) is refused, and the tool gets the checked value re-serialized,
-never the model's raw string. A run cancelled while Airlock answered does not run the tool. Checked against `@openai/agents-core` 0.23.1:
+never the model's raw string. A run cancelled while Airlock answered does not run the tool. Checked against `@openai/agents-core` 0.25.0:
 the tests run a real agent, with a scripted model, against a real `airlock serve`, both
 with the wrapped tools and with the guardrail on a function tool.
 
