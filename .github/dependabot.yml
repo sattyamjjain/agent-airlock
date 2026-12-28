@@ -12,6 +12,9 @@ version: 2
 updates:
   - package-ecosystem: pip
     directory: "/"
+    # The /requirements entry below owns these locks.
+    exclude-paths:
+      - "requirements/**"
     schedule:
       interval: weekly
       day: monday
@@ -26,7 +29,7 @@ updates:
         patterns: ["mkdocs*", "pymdown-extensions"]
     commit-message:
       prefix: "chore(deps)"
-    labels: ["dependencies"]
+    labels: []
 
   - package-ecosystem: github-actions
     directory: "/"
@@ -40,7 +43,7 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: "ci(deps)"
-    labels: ["dependencies", "ci"]
+    labels: []
 
   # Hash-pinned locks for the tools CI and the release run (requirements/*.txt, each
   # compiled from its .in with `uv pip compile --universal --generate-hashes`).
@@ -56,7 +59,7 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: "chore(deps)"
-    labels: ["dependencies"]
+    labels: []
 
   # Base images pinned by digest: the sandbox test image, the serve image, the gateway
   # benchmark's echo server and the ClusterFuzzLite build image.
@@ -79,7 +82,7 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: "chore(deps)"
-    labels: ["dependencies"]
+    labels: []
 
   - package-ecosystem: npm
     directories: ["/clients/typescript", "/tools/ci/claude-code"]
@@ -99,7 +102,7 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: "chore(deps)"
-    labels: ["dependencies"]
+    labels: []
 
   - package-ecosystem: maven
     directory: "/clients/java"
@@ -113,7 +116,7 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: "chore(deps)"
-    labels: ["dependencies"]
+    labels: []
 
   - package-ecosystem: nuget
     directory: "/clients/dotnet"
@@ -127,4 +130,4 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: "chore(deps)"
-    labels: ["dependencies"]
+    labels: []
