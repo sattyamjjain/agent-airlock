@@ -42,8 +42,5 @@
     "@openai/agents-core": "0.25.0",
     "@types/node": "22.20.8",
     "typescript": "7.1.2"
-  },
-  "overrides": {
-    "tar": "^8.0.2"
   }
 }
