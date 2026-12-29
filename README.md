@@ -1,6 +1,8 @@
 <div align="center">
 
-# Agent-Airlock
+<img src="https://raw.githubusercontent.com/sattyamjjain/agent-airlock/main/plugins/agent-airlock/.claude-plugin/icon.png" alt="" width="96">
+
+# Agent Airlock
 
 ### An in-process contract layer for AI agent tool calls
 
@@ -27,8 +29,8 @@ By [Sattyam Jain](https://www.sattyamjjain.in) · [airlock.sattyamjjain.in](http
 
 ## The problem
 
-An LLM decides which tool to call and what to pass it. Nothing checks the arguments before
-they reach your code.
+An LLM decides which tool to call and what to pass it. Many tool calls reach your code
+without a strict check.
 
 ```python
 # Your tool expects an int. The model sends a string, and invents a parameter.
@@ -38,8 +40,7 @@ transfer_funds(amount="500", to="alice", force=True)
 ```
 
 Type coercion turns `"500"` into `500` and moves on. The invented `force=True` lands in
-`**kwargs` and silently changes behaviour. Neither is a model failure you can prompt away —
-it is a missing contract at the call boundary.
+`**kwargs` and silently changes behaviour. You cannot prompt that away.
 
 ## Quickstart
 
@@ -318,13 +319,14 @@ Per-command pages: [`docs/cli/`](docs/cli/).
 
 | Metric | Value | | Detail |
 |---|---|---|---|
-| **Policy decision** | ~4µs p50 | | the policy or guard check alone (block-rate run), not a whole `@Airlock` call |
+| **Whole call** | +108 µs p50 | | `@Airlock()` defaults, mostly the audit write ([method](benchmarks/overhead/RESULTS.md)) |
+| **Policy decision** | ~4µs p50 | | policy or guard check alone |
 | **Framework integrations** | 19 | | [see above](#framework-support) |
 | **Core dependencies** | 0 | | beyond Pydantic; everything else is an opt-in extra |
 
 ## How numbers are reported here
 
-**A claim in this README is gated by a test, or it is not made.**
+**Counts here are gated by tests. Benchmarks name their command and run date.**
 
 - Counts — tests, CVEs, adapters — are cross-checked against the tree by
   [`tests/test_numeric_claim_parity.py`](tests/test_numeric_claim_parity.py) and siblings.

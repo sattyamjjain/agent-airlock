@@ -1,6 +1,6 @@
 # Airlock Decorator
 
-The main entry point for Agent-Airlock.
+The main entry point for Agent Airlock.
 
 ## Airlock
 
@@ -33,7 +33,7 @@ def my_tool(x: int) -> int:
     return x * 2
 ```
 
-### With UnknownArgsMode (V0.4.0)
+### With UnknownArgsMode
 
 The mode is a config field, `AirlockConfig(unknown_args=...)`. The default is
 `STRIP_AND_LOG`.
@@ -87,7 +87,7 @@ def my_tool(x: int) -> int:
     return x * 2
 ```
 
-### With Dynamic Policy (V0.1.5+)
+### With Dynamic Policy
 
 ```python
 from agent_airlock import Airlock, SecurityPolicy, AirlockContext
@@ -128,7 +128,7 @@ def dangerous_tool(code: str) -> str:
     return eval(code)
 ```
 
-### With Capability Gating (V0.4.0)
+### With Capability Gating
 
 `@requires` only declares what a tool needs. `@Airlock` checks the declaration against the
 `capability_policy` of the `SecurityPolicy` passed as `policy=`, or, when that has none,
@@ -154,7 +154,7 @@ def fetch_and_save(url: str, path: str) -> bool:  # blocked: NETWORK_HTTP is not
     return True
 ```
 
-### With Circuit Breaker (V0.4.0)
+### With Circuit Breaker
 
 `Airlock` takes no circuit-breaker argument. `CircuitBreaker` is its own decorator: stack
 it under `@Airlock`, so it sees the tool's exceptions. Airlock turns an exception into a
@@ -173,7 +173,7 @@ def external_api_call(query: str) -> dict:
     return requests.get("https://api.example.com", params={"q": query}).json()
 ```
 
-### With Cost Tracking (V0.4.0)
+### With Cost Tracking
 
 `Airlock` takes no cost-tracker argument. `CostTracker` is standalone: record each call's
 token usage with `track()`. Amounts are `Decimal`. A `BudgetConfig` limit (per call or
@@ -212,7 +212,7 @@ dated snapshot, `<key>-YYYYMMDD`, at its model's row); a model the table does no
 the table's dearest row; with no `model_id`, at the tracker's own model. See the
 [Policy API](policy.md).
 
-### With Retry Policy (V0.4.0)
+### With Retry Policy
 
 `Airlock` takes no retry argument. `RetryPolicy` is its own decorator: stack it under
 `@Airlock`, so it retries the tool body. Arguments are validated before the body runs, so
@@ -237,7 +237,7 @@ async def async_tool(x: int) -> int:
     return x * 2
 ```
 
-### Streaming Support (V0.1.5+)
+### Streaming Support
 
 `@Airlock` on a generator function masks each item the generator yields, as it would a
 returned value, and runs each step under the call's network airgap and context (until
@@ -325,7 +325,7 @@ result = my_tool(x="invalid")
 # }
 ```
 
-## Safe Types (V0.4.0)
+## Safe Types
 
 ### SafePath
 
@@ -447,7 +447,7 @@ refused, so nothing unchecked is pinned.
 `dns_rebinding_guard=True`, so a public name that resolves to a private address passes;
 turn the guard on, or use `SSRFEgressGuard`, when that matters.
 
-## Capability (V0.4.0)
+## Capability
 
 ```python
 from agent_airlock import Capability
@@ -471,7 +471,7 @@ Named combinations: `FILESYSTEM_ALL` (read, write, delete), `NETWORK_ALL` (HTTP,
 arbitrary), `DANGEROUS` (`PROCESS_SHELL | FILESYSTEM_DELETE | NETWORK_ARBITRARY`) and
 `SAFE_READ` (`FILESYSTEM_READ | DATABASE_READ | NETWORK_HTTPS`).
 
-## CircuitBreaker (V0.4.0)
+## CircuitBreaker
 
 ```python
 from agent_airlock import CircuitBreaker, CircuitState, AGGRESSIVE_BREAKER
@@ -504,7 +504,7 @@ from agent_airlock import (
 )
 ```
 
-### Capability Policies (V0.4.0)
+### Capability Policies
 
 ```python
 from agent_airlock import (
@@ -515,7 +515,7 @@ from agent_airlock import (
 )
 ```
 
-### Circuit Breakers (V0.4.0)
+### Circuit Breakers
 
 `CircuitBreakerConfig` presets, passed to `CircuitBreaker(name, config)`:
 
@@ -527,7 +527,7 @@ from agent_airlock import (
 )
 ```
 
-### Retry Policies (V0.4.0)
+### Retry Policies
 
 `RetryConfig` presets, passed to `RetryPolicy(config)`:
 
@@ -541,7 +541,7 @@ from agent_airlock import (
 )
 ```
 
-### Unknown Args Modes (V0.4.0)
+### Unknown Args Modes
 
 ```python
 from agent_airlock import (
@@ -567,7 +567,7 @@ def my_tool(x: int) -> int:
     return x * 2
 ```
 
-### observe (V0.4.0)
+### observe
 
 Context manager/decorator for observability:
 

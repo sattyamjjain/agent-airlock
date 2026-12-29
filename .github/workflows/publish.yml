@@ -169,13 +169,15 @@ jobs:
         run: |
           set -euo pipefail
           python -m venv /tmp/sbom-env
-          /tmp/sbom-env/bin/pip install --quiet dist/*.whl
+          /tmp/sbom-env/bin/pip install --quiet --report /tmp/pip-report.json dist/*.whl
           python -m venv /tmp/cyclonedx
           /tmp/cyclonedx/bin/pip install --quiet --require-hashes -r requirements/sbom.txt
           mkdir -p release-assets
           /tmp/cyclonedx/bin/cyclonedx-py environment /tmp/sbom-env/bin/python \
             --output-format JSON --mc-type library \
             -o "release-assets/agent-airlock-${GITHUB_REF_NAME}.cdx.json"
+          python3 scripts/complete_sbom.py \
+            "release-assets/agent-airlock-${GITHUB_REF_NAME}.cdx.json" /tmp/pip-report.json
           (cd dist && sha256sum -- *) > release-assets/SHA256SUMS
           cp sigstore-bundles/*.sigstore.json release-assets/
 

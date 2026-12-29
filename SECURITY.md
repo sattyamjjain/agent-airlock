@@ -150,7 +150,7 @@ worth trusting on where it does:
 > explicitly rather than leaving them open.
 
 
-If you discover a security vulnerability in Agent-Airlock, please report it responsibly:
+If you discover a security vulnerability in Agent Airlock, please report it responsibly:
 
 1. **Do NOT create a public GitHub issue**
 2. Report it privately via [**GitHub Security Advisories**](https://github.com/sattyamjjain/agent-airlock/security/advisories/new) ("Report a vulnerability" on the repo's Security tab), or email **sattyamjain96@gmail.com**
@@ -480,7 +480,7 @@ Features and settings to consider for healthcare applications:
    - Use strict policy with role-based tool access
    - Implement agent identity verification
 
-**Note:** Agent-Airlock is not HIPAA-certified. Consult healthcare compliance experts for your specific use case.
+**Note:** Agent Airlock is not HIPAA-certified. Consult healthcare compliance experts for your specific use case.
 
 ### SOC 2
 
@@ -498,12 +498,16 @@ Features relevant to each SOC 2 trust principle:
 
 ## Data Handling
 
-### What Agent-Airlock Collects
+### What Airlock processes on your machine
+
+Airlock sends the maintainer nothing: it has no telemetry, and its logs are files on your
+machine. Whoever runs Airlock is responsible for what those files hold. Masking can miss
+personal data.
 
 | Data Type | Purpose | Storage |
 |-----------|---------|---------|
 | Function signatures | Schema generation | In-memory only |
-| Call arguments | Validation, audit | Audit log (if enabled) |
+| Call arguments | Validation, audit | Audit log (on by default) |
 | Tool outputs | Sanitization | Audit log (sanitized) |
 | Timestamps | Rate limiting, audit | In-memory + audit log |
 | Agent IDs | Policy enforcement | Audit log |
@@ -512,7 +516,8 @@ Features relevant to each SOC 2 trust principle:
 
 Default behavior:
 - In-memory data: Cleared when process exits
-- Audit logs: Append-only, no automatic deletion
+- Audit logs: Append-only, no automatic deletion. The default file is `airlock_audit.json` in
+  the working directory; `AirlockConfig(enable_audit_log=False)` turns it off
 - Conversation state: TTL-based cleanup (default: 1 hour)
 
 **Recommendation:** Implement application-level log rotation and retention policies.
@@ -531,7 +536,7 @@ LLM Request → Airlock Validation → [Audit Log] → Execution → Sanitizatio
 
 ## Incident Response
 
-If you believe Agent-Airlock security has been compromised:
+If you believe Agent Airlock security has been compromised:
 
 1. **Isolate** - Stop affected AI agents
 2. **Collect** - Preserve audit logs for analysis
@@ -554,7 +559,7 @@ Subscribe to security advisories:
 
 ### E2B Sandbox
 
-Agent-Airlock uses [E2B](https://e2b.dev) for sandboxed execution:
+Agent Airlock uses [E2B](https://e2b.dev) for sandboxed execution:
 - Firecracker MicroVM technology
 - E2B describes its own security and audits at https://e2b.dev/security
 

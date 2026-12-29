@@ -26,7 +26,7 @@ Install the core package:
 
 ## Optional Dependencies
 
-Agent-Airlock supports optional features through extras:
+Agent Airlock supports optional features through extras:
 
 ### E2B Sandbox Support
 
@@ -71,7 +71,7 @@ pip install agent-airlock[all]
 
 ### Development Installation
 
-For contributing to Agent-Airlock:
+For contributing to Agent Airlock:
 
 ```bash
 git clone https://github.com/sattyamjjain/agent-airlock.git
@@ -125,7 +125,7 @@ If E2B sandbox fails to connect:
 
 ### Type Checking Errors
 
-Agent-Airlock ships its type hints (`py.typed`). If mypy complains about a third-party
+Agent Airlock ships its type hints (`py.typed`). If mypy complains about a third-party
 package it imports, install that package's stubs, or skip untyped imports:
 
 ```bash

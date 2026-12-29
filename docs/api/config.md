@@ -1,6 +1,6 @@
 # Configuration API
 
-Configuration options for Agent-Airlock.
+Configuration options for Agent Airlock.
 
 ## AirlockConfig
 

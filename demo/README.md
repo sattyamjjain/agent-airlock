@@ -1,4 +1,4 @@
-# Agent-Airlock — live demo
+# Agent Airlock — live demo
 
 **Thesis:** govern the *action* at the execution boundary. An agent gets prompt-injected;
 airlock blocks the dangerous tool call in-process, deterministically, and audits it.

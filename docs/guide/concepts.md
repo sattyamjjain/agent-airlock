@@ -1,6 +1,6 @@
 # Core Concepts
 
-Understanding the key concepts behind Agent-Airlock.
+Understanding the key concepts behind Agent Airlock.
 
 ## The Problem: LLM Tool Calling is Dangerous
 
@@ -62,7 +62,7 @@ def get_customer(id: int) -> dict:
 
 ## The Solution: Defense in Depth
 
-Agent-Airlock implements **six layers of protection**:
+Agent Airlock implements **six layers of protection**:
 
 ```
 ┌─────────────────────────────────────────────────────┐
@@ -172,7 +172,7 @@ Tools should only have access to what they need:
 - Time-based restrictions
 - Network egress control
 
-### 5. Honeypot Deception (V0.3.0)
+### 5. Honeypot Deception
 Return fake data instead of errors to prevent agents from knowing access was blocked:
 
 ```python
@@ -399,7 +399,7 @@ Three habits follow from this reading:
   not pinned to what the tool opens. A string of any other scheme read as a path is rebound
   like any other path.
 
-## Unknown Arguments Mode (V0.4.0)
+## Unknown Arguments Mode
 
 The `UnknownArgsMode` enum replaced the boolean `strict_mode`, which 1.0.0 removed:
 

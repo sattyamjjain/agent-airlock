@@ -1,6 +1,6 @@
-# Contributing to Agent-Airlock
+# Contributing to Agent Airlock
 
-First off, thank you for considering contributing to Agent-Airlock! It's people like you that make Agent-Airlock such a great tool for securing AI agents.
+First off, thank you for considering contributing to Agent Airlock! It's people like you that make Agent Airlock such a great tool for securing AI agents.
 
 ## Code of Conduct
 

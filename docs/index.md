@@ -1,4 +1,4 @@
-# Agent-Airlock
+# Agent Airlock
 
 **An in-process contract layer for AI agent tool calls**
 
@@ -6,9 +6,9 @@
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-green)](https://opensource.org/licenses/Apache-2.0)
 
-## What is Agent-Airlock?
+## What is Agent Airlock?
 
-An LLM decides which tool to call and what arguments to pass it. Agent-Airlock is the
+An LLM decides which tool to call and what arguments to pass it. Agent Airlock is the
 contract at that boundary: strict argument validation with no type coercion, stripping of
 parameters the model invented, and structured `fix_hints` the model can retry against.
 
@@ -70,7 +70,7 @@ When validation fails, Airlock returns structured errors the LLM can understand 
 }
 ```
 
-### Safe Types (V0.4.0)
+### Safe Types
 Built-in types that validate paths and URLs automatically:
 
 ```python
@@ -85,7 +85,7 @@ def fetch_data(url: SafeURL) -> dict:
     return requests.get(url).json()
 ```
 
-### Capability Gating (V0.4.0)
+### Capability Gating
 Fine-grained permission system for tool operations:
 
 ```python
@@ -115,7 +115,7 @@ policy = SecurityPolicy(
 )
 ```
 
-### Circuit Breaker (V0.4.0)
+### Circuit Breaker
 Prevent cascading failures with fault tolerance:
 
 ```python
@@ -152,7 +152,7 @@ def run_user_code(code: str) -> str:
 When E2B is not installed or configured, the call is refused with a blocked response; it is
 not run on your server instead.
 
-### OpenTelemetry Observability (V0.4.0)
+### OpenTelemetry Observability
 Enterprise-grade distributed tracing:
 
 ```python
@@ -177,9 +177,9 @@ def my_tool(query: str, limit: int = 10) -> list:
 # That's it! Your tool is now protected.
 ```
 
-## Why Agent-Airlock?
+## Why Agent Airlock?
 
-| Feature | Enterprise Solutions | Agent-Airlock |
+| Feature | Enterprise Solutions | Agent Airlock |
 |---------|---------------------|---------------|
 | Pricing | $$$$ | **Free & Open Source** |
 | Integration | Proxy/Gateway | **Native Decorator** |
@@ -188,7 +188,7 @@ def my_tool(query: str, limit: int = 10) -> list:
 | Developer UX | Dashboard | **Pythonic API** |
 | Defense Layers | 2-3 | **6 Layers** |
 
-## Defense Layers (V0.4.0)
+## Defense Layers
 
 1. **Validation** - Ghost argument detection, strict type checking
 2. **Policy** - RBAC, rate limits, time restrictions

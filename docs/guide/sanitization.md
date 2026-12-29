@@ -1,6 +1,6 @@
 # PII & Secret Masking
 
-Agent-Airlock detects and masks sensitive data in tool outputs.
+Agent Airlock detects and masks sensitive data in tool outputs.
 
 ## Why Sanitize Outputs?
 

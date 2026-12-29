@@ -185,7 +185,7 @@ ImportError raised while the sandbox call ran also reached it.
 
 ## Serialization
 
-Agent-Airlock uses `cloudpickle` to send the call and JSON to bring the result back:
+Agent Airlock uses `cloudpickle` to send the call and JSON to bring the result back:
 
 ```python
 import base64
