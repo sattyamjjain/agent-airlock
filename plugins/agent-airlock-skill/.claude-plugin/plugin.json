@@ -1,7 +1,7 @@
 {
   "name": "agent-airlock",
   "version": "1.3.14",
-  "description": "The airlock skill: how to guard your own agent tools with the agent-airlock library, choose a policy and read an AIRLOCK_BLOCK refusal. The PreToolUse hook that enforces a policy on Claude Code's own tool calls installs from the repository's marketplace (see README).",
+  "description": "The airlock skill: written guidance for guarding your own agent tools with the agent-airlock Python library, choosing a policy and reading an AIRLOCK_BLOCK refusal. It holds one skill and runs nothing.",
   "author": {
     "name": "Sattyam Jain",
     "url": "https://github.com/sattyamjjain"

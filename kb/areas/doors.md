@@ -255,6 +255,9 @@ like every other ([why](../decisions/2026-12-20-logs-created-owner-only.md)).
   Sattyam's personal org is not Verified; appealing would not change the rule
   ([why](../decisions/2026-12-10-skill-only-edition-for-plugin-directory.md)). A test keeps
   its skill identical to the full plugin's and its manifest to directory-allowed fields.
+  Its README, manifest and skill never tell Claude or the user to install another plugin,
+  and never give Claude a package install command: the directory needs a person's approval
+  for either. The library is named in the README as something the user adds.
   Submitted 2026-12-10 with auto-publish on
   ([why](../decisions/2026-12-10-plugin-directory-auto-publish.md)); review was pending on
   2026-12-12.
