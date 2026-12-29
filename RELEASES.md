@@ -155,7 +155,8 @@ newest release:
   conda-forge a day after it reaches PyPI.
 - Every benchmark row in the README must have been re-run within 30 days of a release
   (`scripts/check_benchmark_freshness.py --release` refuses to publish otherwise). A row is
-  re-run, never re-dated, so a release can wait on a row.
+  re-run, never re-dated, so a release can wait on a row. The one exception is the multi-harness
+  prompt-injection row, a dated snapshot that says so and is not refreshed monthly.
 
 The weekly release holds from 25 December 2026. From 19 December security fixes shipped as
 soon as they were ready, and five patch releases went out in about 20 hours. Before that

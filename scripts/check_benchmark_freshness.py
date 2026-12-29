@@ -28,6 +28,9 @@ gate: a stale claim matters at the moment it is published, and failing every unr
 commit for weeks is how a gate gets switched off. Wired into ``publish.yml`` next to the
 stale-GitHub-description gate, which blocks for the same reason.
 
+A row in :data:`SNAPSHOTS` is exempt from the age check alone. It still needs its date, the same
+date on both pages, and the word "snapshot" beside it on both, so nobody reads it as current.
+
 Exit codes: ``0`` pass, ``1`` fail.
 """
 
@@ -91,6 +94,11 @@ BENCHMARKS: dict[str, tuple[str, str]] = {
         "python -m benchmarks.mcp_conformance.run",
     ),
 }
+
+#: Rows published as a dated result that is not refreshed every month: ``--release`` does not
+#: fail them on age. The multi-harness run spends the maintainer's own coding-agent plan quota
+#: and measures those agents, not Airlock (kb/decisions/2026-12-29-harness-row-is-a-snapshot.md).
+SNAPSHOTS: frozenset[str] = frozenset({"benchmarks.harness_injection"})
 
 #: Rows published only on ``docs/benchmarks/index.md`` (0.15.0), because the README has no
 #: room for them: ``title -> (label, how to re-run it)``. The title is matched against the
@@ -227,6 +235,8 @@ def _index_date_mismatches(readme: str, readme_path: Path) -> list[str]:
             continue  # the undated check below already reports this
         line, date = found
         row = index_rows.get(_row_title(line))
+        if row is not None and identifier in SNAPSHOTS and "snapshot" not in row.lower():
+            problems.append(f"{label}: its row in docs/benchmarks/index.md must say 'snapshot'")
         if row is None:
             problems.append(
                 f"{label}: no row in docs/benchmarks/index.md is titled like README's "
@@ -285,9 +295,14 @@ def main(argv: list[str] | None = None) -> int:
         if found is None:
             undated.append(f"{label}  (looked for a line mentioning {identifier!r})")
             continue
-        _line, date = found
+        line, date = found
         age = (today - date).days
-        if args.release and age > MAX_AGE_DAYS:
+        if identifier in SNAPSHOTS:
+            if "snapshot" in line.lower():
+                ok.append((f"{label} (snapshot, no age limit)", date, age))
+            else:
+                undated.append(f"{label}  (its README row must say 'snapshot')")
+        elif args.release and age > MAX_AGE_DAYS:
             stale.append((label, date, age, howto))
         else:
             ok.append((label, date, age))
@@ -364,7 +379,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  - {label}: last run {date.isoformat()} ({age}d ago)", file=sys.stderr)
             print(f"      re-run:  {howto}", file=sys.stderr)
         print(
-            "\nRe-run it and move the marker to the run's date. No marker exempts a row: "
+            "\nRe-run it and move the marker to the run's date. No marker exempts a row (only "
+            "SNAPSHOTS does, and adding to it is the maintainer's decision): "
             "'_last verified_' is age-checked like the others, so re-labelling an old date "
             "fails the same way. If a row cannot be re-run before this release, either the "
             "release waits for the run, or the row leaves the README and "
@@ -375,7 +391,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
-    scope = f"all within {MAX_AGE_DAYS}d" if args.release else "all present"
+    scope = f"all but snapshots within {MAX_AGE_DAYS}d" if args.release else "all present"
     print(f"\nOK ({len(ok)} benchmark rows, {scope})")
     return 0
 

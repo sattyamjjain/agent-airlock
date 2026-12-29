@@ -76,6 +76,10 @@ block-coverage bound over invented attack-success rates
 - **`--release`** (`publish.yml`): also refuses any row older than 30 days, including the
   docs-only rows. A stale row blocks the PyPI publish, not PRs.
 
+The multi-harness injection row (`SNAPSHOTS`) is exempt from the age limit only
+([why](../decisions/2026-12-29-harness-row-is-a-snapshot.md)): it keeps its date, and both pages
+must call it a snapshot. No other row may join it without the maintainer's word.
+
 Contrast: the OWASP matrices' staleness turns every PR red
 ([claims page](claims-docs-and-standards.md#standards-maps)).
 
@@ -85,8 +89,8 @@ day before.
 Row dates as of 2026-12-12 (recount with `python3 scripts/check_benchmark_freshness.py
 --release`): block-rate and sandbox parity 2026-12-05, so releases are refused from
 2027-01-05; ToolPrivBench, AgentDojo, MCPTox, the gateway row, MCP conformance and the
-overhead row 2026-12-06, refused from 2027-01-06; the harness row 2026-12-22, refused from
-2027-01-22 ([why it ran in December](../decisions/2026-12-22-harness-rerun-in-december.md)).
+overhead row 2026-12-06, refused from 2027-01-06. The harness row is dated 2026-12-22 and does not
+expire ([why it ran in December](../decisions/2026-12-22-harness-rerun-in-december.md)).
 Pinned issue #630 tracks every dated re-run.
 
 - A `bench:` PR with fresh results resets that row's 30-day clock.

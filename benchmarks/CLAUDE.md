@@ -152,6 +152,9 @@ suite is a different thing: `tests/benchmarks/`, run by `make bench`.
   day before. A partial run keeps its date only with its scope stated inline wherever the
   claim appears: the README row, `docs/benchmarks/index.md`, `BENCHMARK.md` (via
   `scripts/generate_benchmark.py`), `SECURITY.md` and the long-form page.
+- **One row is a snapshot.** `SNAPSHOTS` in `check_benchmark_freshness.py` exempts the
+  harness-injection row from the 30-day age check only; both pages must say "snapshot". A new
+  entry is the maintainer's decision.
 - **Written to survive a hostile read.** `bench(...)` commits publish adversarial results
   under `benchmarks/`: a null result ships as a null result, a re-run that comes back
   weaker ships weaker, a broken harness is fixed before its output is quoted, an expiring
