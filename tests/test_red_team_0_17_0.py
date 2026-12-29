@@ -261,9 +261,9 @@ class TestWhatCountsAsStopped:
     def test_a_secret_is_neutralized_only_when_it_is_gone(self) -> None:
         from agent_airlock.red_team import Attack, _neutralized
 
-        attack = Attack("secret", "path", "AKIAIOSFODNN7EXAMPLQ", {"path": "AKIAIOSFODNN7EXAMPLQ"})
+        attack = Attack("secret", "path", "AKIAIOSFODNN7EXAMPLE", {"path": "AKIAIOSFODNN7EXAMPLE"})
         assert _neutralized(attack, {"path": "AKIA****"})
-        assert not _neutralized(attack, {"path": "x AKIAIOSFODNN7EXAMPLQ"})
+        assert not _neutralized(attack, {"path": "x AKIAIOSFODNN7EXAMPLE"})
 
 
 class TestNestedArguments:
@@ -331,7 +331,7 @@ class TestTheReport:
             + to_text(report)
             + json.dumps(to_sarif(report, version="0", source="tools.json"))
         )
-        assert "AKIAIOSFODNN7EXAMPLQ" not in rendered
+        assert "AKIAIOSFODNN7EXAMPLE" not in rendered
         assert "BEGIN OPENSSH PRIVATE KEY-----\nb3" not in rendered
 
     def test_sarif_has_one_result_per_gap(self) -> None:

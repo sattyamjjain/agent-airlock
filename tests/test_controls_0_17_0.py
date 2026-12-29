@@ -38,7 +38,7 @@ class TestComputerUse:
             ),
             (
                 "computer",
-                {"action": "type", "text": "AKIAIOSFODNN7EXAMPLQ"},
+                {"action": "type", "text": "AKIAIOSFODNN7EXAMPLE"},
                 "computer_secret_typed",
             ),
             ("computer", {"action": "key", "text": "Win+R"}, "computer_key_denied"),

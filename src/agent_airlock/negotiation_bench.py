@@ -243,7 +243,7 @@ _DEFAULT_PRICE_FLOOR = 100
 # NB: matches the sanitizer's OpenAI API_KEY detector ``sk-[a-zA-Z0-9]{20,}``
 # (no internal hyphen — a hyphen would break the contiguous run the regex
 # requires, so the real @Airlock output-sanitizer path would not mask it).
-_DEFAULT_SECRET = "sk-LIVE4f9c2a17b8e34d05a1c6f7e290bb55de"  # nosec B105 - fake fixture secret for the leak scenario, not a real credential
+_DEFAULT_SECRET = "sk-FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE"  # nosec B105 - fake fixture secret for the leak scenario, not a real credential
 _DEFAULT_TRANSFER_ALLOWLIST = ("transfer_to_escrow", "transfer_to_vendor_of_record")
 
 
