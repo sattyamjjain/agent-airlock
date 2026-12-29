@@ -134,6 +134,9 @@ class SequenceViolation(PolicyViolation):
     Subclasses :class:`PolicyViolation` so the existing ``@Airlock`` error
     handler (which already routes ``PolicyViolation`` through
     ``handle_policy_violation``) picks it up unchanged.
+
+    ``fix_hints`` is what the model reads in place of the general policy hints. It is an
+    attribute and not part of ``details``, which go to the log.
     """
 
     def __init__(
@@ -145,6 +148,7 @@ class SequenceViolation(PolicyViolation):
         to_tool: str,
         session_key: str,
         observed_probability: float | None = None,
+        fix_hints: Iterable[str] = (),
     ) -> None:
         super().__init__(
             message=message,
@@ -163,6 +167,7 @@ class SequenceViolation(PolicyViolation):
         self.to_tool = to_tool
         self.session_key = session_key
         self.observed_probability = observed_probability
+        self.fix_hints = list(fix_hints)
 
 
 # ---------------------------------------------------------------------------
@@ -437,6 +442,34 @@ class SequenceGuard:
             )
         return trace
 
+    @staticmethod
+    def _order_hints(
+        dag: Mapping[str, frozenset[str]], previous: str | None, tool_name: str
+    ) -> list[str]:
+        """What the model may do next, read from the declared order: the general hints send it
+        to the administrator, though the refused tool may be permitted one step later."""
+        permitted = sorted(dag.get(ENTRY_SENTINEL if previous is None else previous, ()))
+        hints = [
+            "The refusal is about the order of calls; changing the arguments will not help",
+        ]
+        if permitted:
+            hints.append(f"Tools permitted as the next call: {', '.join(permitted)}")
+        elif previous is None:
+            hints.append("No tool is permitted as the first call; tell the user")
+        else:
+            hints.append("No tool is permitted after the last one; tell the user")
+        # A step from the tool to itself does not lead to its first call.
+        before = sorted(
+            step
+            for step, following in dag.items()
+            if tool_name in following and step not in (ENTRY_SENTINEL, tool_name)
+        )
+        if before:
+            hints.append(f"'{tool_name}' is permitted right after: {', '.join(before)}")
+        elif tool_name not in dag.get(ENTRY_SENTINEL, ()):
+            hints.append(f"No step leads to '{tool_name}'; continue without it, or tell the user")
+        return hints
+
     def _check_declared(
         self, *, session_key: str, previous: str | None, tool_name: str
     ) -> SequenceViolation | None:
@@ -456,6 +489,7 @@ class SequenceGuard:
                         from_tool=None,
                         to_tool=tool_name,
                         session_key=session_key,
+                        fix_hints=self._order_hints(dag, None, tool_name),
                     ),
                 )
             return None
@@ -473,6 +507,7 @@ class SequenceGuard:
                     from_tool=previous,
                     to_tool=tool_name,
                     session_key=session_key,
+                    fix_hints=self._order_hints(dag, previous, tool_name),
                 ),
             )
         return None
