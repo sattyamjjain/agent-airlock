@@ -102,7 +102,8 @@ the account runs at most 20 jobs at once across all its repositories.
 `check_registry_parity.py --distance-only`, a GitHub-description drift check and
 `twine check`, then (0.12.1) hands `dist/` to a separate `release-assets` job, which runs
 only after the PyPI upload, holds the only `contents: write`, builds a CycloneDX SBOM of the
-wheel installed in a clean venv (`cyclonedx-bom` pinned to an exact version) plus
+wheel installed in a clean venv (`cyclonedx-bom` pinned to an exact version;
+`complete_sbom.py` adds the author, each component's supplier and SHA-256, and the scope) plus
 `SHA256SUMS`, and attaches both to the GitHub release. The publishing job itself installs
 nothing beyond `build` and `twine`: it holds `id-token: write`. A third job, `serve-image`
 (0.14.0), builds `deploy/serve/Dockerfile` from that `dist/` artifact for amd64 and arm64,

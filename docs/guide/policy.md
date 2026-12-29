@@ -1,6 +1,6 @@
 # Policy Engine
 
-Agent-Airlock's policy engine provides RBAC, rate limiting, and time-based restrictions.
+Agent Airlock's policy engine provides RBAC, rate limiting, and time-based restrictions.
 
 ## Security Policies
 
@@ -310,7 +310,7 @@ admitted, so the declaration is only as good as the code that reads it from the 
 
 ## Predefined Policies
 
-Agent-Airlock includes common policy presets:
+Agent Airlock includes common policy presets:
 
 ### PERMISSIVE_POLICY
 

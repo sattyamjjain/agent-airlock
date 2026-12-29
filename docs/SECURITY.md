@@ -1,6 +1,6 @@
-# Security Best Practices for Agent-Airlock
+# Security Best Practices for Agent Airlock
 
-This document provides security guidelines for using Agent-Airlock in production MCP servers.
+This document provides security guidelines for using Agent Airlock in production MCP servers.
 
 ## Table of Contents
 
@@ -17,7 +17,7 @@ This document provides security guidelines for using Agent-Airlock in production
 
 ## Threat Model
 
-Agent-Airlock protects against these AI agent attack vectors:
+Agent Airlock protects against these AI agent attack vectors:
 
 ### 1. Hallucinated Arguments
 **Threat**: LLMs invent parameters that don't exist in tool signatures.
@@ -85,7 +85,7 @@ Agent-Airlock protects against these AI agent attack vectors:
 
 ## Defense-in-Depth
 
-Agent-Airlock implements multiple security layers:
+Agent Airlock implements multiple security layers:
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -281,7 +281,7 @@ sets one.
 
 ### Pickle Serialization Security
 
-Agent-Airlock uses `cloudpickle` to serialize functions and arguments for
+Agent Airlock uses `cloudpickle` to serialize functions and arguments for
 sandbox execution. This is inherently risky because pickle can execute
 arbitrary code during deserialization.
 
@@ -462,7 +462,7 @@ structlog.configure(
 
 ## Reporting Vulnerabilities
 
-If you discover a security vulnerability in Agent-Airlock:
+If you discover a security vulnerability in Agent Airlock:
 
 1. **Do NOT** open a public GitHub issue
 2. Report it privately via [GitHub Security Advisories](https://github.com/sattyamjjain/agent-airlock/security/advisories/new), or email sattyamjain96@gmail.com
@@ -499,11 +499,11 @@ Before deploying to production:
 
 ## OWASP LLM Top 10 Mapping (2026)
 
-Agent-Airlock mitigates parts of these risks in the OWASP Top 10 for LLM Applications 2026
+Agent Airlock mitigates parts of these risks in the OWASP Top 10 for LLM Applications 2026
 (the 2025 ID in brackets). The full matrix, one row per risk with its scope, preset and
 test, is generated from YAML: [OWASP LLM Top 10 coverage](owasp-llm-top-10-coverage.md).
 
-| OWASP Risk | Agent-Airlock Mitigation |
+| OWASP Risk | Agent Airlock Mitigation |
 |------------|--------------------------|
 | **LLM01:2026 Prompt Injection** (LLM01) | `ToolOutputTrustGuard` screens tool results for injected instructions when configured; strict type validation rejects malformed arguments with no implicit coercion |
 | **LLM02:2026 Sensitive Information Disclosure** (LLM02) | PII/secret detection + masking sanitizes string and container (dict, list, tuple, set) tool outputs |

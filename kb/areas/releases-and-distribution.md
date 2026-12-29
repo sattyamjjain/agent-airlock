@@ -143,7 +143,8 @@ PyPI token ([why](../decisions/2026-12-06-no-pypi-token-in-repo.md)).
 **GitHub release assets** carry a CycloneDX SBOM, `SHA256SUMS` and, since 0.18.2, Sigstore
 bundles for the wheel and sdist ([why](../decisions/2026-12-09-sigstore-sign-release-files.md)).
 The SBOM is built in the `release-assets` job with its tool pinned, never in the job that
-holds the PyPI `id-token`. The `airlock serve` image is pushed to GHCR and signed with
+holds the PyPI `id-token`. `scripts/complete_sbom.py` fails that job rather than list a
+component without a hash. The `airlock serve` image is pushed to GHCR and signed with
 cosign.
 
 **Client libraries.** Setup per registry is in `docs/distribution/client-registries.md`.

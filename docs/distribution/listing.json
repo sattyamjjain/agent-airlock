@@ -2,7 +2,7 @@
   "_comment": "Store-listing copy for plugin directories and marketplaces. The installable Claude Code plugin is plugins/agent-airlock/ and the marketplace manifest is .claude-plugin/marketplace.json; neither carries this copy, which tests/test_marketplace_metadata.py and tests/test_cve_catalog_gate.py keep honest. Submission routes in submission_targets were read from each target on 2026-12-08; submissions.md in this directory tracks every external listing.",
   "plugin": "agent-airlock",
   "listing": {
-    "title": "Agent-Airlock",
+    "title": "Agent Airlock",
     "tagline": "A type-checker and contract layer for AI agent tool calls: the check that runs in your process, or in front of your MCP server.",
     "screenshots": [],
     "feature_bullets": [

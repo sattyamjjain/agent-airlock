@@ -1,6 +1,6 @@
 # Validation
 
-Agent-Airlock provides strict argument validation to prevent LLM-related bugs.
+Agent Airlock provides strict argument validation to prevent LLM-related bugs.
 
 ## Ghost Argument Detection
 

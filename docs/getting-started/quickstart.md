@@ -1,6 +1,6 @@
 # Quick Start
 
-This guide will get you up and running with Agent-Airlock in under 5 minutes.
+This guide will get you up and running with Agent Airlock in under 5 minutes.
 
 ## Your First Protected Tool
 
@@ -19,6 +19,14 @@ That's it! Your tool is now protected against:
 - Ghost arguments (LLM-invented parameters)
 - Type errors (string where int expected)
 - Invalid values
+
+## The audit log
+
+Airlock writes each guarded call to `airlock_audit.json` in the working directory, on by
+default. Arguments and results are masked first, but masking can miss personal data. The file
+stays on your machine and nothing deletes it: remove it when you no longer need it, move it
+with `AirlockConfig(audit_log_path=...)` or `AIRLOCK_AUDIT_LOG_PATH`, or turn it off with
+`AirlockConfig(enable_audit_log=False)`.
 
 ## Handling Validation Errors
 

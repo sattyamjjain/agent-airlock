@@ -1,7 +1,7 @@
 # Export control
 
 This page states the maintainers' understanding of how the US Export Administration
-Regulations (EAR) relate to agent-airlock. It is not legal advice, and it is not a
+Regulations (EAR) and India's export-control list relate to agent-airlock. It is not legal advice, and it is not a
 classification. If export control matters for your use, ask your own counsel.
 
 ## What is published
@@ -55,7 +55,23 @@ current on 2026-12-03.
   "non-standard cryptography" as cryptography that incorporates or uses proprietary or
   unpublished cryptographic functionality.
 
-## The maintainers' understanding
+## India's SCOMET list
+
+The maintainer is in India, whose export-control list is called SCOMET. The text below was
+read from the [2025 list](https://www.mea.gov.in/images/CPV/SCOMET-List-2025.pdf) on
+2026-12-29.
+
+- Its General Software Note says the lists do not control "software" which is "in the public
+  domain" (entry 2). The notes that keep information-security software controlled are written
+  for entries 1 and 3.
+- It defines "public domain" as a domain with no restrictions upon dissemination of
+  information within or from it, and says copyright restrictions do not remove software from
+  the public domain.
+
+The maintainers' understanding is that agent-airlock, published as described above, is
+software in the public domain in that sense. This is not a ruling from an Indian authority.
+
+## The maintainers' understanding of the EAR
 
 - agent-airlock is published within the meaning of § 734.7: its source and packages are
   posted on public sites without restrictions on further dissemination.
@@ -71,7 +87,7 @@ current on 2026-12-03.
 
 - Python, the `cryptography` package, the container image's base image and every other
   dependency are separate projects with their own export positions.
-- Export rules of countries other than the United States.
+- Export rules of countries other than the United States and India.
 - Sanctions programmes and any other US rules outside the EAR.
 
 Questions about this page can be raised in a

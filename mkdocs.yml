@@ -1,4 +1,4 @@
-site_name: Agent-Airlock
+site_name: Agent Airlock
 site_description: An in-process contract layer for AI agent tool calls - strict argument validation, ghost-argument stripping and self-healing retries, Pydantic-only
 site_url: https://sattyamjjain.github.io/agent-airlock/
 repo_url: https://github.com/sattyamjjain/agent-airlock
@@ -6,6 +6,9 @@ repo_name: sattyamjjain/agent-airlock
 
 theme:
   name: material
+  # System fonts: the theme's default loads Roboto from Google, which sends it each
+  # reader's IP address.
+  font: false
   palette:
     - scheme: default
       primary: deep purple
@@ -32,6 +35,9 @@ theme:
     - content.code.annotate
   icon:
     repo: fontawesome/brands/github
+
+extra_css:
+  - stylesheets/extra.css
 
 plugins:
   - search

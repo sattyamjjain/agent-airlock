@@ -1,6 +1,6 @@
 # Configuration
 
-Agent-Airlock provides flexible configuration through multiple sources.
+Agent Airlock provides flexible configuration through multiple sources.
 
 ## Configuration Priority
 
@@ -24,7 +24,7 @@ The values shown are the defaults.
 from agent_airlock import AirlockConfig, UnknownArgsMode
 
 config = AirlockConfig(
-    # Validation (V0.4.0; it replaced strict_mode, which 1.0.0 removed)
+    # Validation (replaced strict_mode, which 1.0.0 removed)
     unknown_args=UnknownArgsMode.STRIP_AND_LOG,  # BLOCK / STRIP_AND_LOG / STRIP_SILENT
 
     # Output Sanitization
@@ -38,16 +38,16 @@ config = AirlockConfig(
     e2b_api_key=None,         # E2B API key (prefer the E2B_API_KEY env var)
     sandbox_timeout=60,       # Sandbox execution timeout in seconds
 
-    # Filesystem (V0.3.0)
+    # Filesystem
     filesystem_policy=None,   # FilesystemPolicy for path validation
 
-    # Network (V0.3.0)
+    # Network
     network_policy=None,      # NetworkPolicy for egress control
 
-    # Honeypot (V0.3.0)
+    # Honeypot
     honeypot_config=None,     # HoneypotConfig for deception
 
-    # Capability gating (V0.4.0)
+    # Capability gating
     capability_policy=None,   # CapabilityPolicy that @requires is checked against
 
     # Call-time checks (V0.10.27)
@@ -64,7 +64,7 @@ config = AirlockConfig(
 )
 ```
 
-## Unknown Arguments Mode (V0.4.0)
+## Unknown Arguments Mode
 
 The `UnknownArgsMode` enum provides explicit control over ghost argument handling:
 
@@ -90,7 +90,7 @@ Only these variables are read. Everything else (sanitization, output limits, san
 timeout, filesystem and network policy) is set in code or in `airlock.toml`.
 
 ```bash
-# Unknown Args Mode (V0.4.0); overrides the constructor and the TOML file
+# Unknown Args Mode; overrides the constructor and the TOML file
 export AIRLOCK_UNKNOWN_ARGS=block  # or strip_and_log, strip_silent
 
 # E2B Sandbox; used when no e2b_api_key is set in code or TOML
@@ -381,7 +381,7 @@ its own. Since 0.10.41:
   says. A model cannot build one (tool arguments arrive as JSON: plain `str`, `list`,
   `dict`); pass plain types from host code.
 
-## Capability Gating (V0.4.0)
+## Capability Gating
 
 Configure fine-grained permissions per tool. `@requires` declares what a tool needs;
 `@Airlock` checks that against a capability policy, taken from the `SecurityPolicy`
@@ -407,7 +407,7 @@ def read_file(path: str) -> str: ...  # allowed: FILESYSTEM_READ is granted
 def fetch_and_save(url: str, path: str) -> bool: ...  # blocked: NETWORK_HTTP is not granted
 ```
 
-## Safe Types (V0.4.0)
+## Safe Types
 
 Use built-in safe types for automatic validation:
 
@@ -433,7 +433,7 @@ def fetch_legacy(url: SafeURLAllowHttp) -> dict:
     ...
 ```
 
-## Circuit Breaker (V0.4.0)
+## Circuit Breaker
 
 Configure fault tolerance for external dependencies. `Airlock` takes no circuit-breaker
 argument: `CircuitBreaker(name, config)` is its own decorator. Stack it under `@Airlock`
@@ -461,7 +461,7 @@ breaker = CircuitBreaker("payments-api", CircuitBreakerConfig(
 ))
 ```
 
-## Cost Tracking (V0.4.0)
+## Cost Tracking
 
 Monitor and limit API spending. `Airlock` takes no cost-tracker argument: a `CostTracker`
 records the token usage you report to it. Amounts are `Decimal`, and a limit of `0` is a
@@ -490,7 +490,7 @@ The budget `@Airlock` itself checks before a call runs is the per-model-tier one
 `SecurityPolicy(model_tier_budget=...)`, with each call tagged through `AirlockContext`
 metadata rather than its arguments. See the [Policy API](../api/policy.md).
 
-## Retry Policies (V0.4.0)
+## Retry Policies
 
 Configure automatic retry with backoff. `Airlock` takes no retry argument: `RetryPolicy`
 is its own decorator. Stack it under `@Airlock`, so it retries the tool body and never a
@@ -587,7 +587,7 @@ Available types:
 - `PERSONAL_NAME_DEVANAGARI` - Names in Devanagari script
 - `INDIA_MOBILE` - Mobile numbers with a `+91`, `91` or `0` prefix, written as one run or in 5-5 groups
 
-## OpenTelemetry Observability (V0.4.0)
+## OpenTelemetry Observability
 
 Configure enterprise-grade monitoring:
 

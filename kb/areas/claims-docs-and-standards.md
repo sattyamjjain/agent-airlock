@@ -79,6 +79,8 @@ almost no room.
   for word (`TestReadmeAgreement`), so they cannot be trimmed. The Agentic table's parity
   test compares only IDs, names and labels. Dropping linked lists frees little, since each
   link is one word.
+- **The name in prose is "Agent Airlock"** ([why](../decisions/2026-12-29-product-name-is-agent-airlock.md));
+  `agent-airlock` is the package. The docs site loads no font from Google: keep `theme.font: false`.
 - **Precedent for an outside request:** forme-82's 37-word footnote went into the README
   verbatim after 65 words of duplicated detail were cut
   ([why](../decisions/2026-11-29-forme-82-footnote-in-readme.md)).

@@ -1,8 +1,8 @@
 # Releases and support
 
 How agent-airlock versions its releases, which versions get fixes, and how long a
-deprecated feature stays. These are commitments for a project with one maintainer; when
-one changes, this file and `CHANGELOG.md` say so in the same release.
+deprecated feature stays. These are targets for a project with one maintainer, not a
+contract; when one changes, this file and `CHANGELOG.md` say so in the same release.
 
 ## Versioning
 
@@ -17,7 +17,7 @@ agent-airlock follows [Semantic Versioning](https://semver.org/) from 1.0.0. A v
   off by default or refuses more input than before on a path that already failed closed.
 - Every release is tagged `vX.Y.Z`, published to PyPI through Trusted Publishing with
   PEP 740 attestations, and described in `CHANGELOG.md` under its dated heading.
-- Each GitHub release carries a CycloneDX SBOM, `SHA256SUMS` of the built files and, since
+- Each GitHub release carries a CycloneDX SBOM of the core install (not the optional extras), `SHA256SUMS` of the built files and, since
   0.18.2, a Sigstore bundle (`<file>.sigstore.json`) for the wheel and for the sdist.
 
 Before 1.0.0 a minor release (`0.X.0`) could change or remove public API after the
@@ -47,7 +47,7 @@ file, and the `airlock serve` image is signed with cosign
 
 ## Semantic versioning from 1.0.0
 
-This promise applies from 1.0.0 to every later release.
+These rules apply from 1.0.0 to every later release.
 
 From 1.0.0, a change that breaks the covered surface ships only in a major release
 (`2.0.0`, `3.0.0`), and only after a minor release has deprecated it.

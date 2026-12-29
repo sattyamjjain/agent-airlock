@@ -1,6 +1,6 @@
 # Framework Compatibility Guide
 
-Agent-Airlock works with the agent frameworks the README's framework section lists. This guide covers integration patterns, the critical "Golden Rule" for decorator ordering, and links to comprehensive examples.
+Agent Airlock works with the agent frameworks the README's framework section lists. This guide covers integration patterns, the critical "Golden Rule" for decorator ordering, and links to comprehensive examples.
 
 > **See also:** Full working examples in [`examples/`](https://github.com/sattyamjjain/agent-airlock/blob/main/examples/README.md)
 
@@ -32,7 +32,7 @@ def my_tool(x: int, y: str) -> dict:
     return {"x": x, "y": y}
 ```
 
-**Why?** Agent-Airlock preserves the original function's `__signature__`, `__annotations__`, and `__wrapped__` attributes. When it's closest to the function, this information flows up through the decorator chain correctly.
+**Why?** Agent Airlock preserves the original function's `__signature__`, `__annotations__`, and `__wrapped__` attributes. When it's closest to the function, this information flows up through the decorator chain correctly.
 
 ---
 

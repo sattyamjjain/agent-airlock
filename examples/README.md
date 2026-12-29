@@ -1,11 +1,11 @@
-# Agent-Airlock Integration Examples
+# Agent Airlock Integration Examples
 
-This directory contains comprehensive examples showing how to integrate Agent-Airlock with all major AI agent frameworks in 2026.
+This directory contains comprehensive examples showing how to integrate Agent Airlock with all major AI agent frameworks in 2026.
 
 ## Quick Start
 
 ```bash
-# Install Agent-Airlock with your preferred framework
+# Install Agent Airlock with your preferred framework
 pip install agent-airlock[mcp]           # FastMCP integration
 pip install agent-airlock langchain      # LangChain integration
 pip install agent-airlock crewai         # CrewAI integration
@@ -38,7 +38,7 @@ def my_tool(x: int) -> str:
     return str(x)
 ```
 
-Agent-Airlock preserves `__signature__` and `__annotations__` so frameworks can introspect the function correctly.
+Agent Airlock preserves `__signature__` and `__annotations__` so frameworks can introspect the function correctly.
 
 ## Example Files
 
