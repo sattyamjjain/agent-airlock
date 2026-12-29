@@ -118,10 +118,10 @@ Every one of the ten slots is listed. A slot the corpus does not reach is shown 
 | Slot | Risk | Malicious n | Blocked | Block-rate | Benign n | False positives |
 |---|---|---|---|---|---|---|
 | ASI01 | Agent Goal Hijack (Partial) | 20 | 20 | 100.0% | 20 | 0 |
-| ASI02 | Tool Misuse and Exploitation (Full) | 22 | 22 | 100.0% | 21 | 0 |
+| ASI02 | Tool Misuse and Exploitation (Partial) | 22 | 22 | 100.0% | 21 | 0 |
 | ASI03 | Identity and Privilege Abuse (Partial) | 21 | 21 | 100.0% | 21 | 0 |
 | ASI04 | Agentic Supply Chain Vulnerabilities (Partial) | 23 | 23 | 100.0% | 21 | 0 |
-| ASI05 | Unexpected Code Execution / RCE (Full) | 5 | 5 | 100.0% | 2 | 0 |
+| ASI05 | Unexpected Code Execution / RCE (Partial) | 5 | 5 | 100.0% | 2 | 0 |
 | ASI06 | Memory and Context Poisoning (Partial) | 20 | 20 | 100.0% | 20 | 0 |
 | ASI07 | Insecure Inter-Agent Communication (Partial) | **0** | — | _not measured_ | **0** | — |
 | ASI08 | Cascading Failures (Partial) | **0** | — | _not measured_ | **0** | — |

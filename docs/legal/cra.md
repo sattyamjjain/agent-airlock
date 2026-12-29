@@ -5,15 +5,16 @@ project. It is not legal advice. Check it with your own counsel before relying o
 
 agent-airlock is free and open-source software under the
 [Apache-2.0 licence](https://github.com/sattyamjjain/agent-airlock/blob/main/LICENSE). I
-maintain it alone, in my own time. Nobody pays for the software or its updates, and I do not
-sell it or support for it.
+maintain it alone, in my own time. The software, its updates and its security fixes are free
+for everyone. Separately, I offer paid security reviews and configuration work. Paying for
+that gets nobody a different version, an earlier fix or extra access.
 
 ## Where the project stands
 
 The Cyber Resilience Act, [Regulation (EU) 2024/2847](https://eur-lex.europa.eu/eli/reg/2024/2847/oj/eng),
 applies to products made available on the EU market in the course of a commercial activity.
-I publish agent-airlock without charging for it or monetising it, so I read it as outside
-that scope, and I do not consider myself its manufacturer under the Act.
+I publish agent-airlock, its updates and its fixes without charging for them, so I read it as
+outside that scope, and I do not consider myself its manufacturer under the Act.
 
 The Commission's [guidance on the Act](https://eur-lex.europa.eu/eli/C/2026/6013)
 (OJ C/2026/6013, 17 November 2026) describes this case in Example 27 (paragraph 89): an

@@ -188,9 +188,11 @@ version. These are targets for a project with one maintainer, not a contractual 
 
 ---
 
-## Security Audit Results
+## Automated Scan Results
 
-Last audit: **2026-12-06** (the previous one, 2026-08-22, was not re-run at the 0.11.0 or
+The maintainer runs these scans. No independent security audit has been done yet.
+
+Last run: **2026-12-06** (the previous one, 2026-08-22, was not re-run at the 0.11.0 or
 0.12.0 releases although this section said it would be; the date now names the run below
 and nothing more).
 
@@ -418,9 +420,12 @@ def execute_code(code: str) -> str:
 
 ## Compliance Considerations
 
+These features can produce evidence for your own compliance work. Using this software does not
+make you compliant, nobody has certified it, and this is not legal advice.
+
 ### GDPR (General Data Protection Regulation)
 
-Agent-Airlock helps with GDPR compliance through:
+Features that may help with your GDPR work:
 
 1. **Data Minimization** (Article 5)
    - Output truncation limits data exposure
@@ -442,11 +447,11 @@ Agent-Airlock helps with GDPR compliance through:
 
 ### CCPA (California Consumer Privacy Act)
 
-Agent-Airlock supports CCPA compliance through:
+Features that may help with your CCPA work:
 
 1. **Right to Know**
-   - Audit logs record all tool calls and data access
-   - Configure log retention for compliance window
+   - Audit logs record the tool calls Airlock handles
+   - Configure log retention for the period you must cover
 
 2. **Right to Delete**
    - Implement session/conversation clearing in your application
@@ -458,11 +463,12 @@ Agent-Airlock supports CCPA compliance through:
 
 ### HIPAA (Health Insurance Portability and Accountability Act)
 
-For healthcare applications:
+Features and settings to consider for healthcare applications:
 
 1. **Technical Safeguards**
    - Enable all PII masking features
-   - Use E2B sandbox for PHI processing
+   - Send PHI to the E2B sandbox only if you have a signed business associate agreement with
+     E2B and have checked that it covers this use
    - Configure workspace-specific PII patterns for PHI
 
 2. **Audit Controls**
@@ -478,9 +484,9 @@ For healthcare applications:
 
 ### SOC 2
 
-Agent-Airlock supports SOC 2 compliance through:
+Features relevant to each SOC 2 trust principle:
 
-| Trust Principle | Support |
+| Trust Principle | Features |
 |-----------------|---------|
 | Security | Policy engine, sandbox isolation, input validation |
 | Availability | Rate limiting, resource controls |
@@ -550,8 +556,7 @@ Subscribe to security advisories:
 
 Agent-Airlock uses [E2B](https://e2b.dev) for sandboxed execution:
 - Firecracker MicroVM technology
-- SOC 2 Type II certified
-- See: https://e2b.dev/security
+- E2B describes its own security and audits at https://e2b.dev/security
 
 ### Pydantic
 

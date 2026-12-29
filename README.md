@@ -47,6 +47,8 @@ it is a missing contract at the call boundary.
 pip install "agent-airlock>=0.10.3"
 ```
 
+On npm the only official package is `@agent-airlock/client`; `agent-airlock` there is another project.
+
 ```python
 from agent_airlock import Airlock
 
@@ -55,7 +57,7 @@ def transfer_funds(amount: int, to: str) -> str:
     return f"Sent ${amount} to {to}"
 ```
 
-That is the whole integration. Now:
+Now:
 
 | The model sends | What happens |
 |---|---|
@@ -183,7 +185,7 @@ Summary and method: [`BENCHMARK.md`](BENCHMARK.md). Every row with its full resu
 The decorator is **in-process**: not a proxy, a gateway or a sidecar. It runs inside the
 process that executes the tool, the only place the real Python arguments exist. A gateway
 authenticates identity and transport and sandboxes the server, but it does not check a tool
-call's argument contract: live, a Docker MCP Gateway forwarded all 12 malformed payloads
+call's argument contract: live, a Docker MCP Gateway (archived 2026-12-17) forwarded all 12 malformed payloads
 that airlock blocks (row 6 above).
 
 ## Limitations
@@ -259,18 +261,18 @@ Decorator order: [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md).
 
 ## Security coverage
 
-Mapped against the **OWASP Agentic Top-10 (2026)**. `Partial` means airlock covers the
-runtime leg and something upstream is out of scope. Each row's evidence is in
+Our own mapping to the **OWASP Agentic Top-10 (2026)**; most controls are opt-in. `Partial` means
+something is out of scope. Each row's evidence is in
 [`docs/owasp-agentic-2026-coverage.md`](docs/owasp-agentic-2026-coverage.md), generated
 from YAML and byte-diffed in CI.
 
 | Risk | Primary controls | Coverage |
 |---|---|---|
 | **ASI01 Agent Goal Hijack** | Sequence guard, action-contradiction gate, source-to-sink data-flow gate, tool-output trust guard | Partial |
-| **ASI02 Tool Misuse and Exploitation** | Strict validation, ghost-arg stripping, `SafePath` / `SafeURL`, capability gating | Full |
+| **ASI02 Tool Misuse and Exploitation** | Strict validation, ghost-arg stripping, `SafePath` / `SafeURL`, capability gating | Partial |
 | **ASI03 Identity and Privilege Abuse** | RBAC, signed agent identity, capability-union boundary, privilege right-sizing | Partial |
 | **ASI04 Agentic Supply Chain Vulnerabilities** | Description and manifest pinning, schema `$ref` guard, tool-definition pin, attested admission, the malware-advisory blast list, and 86 CVE/advisory regression tests in `tests/cves/` (the 84 distinct CVEs the suite replays are published in [the generated catalog](docs/cves/index.md): 76 with a row of their own, 8 inside umbrella modules) | Partial |
-| **ASI05 Unexpected Code Execution (RCE)** | Eval-RCE guards, sandboxed execution, stdio command-injection guards | Full |
+| **ASI05 Unexpected Code Execution (RCE)** | Eval-RCE guards, sandboxed execution, stdio command-injection guards | Partial |
 | **ASI06 Memory & Context Poisoning** | Auto-memory provenance, cross-tenant isolation, conversation tracking | Partial |
 | **ASI07 Insecure Inter-Agent Communication** | A2A guard, MCP proxy guard, transport validation | Partial |
 | **ASI08 Cascading Failures** | `RunGuard` loop detection and run halt, amplification budget; circuit breaker and retry policy are host-called helpers | Partial |
@@ -288,7 +290,7 @@ generated from YAML and byte-diffed in CI.
 | **MCP02 Privilege Escalation via Scope Creep** | `SecurityPolicy(require_agent_id=True)`, capability gating, `CredentialScope`, runtime capability-union deny at grant time | Partial |
 | **MCP03 Tool Poisoning** | Ghost-arg rejection, `SafePath` / `SafeURL`, `mcp_description_manifest_guard_defaults()`, `install_*` deny | Partial |
 | **MCP04 Software Supply Chain Attacks & Dependency Tampering** | `stdio_guard_ox_defaults()` (Ox 2026-04-16 advisory), `download_plugin_*` / `fetch_plugin_*` deny | Partial |
-| **MCP05 Command Injection & Execution** | `stdio_guard` shell-metachar and deny-pattern rules, `ToolArgSinkGuard` and `ShellCommandPolicy` on arguments, `exec_*` / `run_*` / `system_*` deny, `CodeSandboxBridgeGuard` for code-tool sandbox escapes, E2B sandbox (`sandbox=True`) | Full |
+| **MCP05 Command Injection & Execution** | `stdio_guard` shell-metachar and deny-pattern rules, `ToolArgSinkGuard` and `ShellCommandPolicy` on arguments, `exec_*` / `run_*` / `system_*` deny, `CodeSandboxBridgeGuard` for code-tool sandbox escapes, E2B sandbox (`sandbox=True`) | Partial |
 | **MCP06 Prompt Injection via Contextual Payloads** | `ToolOutputTrustGuard` envelopes injected-instruction output; `@requires_human_oversight` gates high-value actions | Partial |
 | **MCP07 Insufficient Authentication & Authorization** | OAuth 2.1 + PKCE S256 helpers (a redirect URI with a fragment is refused, RFC 6749 section 3.1.2), `iss` mix-up validation, issuer and `resource` in discovered metadata bound to the URLs the client asked for (RFC 8414 and RFC 9728 section 3.3), header/body routing integrity, unsigned-`_meta` trust boundary, step-up scope guard, Tasks lifecycle and admission guards. Transport-level auth remains server-side | Partial |
 | **MCP08 Lack of Audit and Telemetry** | JSON-Lines audit log, hash-chained decision log, OpenTelemetry export, spans and metrics | Partial |
@@ -327,8 +329,7 @@ Per-command pages: [`docs/cli/`](docs/cli/).
 - Counts — tests, CVEs, adapters — are cross-checked against the tree by
   [`tests/test_numeric_claim_parity.py`](tests/test_numeric_claim_parity.py) and siblings.
   A number that drifts fails the build.
-- **Null results are published.** The prompt-injection row above found nothing and says so,
-  beside the wins.
+- **Null results are published.** The prompt-injection row above found nothing and says so.
 - Competitor numbers are never fabricated. Where an incumbent is cited it is from their
   published scope and marked *not re-run*; where a comparison **was** run live, it says so.
 - Where no head-to-head exists, that is recorded rather than implied — see
@@ -356,9 +357,6 @@ pip install -e ".[dev,redis,mcp,crypto]"
 make test lint
 ```
 
-Every `feat:` needs a regression test. Every CVE fixture needs a primary-source URL in the
-commit message. Claims need gates.
-
 ## Security
 
 Report vulnerabilities via [`SECURITY.md`](SECURITY.md). Please do not open a public issue
@@ -367,13 +365,12 @@ for an unpatched vulnerability.
 ## License
 
 [Apache-2.0](LICENSE). Relicensed from MIT on 2026-09-06 to add an explicit patent grant.
-Citation metadata: [`CITATION.cff`](CITATION.cff).
+Citation metadata: [`CITATION.cff`](CITATION.cff). Independent project, not affiliated with or
+endorsed by Anthropic, OpenAI, OWASP, Docker or any other organisation named here.
 
 ---
 
 <div align="center">
-
-A ⭐ helps others find it.
 
 [Report a bug](https://github.com/sattyamjjain/agent-airlock/issues) ·
 [Request a feature](https://github.com/sattyamjjain/agent-airlock/issues) ·

@@ -9,7 +9,7 @@ homepage = "https://sattyamjjain.github.io/agent-airlock/clients/rust/"
 readme = "README.md"
 keywords = ["ai-security", "agent", "mcp", "tool-calls", "policy"]
 categories = ["network-programming", "api-bindings"]
-include = ["src/**/*.rs", "Cargo.toml", "README.md"]
+include = ["src/**/*.rs", "Cargo.toml", "README.md", "LICENSE"]
 
 [lib]
 name = "agent_airlock_client"
