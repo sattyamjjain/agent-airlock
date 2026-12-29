@@ -11,6 +11,7 @@ refuses and its skill identical to the full plugin's.
 from __future__ import annotations
 
 import json
+import re
 import struct
 from pathlib import Path
 
@@ -62,6 +63,24 @@ class TestTheDirectoryEdition:
         assert set(data) <= _ALLOWED_KEYS, set(data) - _ALLOWED_KEYS
         for path in ("hooks", "commands", "agents", ".mcp.json", "monitors"):
             assert not (EDITION / path).exists(), path
+
+    def test_its_text_installs_nothing_and_points_at_no_other_plugin(self) -> None:
+        """The directory needs a person's approval for a plugin that has Claude or the user
+        install another plugin, or that has Claude install a package (read 2026-12-29)."""
+        texts = {
+            name: (EDITION / name).read_text(encoding="utf-8")
+            for name in _files()
+            if not name.endswith(".png")
+        }
+        command = re.compile(
+            r"/plugin\b|marketplace|plugins/agent-airlock\b"
+            r"|\b(pip3?|pipx|uv|uvx|npm|npx|brew|conda)\s+(install|add|run|tool)\b"
+            r"|\b(uvx|npx)\s",
+            re.IGNORECASE,
+        )
+        found = {name: m.group(0) for name, text in texts.items() if (m := command.search(text))}
+        assert not found, found
+        assert "do not install it" in texts["skills/airlock/SKILL.md"]
 
     def test_its_version_is_the_package_version(self) -> None:
         data = json.loads(MANIFEST.read_text(encoding="utf-8"))

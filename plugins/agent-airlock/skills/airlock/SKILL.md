@@ -5,10 +5,13 @@ description: Guard AI agent tool calls with agent-airlock (Python). Use when wri
 
 # agent-airlock
 
-agent-airlock is a Python library (`pip install agent-airlock`) that checks every call an
-AI agent makes to a tool before the tool runs: strict argument types, invented arguments,
-tool allowlists, rate limits, human approval, path, URL and shell checks, secrets in
-arguments, and output masking after the tool returns. It runs in-process, as a decorator.
+agent-airlock is a Python library that checks every call an AI agent makes to a tool before
+the tool runs: strict argument types, invented arguments, tool allowlists, rate limits,
+human approval, path, URL and shell checks, secrets in arguments, and output masking after
+the tool returns. It runs in-process, as a decorator.
+
+This skill is written guidance. The examples need the library in the user's project. If it
+is not there, say so and leave adding the dependency to the user; do not install it.
 
 It is not a sandbox, a prompt-injection detector or a gateway. It limits what an agent
 can do with a tool call; it cannot stop the agent from being persuaded to try.
@@ -84,9 +87,9 @@ def read_file(path: str) -> str:
         return handle.read()
 ```
 
-Install with `pip install "agent-airlock[mcp]"`. `create_secure_mcp_server(name,
-default_policy=..., pin_guard=...)` builds a server whose tools are all guarded and, with
-a pin guard, checks its own tool definitions on every `tools/list` and `tools/call`.
+This needs the library's `mcp` extra. `create_secure_mcp_server(name, default_policy=...,
+pin_guard=...)` builds a server whose tools are all guarded and, with a pin guard, checks
+its own tool definitions on every `tools/list` and `tools/call`.
 
 ## Agent frameworks
 
@@ -94,8 +97,8 @@ Adapters exist for LangChain and LangGraph, the OpenAI Agents SDK, the Anthropic
 API and the Claude Agent SDK, smolagents, the Gemini 3 and GPT-5.5 tool shapes, PydanticAI,
 CrewAI, Google ADK, Strands Agents, Microsoft Agent Framework, Agno, DSPy, LlamaIndex,
 Haystack, Semantic Kernel and FastMCP. Each checks the framework's tool calls on the
-framework's own call path: some wrap the tools, others hook or filter every call. See
-`docs/integrations/` in the repository for the entry point of each.
+framework's own call path: some wrap the tools, others hook or filter every call. The
+project's integration docs name the entry point of each.
 
 ## Read a refusal
 
@@ -150,5 +153,3 @@ The `airlock` command ships with the package:
   shows it: not a hosted tool the host runs itself, and on hosts without a fail-closed
   setting, not a call made while the hook is failing.
 - `@Airlock(sandbox=True)` dispatches to E2B; Airlock does not isolate processes itself.
-
-Documentation: https://sattyamjjain.github.io/agent-airlock/

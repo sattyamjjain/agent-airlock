@@ -1,21 +1,19 @@
-# agent-airlock skill (Claude plugin directory edition)
+# agent-airlock skill
 
-This folder is the edition of the agent-airlock plugin listed in the Claude plugin
-directory. It holds one thing: the `airlock` skill, which shows Claude how to guard your
-own tools with the [agent-airlock](https://github.com/sattyamjjain/agent-airlock) library,
-choose a policy and read an `AIRLOCK_BLOCK` refusal. The skill is a guide; the library it
-describes needs `pip install agent-airlock`.
+This plugin holds one skill, `airlock`. It shows Claude how to guard the tools you write for
+AI agents with the [agent-airlock](https://github.com/sattyamjjain/agent-airlock) Python
+library: wrap a tool, choose a policy, and read an `AIRLOCK_BLOCK` refusal.
 
-It has no hook. The directory accepts command hooks only from Verified organizations, so
-the `PreToolUse` hook that checks Claude Code's own tool calls against an Airlock policy
-ships in the full plugin, `plugins/agent-airlock`, which installs from this repository's
-marketplace:
+## What it does and does not do
 
-```
-/plugin marketplace add sattyamjjain/agent-airlock
-/plugin install agent-airlock@agent-airlock
-```
+- It is written guidance only. It has no hook, script, command or MCP server.
+- It installs nothing, sends no data anywhere and changes no settings.
+- It does not check Claude's own tool calls. The library checks calls to the tools you wrap.
 
-Install one or the other: the full plugin already carries this skill.
-`tests/test_claude_directory_edition.py` keeps `skills/airlock/SKILL.md` byte-identical to
-the full plugin's copy.
+## What you need
+
+The skill's examples use the agent-airlock library, which is open source under Apache-2.0
+and published on PyPI as `agent-airlock`. Add it to your own project when you want to use
+them. The skill tells Claude to leave that step to you.
+
+Documentation: https://sattyamjjain.github.io/agent-airlock/
