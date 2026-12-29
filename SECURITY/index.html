@@ -27,7 +27,7 @@
     
     
       
-        <title>Best practices - Agent-Airlock</title>
+        <title>Best practices - Agent Airlock</title>
       
     
     
@@ -45,15 +45,11 @@
     
     
       
-        
-        
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
-        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
-      
     
     
       <link rel="stylesheet" href="../assets/_mkdocstrings.css">
+    
+      <link rel="stylesheet" href="../stylesheets/extra.css">
     
     <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
@@ -94,7 +90,7 @@
 
 <header class="md-header" data-md-component="header">
   <nav class="md-header__inner md-grid" aria-label="Header">
-    <a href=".." title="Agent-Airlock" class="md-header__button md-logo" aria-label="Agent-Airlock" data-md-component="logo">
+    <a href=".." title="Agent Airlock" class="md-header__button md-logo" aria-label="Agent Airlock" data-md-component="logo">
       
   
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
@@ -108,7 +104,7 @@
       <div class="md-header__ellipsis">
         <div class="md-header__topic">
           <span class="md-ellipsis">
-            Agent-Airlock
+            Agent Airlock
           </span>
         </div>
         <div class="md-header__topic" data-md-component="header-topic">
@@ -660,13 +656,13 @@
 
 <nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
   <label class="md-nav__title" for="__drawer">
-    <a href=".." title="Agent-Airlock" class="md-nav__button md-logo" aria-label="Agent-Airlock" data-md-component="logo">
+    <a href=".." title="Agent Airlock" class="md-nav__button md-logo" aria-label="Agent Airlock" data-md-component="logo">
       
   
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
 
     </a>
-    Agent-Airlock
+    Agent Airlock
   </label>
   
     <div class="md-nav__source">
@@ -8506,8 +8502,8 @@
   
 
 
-<h1 id="security-best-practices-for-agent-airlock">Security Best Practices for Agent-Airlock<a class="headerlink" href="#security-best-practices-for-agent-airlock" title="Permanent link">&para;</a></h1>
-<p>This document provides security guidelines for using Agent-Airlock in production MCP servers.</p>
+<h1 id="security-best-practices-for-agent-airlock">Security Best Practices for Agent Airlock<a class="headerlink" href="#security-best-practices-for-agent-airlock" title="Permanent link">&para;</a></h1>
+<p>This document provides security guidelines for using Agent Airlock in production MCP servers.</p>
 <h2 id="table-of-contents">Table of Contents<a class="headerlink" href="#table-of-contents" title="Permanent link">&para;</a></h2>
 <ul>
 <li><a href="#threat-model">Threat Model</a></li>
@@ -8521,7 +8517,7 @@
 </ul>
 <hr />
 <h2 id="threat-model">Threat Model<a class="headerlink" href="#threat-model" title="Permanent link">&para;</a></h2>
-<p>Agent-Airlock protects against these AI agent attack vectors:</p>
+<p>Agent Airlock protects against these AI agent attack vectors:</p>
 <h3 id="1-hallucinated-arguments">1. Hallucinated Arguments<a class="headerlink" href="#1-hallucinated-arguments" title="Permanent link">&para;</a></h3>
 <p><strong>Threat</strong>: LLMs invent parameters that don't exist in tool signatures.</p>
 <p><strong>Example</strong>:
@@ -8562,7 +8558,7 @@
 <p><strong>Mitigation</strong>: PII/secret detection and masking in output sanitization.</p>
 <hr />
 <h2 id="defense-in-depth">Defense-in-Depth<a class="headerlink" href="#defense-in-depth" title="Permanent link">&para;</a></h2>
-<p>Agent-Airlock implements multiple security layers:</p>
+<p>Agent Airlock implements multiple security layers:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>┌─────────────────────────────────────────────────────────────┐
 <a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>│ Layer 1: Input Validation                                   │
 <a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>│   • Ghost argument detection                                │
@@ -8757,7 +8753,7 @@ that case too, so it is the setting for tools that execute arbitrary code.</p>
 <p>A key set in code or in the file takes precedence; <code>E2B_API_KEY</code> is used only when neither
 sets one.</p>
 <h3 id="pickle-serialization-security">Pickle Serialization Security<a class="headerlink" href="#pickle-serialization-security" title="Permanent link">&para;</a></h3>
-<p>Agent-Airlock uses <code>cloudpickle</code> to serialize functions and arguments for
+<p>Agent Airlock uses <code>cloudpickle</code> to serialize functions and arguments for
 sandbox execution. This is inherently risky because pickle can execute
 arbitrary code during deserialization.</p>
 <p><strong>Why this is acceptable</strong>:
@@ -8925,7 +8921,7 @@ to the wrong argument came back to the model unmasked.</p>
 </code></pre></div>
 <hr />
 <h2 id="reporting-vulnerabilities">Reporting Vulnerabilities<a class="headerlink" href="#reporting-vulnerabilities" title="Permanent link">&para;</a></h2>
-<p>If you discover a security vulnerability in Agent-Airlock:</p>
+<p>If you discover a security vulnerability in Agent Airlock:</p>
 <ol>
 <li><strong>Do NOT</strong> open a public GitHub issue</li>
 <li>Report it privately via <a href="https://github.com/sattyamjjain/agent-airlock/security/advisories/new">GitHub Security Advisories</a>, or email sattyamjain96@gmail.com</li>
@@ -8957,14 +8953,14 @@ to the wrong argument came back to the model unmasked.</p>
 </ul>
 <hr />
 <h2 id="owasp-llm-top-10-mapping-2026">OWASP LLM Top 10 Mapping (2026)<a class="headerlink" href="#owasp-llm-top-10-mapping-2026" title="Permanent link">&para;</a></h2>
-<p>Agent-Airlock mitigates parts of these risks in the OWASP Top 10 for LLM Applications 2026
+<p>Agent Airlock mitigates parts of these risks in the OWASP Top 10 for LLM Applications 2026
 (the 2025 ID in brackets). The full matrix, one row per risk with its scope, preset and
 test, is generated from YAML: <a href="../owasp-llm-top-10-coverage/">OWASP LLM Top 10 coverage</a>.</p>
 <table>
 <thead>
 <tr>
 <th>OWASP Risk</th>
-<th>Agent-Airlock Mitigation</th>
+<th>Agent Airlock Mitigation</th>
 </tr>
 </thead>
 <tbody>

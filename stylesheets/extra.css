@@ -1,0 +1,32 @@
+/* Contrast fixes: text needs at least 4.5:1 against its background (WCAG 2.2, 1.4.3).
+   The theme dims these with opacity or a translucent colour that falls below it. */
+[data-md-color-scheme="default"] {
+  --md-default-fg-color--light: #000000b3;
+  --md-code-hl-comment-color: #000000b3;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-default-fg-color--light: hsla(var(--md-hue), 15%, 90%, 0.75);
+  --md-code-hl-comment-color: hsla(var(--md-hue), 15%, 90%, 0.75);
+  --md-code-hl-constant-color: #a99bea;
+  --md-code-hl-number-color: #ec8478;
+}
+
+[data-md-color-scheme="slate"][data-md-color-primary="deep-purple"] {
+  --md-typeset-a-color: #b697f0;
+}
+
+.md-tabs__link,
+.md-source__facts {
+  opacity: 1;
+}
+
+:root > * {
+  --md-footer-fg-color--lighter: #ffffffb3;
+}
+
+/* A link inside a line of text must not be told apart by colour alone (1.4.1). */
+.md-typeset :is(p, li, td, dd) a:not(.headerlink):not(.md-button),
+.md-copyright a {
+  text-decoration: underline;
+}

@@ -27,7 +27,7 @@
     
     
       
-        <title>Core Concepts - Agent-Airlock</title>
+        <title>Core Concepts - Agent Airlock</title>
       
     
     
@@ -45,15 +45,11 @@
     
     
       
-        
-        
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
-        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
-      
     
     
       <link rel="stylesheet" href="../../assets/_mkdocstrings.css">
+    
+      <link rel="stylesheet" href="../../stylesheets/extra.css">
     
     <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
@@ -94,7 +90,7 @@
 
 <header class="md-header" data-md-component="header">
   <nav class="md-header__inner md-grid" aria-label="Header">
-    <a href="../.." title="Agent-Airlock" class="md-header__button md-logo" aria-label="Agent-Airlock" data-md-component="logo">
+    <a href="../.." title="Agent Airlock" class="md-header__button md-logo" aria-label="Agent Airlock" data-md-component="logo">
       
   
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
@@ -108,7 +104,7 @@
       <div class="md-header__ellipsis">
         <div class="md-header__topic">
           <span class="md-ellipsis">
-            Agent-Airlock
+            Agent Airlock
           </span>
         </div>
         <div class="md-header__topic" data-md-component="header-topic">
@@ -660,13 +656,13 @@
 
 <nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
   <label class="md-nav__title" for="__drawer">
-    <a href="../.." title="Agent-Airlock" class="md-nav__button md-logo" aria-label="Agent-Airlock" data-md-component="logo">
+    <a href="../.." title="Agent Airlock" class="md-nav__button md-logo" aria-label="Agent Airlock" data-md-component="logo">
       
   
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
 
     </a>
-    Agent-Airlock
+    Agent Airlock
   </label>
   
     <div class="md-nav__source">
@@ -1487,10 +1483,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#5-honeypot-deception-v030" class="md-nav__link">
+  <a href="#5-honeypot-deception" class="md-nav__link">
     <span class="md-ellipsis">
       
-        5. Honeypot Deception (V0.3.0)
+        5. Honeypot Deception
       
     </span>
   </a>
@@ -1553,10 +1549,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#unknown-arguments-mode-v040" class="md-nav__link">
+  <a href="#unknown-arguments-mode" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Unknown Arguments Mode (V0.4.0)
+        Unknown Arguments Mode
       
     </span>
   </a>
@@ -8039,10 +8035,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#5-honeypot-deception-v030" class="md-nav__link">
+  <a href="#5-honeypot-deception" class="md-nav__link">
     <span class="md-ellipsis">
       
-        5. Honeypot Deception (V0.3.0)
+        5. Honeypot Deception
       
     </span>
   </a>
@@ -8105,10 +8101,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#unknown-arguments-mode-v040" class="md-nav__link">
+  <a href="#unknown-arguments-mode" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Unknown Arguments Mode (V0.4.0)
+        Unknown Arguments Mode
       
     </span>
   </a>
@@ -8175,7 +8171,7 @@
 
 
 <h1 id="core-concepts">Core Concepts<a class="headerlink" href="#core-concepts" title="Permanent link">&para;</a></h1>
-<p>Understanding the key concepts behind Agent-Airlock.</p>
+<p>Understanding the key concepts behind Agent Airlock.</p>
 <h2 id="the-problem-llm-tool-calling-is-dangerous">The Problem: LLM Tool Calling is Dangerous<a class="headerlink" href="#the-problem-llm-tool-calling-is-dangerous" title="Permanent link">&para;</a></h2>
 <p>When LLMs call tools, several things can go wrong:</p>
 <h3 id="ghost-arguments">Ghost Arguments<a class="headerlink" href="#ghost-arguments" title="Permanent link">&para;</a></h3>
@@ -8218,7 +8214,7 @@
 <a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>    <span class="p">}</span>
 </code></pre></div>
 <h2 id="the-solution-defense-in-depth">The Solution: Defense in Depth<a class="headerlink" href="#the-solution-defense-in-depth" title="Permanent link">&para;</a></h2>
-<p>Agent-Airlock implements <strong>six layers of protection</strong>:</p>
+<p>Agent Airlock implements <strong>six layers of protection</strong>:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>┌─────────────────────────────────────────────────────┐
 <a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>│                  LLM Tool Call                       │
 <a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>└─────────────────────────────────────────────────────┘
@@ -8318,7 +8314,7 @@
 <li>Time-based restrictions</li>
 <li>Network egress control</li>
 </ul>
-<h3 id="5-honeypot-deception-v030">5. Honeypot Deception (V0.3.0)<a class="headerlink" href="#5-honeypot-deception-v030" title="Permanent link">&para;</a></h3>
+<h3 id="5-honeypot-deception">5. Honeypot Deception<a class="headerlink" href="#5-honeypot-deception" title="Permanent link">&para;</a></h3>
 <p>Return fake data instead of errors to prevent agents from knowing access was blocked:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">BlockStrategy</span><span class="p">,</span> <span class="n">HoneypotConfig</span>
 <a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>
@@ -8525,7 +8521,7 @@ names no path, it is a path only with a separator and a file extension
   not pinned to what the tool opens. A string of any other scheme read as a path is rebound
   like any other path.</li>
 </ul>
-<h2 id="unknown-arguments-mode-v040">Unknown Arguments Mode (V0.4.0)<a class="headerlink" href="#unknown-arguments-mode-v040" title="Permanent link">&para;</a></h2>
+<h2 id="unknown-arguments-mode">Unknown Arguments Mode<a class="headerlink" href="#unknown-arguments-mode" title="Permanent link">&para;</a></h2>
 <p>The <code>UnknownArgsMode</code> enum replaced the boolean <code>strict_mode</code>, which 1.0.0 removed:</p>
 <table>
 <thead>

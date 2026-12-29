@@ -27,7 +27,7 @@
     
     
       
-        <title>Quick Start - Agent-Airlock</title>
+        <title>Quick Start - Agent Airlock</title>
       
     
     
@@ -45,15 +45,11 @@
     
     
       
-        
-        
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
-        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
-      
     
     
       <link rel="stylesheet" href="../../assets/_mkdocstrings.css">
+    
+      <link rel="stylesheet" href="../../stylesheets/extra.css">
     
     <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
@@ -94,7 +90,7 @@
 
 <header class="md-header" data-md-component="header">
   <nav class="md-header__inner md-grid" aria-label="Header">
-    <a href="../.." title="Agent-Airlock" class="md-header__button md-logo" aria-label="Agent-Airlock" data-md-component="logo">
+    <a href="../.." title="Agent Airlock" class="md-header__button md-logo" aria-label="Agent Airlock" data-md-component="logo">
       
   
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
@@ -108,7 +104,7 @@
       <div class="md-header__ellipsis">
         <div class="md-header__topic">
           <span class="md-ellipsis">
-            Agent-Airlock
+            Agent Airlock
           </span>
         </div>
         <div class="md-header__topic" data-md-component="header-topic">
@@ -660,13 +656,13 @@
 
 <nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
   <label class="md-nav__title" for="__drawer">
-    <a href="../.." title="Agent-Airlock" class="md-nav__button md-logo" aria-label="Agent-Airlock" data-md-component="logo">
+    <a href="../.." title="Agent Airlock" class="md-nav__button md-logo" aria-label="Agent Airlock" data-md-component="logo">
       
   
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
 
     </a>
-    Agent-Airlock
+    Agent Airlock
   </label>
   
     <div class="md-nav__source">
@@ -866,6 +862,17 @@
     <span class="md-ellipsis">
       
         Your First Protected Tool
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-audit-log" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The audit log
       
     </span>
   </a>
@@ -7744,6 +7751,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-audit-log" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The audit log
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#handling-validation-errors" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7841,7 +7859,7 @@
 
 
 <h1 id="quick-start">Quick Start<a class="headerlink" href="#quick-start" title="Permanent link">&para;</a></h1>
-<p>This guide will get you up and running with Agent-Airlock in under 5 minutes.</p>
+<p>This guide will get you up and running with Agent Airlock in under 5 minutes.</p>
 <h2 id="your-first-protected-tool">Your First Protected Tool<a class="headerlink" href="#your-first-protected-tool" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">Airlock</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>
@@ -7857,6 +7875,12 @@
 <li>Type errors (string where int expected)</li>
 <li>Invalid values</li>
 </ul>
+<h2 id="the-audit-log">The audit log<a class="headerlink" href="#the-audit-log" title="Permanent link">&para;</a></h2>
+<p>Airlock writes each guarded call to <code>airlock_audit.json</code> in the working directory, on by
+default. Arguments and results are masked first, but masking can miss personal data. The file
+stays on your machine and nothing deletes it: remove it when you no longer need it, move it
+with <code>AirlockConfig(audit_log_path=...)</code> or <code>AIRLOCK_AUDIT_LOG_PATH</code>, or turn it off with
+<code>AirlockConfig(enable_audit_log=False)</code>.</p>
 <h2 id="handling-validation-errors">Handling Validation Errors<a class="headerlink" href="#handling-validation-errors" title="Permanent link">&para;</a></h2>
 <p>When the LLM sends invalid arguments, Airlock returns a self-healing response:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="c1"># LLM tries: search_users(query=123, limit="ten")</span>
