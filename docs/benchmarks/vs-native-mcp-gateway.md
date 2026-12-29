@@ -85,6 +85,9 @@ decision on the 2026-12-20 run (0.056 to 0.060 ms across six runs; earlier runs 
 | **agent-airlock** | **12 / 12** | 0 / 3 |
 | **Docker MCP Gateway v2.0.1** | **0 / 12** | 0 / 3 |
 
+Docker [archived the gateway's repository](https://github.com/docker/mcp-gateway) on 2026-12-17,
+before this measurement was last re-run (2026-12-20). The result describes v2.0.1.
+
 The gateway is not failing — it is doing a *different job*. It authenticates and
 sandboxes; it forwards the payload. Airlock validates the payload's contract.
 **Use both.**

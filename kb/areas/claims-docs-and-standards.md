@@ -155,8 +155,10 @@ so re-verify by 2027-01-07 (issue #630).
   circuit breaker is a helper the host calls
   ([why](../decisions/2026-12-07-owasp-asi08-partial.md)). ASI10 moved from monitor-only to
   Partial at the 2026-12-08 re-verification, citing `airlock quarantine`
-  ([why](../decisions/2026-12-08-owasp-asi10-partial.md)). As of 2026-12-08 the Agentic map
-  has two Full rows (ASI02, ASI05), and ASI07 to ASI10 have no measured block rate (`n=0`).
+  ([why](../decisions/2026-12-08-owasp-asi10-partial.md)). No row in
+  either map is Full: ASI02, ASI05 and MCP05 became Partial, since most of their controls are
+  opt-in ([why](../decisions/2026-12-29-owasp-full-rows-become-partial.md)). ASI07 to ASI10
+  have no measured block rate (`n=0`).
 - **A Partial row can say what it leaves out.** Since 1.4.0 an Agentic YAML row may carry
   `not_covered` (`;`-separated items), rendered under the table; ASI03 has one
   ([why](../decisions/2026-12-20-signed-identity-on-the-call-path.md)). Each item names
@@ -182,9 +184,9 @@ AICM, AI-CAIQ answers; plus the NIST SSDF map in `scripts/`). Verified 2026-12-0
 **EU Cyber Resilience Act.** `docs/legal/cra.md` states Sattyam's reading: free, unpaid
 open source maintained alone, outside the Act's commercial scope, with no claim of meeting
 it ([why](../decisions/2026-12-08-cra-position-page.md)). `tests/test_cra_page.py` fails on
-compliance words or a dropped disclaimer. The page says the maintainer does not sell the
-software or support for it, so a paid offer must not appear anywhere while it stands
-([why](../decisions/2026-12-10-no-paid-offer-while-cra-page-stands.md)).
+compliance words or a dropped disclaimer. The page says the software and its fixes are free for
+everyone and that paid reviews are separate; paying must never decide who gets a version or a
+fix ([why](../decisions/2026-12-29-cra-page-names-paid-work.md)).
 
 **Regulator pages** (`docs/compliance/rbi-mrm-*.md`) cite the final RBI text (Id=5240),
 not the June draft (Id=5089). They say what the linked test shows and does not show, and

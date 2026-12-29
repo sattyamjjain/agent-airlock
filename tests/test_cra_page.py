@@ -30,6 +30,12 @@ class TestTheCraPage:
         assert "It is not legal advice." in page
         assert "It does not say agent-airlock meets the Cyber Resilience Act." in page
 
+    def test_it_names_the_paid_work_and_keeps_the_software_free(self) -> None:
+        page = " ".join(PAGE.read_text(encoding="utf-8").split())
+        assert "I do not sell it or support for it" not in page
+        assert "its updates and its security fixes are free for everyone" in page
+        assert "Paying for that gets nobody a different version, an earlier fix" in page
+
     @pytest.mark.parametrize(
         "path", ["LICENSE", "SECURITY.md", "RELEASES.md", "vex", "docs/.well-known/security.txt"]
     )

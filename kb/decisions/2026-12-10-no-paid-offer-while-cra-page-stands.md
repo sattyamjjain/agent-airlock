@@ -3,7 +3,7 @@ date: 2026-12-10
 decided_by: Sattyam Jain (maintainer), taking the recommended option
 recorded_by: Sattyam Jain
 area: claims-docs-and-standards
-status: accepted
+status: superseded-by 2026-12-29-cra-page-names-paid-work.md
 source: session 2026-12-10
 ---
 The paid pilot and support offer was dropped from the pitch deck. No paid offer appears in
