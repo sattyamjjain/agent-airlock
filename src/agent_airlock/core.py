@@ -7057,6 +7057,8 @@ class Airlock:
                 policy_name="SequenceGuard",
                 reason=e.message,
             )
+            if e.fix_hints:
+                response.fix_hints = list(e.fix_hints)
             self._safe_invoke_callback(
                 self.config.on_blocked,
                 "on_blocked",
