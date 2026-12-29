@@ -7717,7 +7717,7 @@ Last verified (global): 2026-12-20</p>
 </tr>
 <tr>
 <td>ASI02</td>
-<td>Tool Misuse and Exploitation (Full)</td>
+<td>Tool Misuse and Exploitation (Partial)</td>
 <td><code>agent_airlock.safe_types</code></td>
 <td><code>flowise_cve_2025_59528_defaults</code></td>
 <td><code>tests/test_safe_types.py</code></td>
@@ -7747,7 +7747,7 @@ Last verified (global): 2026-12-20</p>
 </tr>
 <tr>
 <td>ASI05</td>
-<td>Unexpected Code Execution / RCE (Full)</td>
+<td>Unexpected Code Execution / RCE (Partial)</td>
 <td><code>agent_airlock.capabilities</code></td>
 <td><code>flowise_cve_2025_59528_defaults</code></td>
 <td><code>tests/test_capabilities.py</code></td>
@@ -7808,6 +7808,12 @@ Last verified (global): 2026-12-20</p>
 </tbody>
 </table>
 <h2 id="what-a-partial-row-leaves-out">What a Partial row leaves out<a class="headerlink" href="#what-a-partial-row-leaves-out" title="Permanent link">&para;</a></h2>
+<p>ASI02 Tool Misuse and Exploitation:</p>
+<ul>
+<li>Misuse that stays within policy: when every call is allowed on its own, only the flows, budgets and limits a policy names are checked</li>
+<li>Path, URL, shell and capability checks the host has not configured: strict types and ghost-argument stripping are on by default, the rest is opt-in</li>
+<li>A tool called without Airlock in front of it</li>
+</ul>
 <p>ASI03 Identity and Privilege Abuse:</p>
 <ul>
 <li>Clearing an agent's memory and cached credentials between tasks or users: the host keeps them (MemoryWriteGate checks writes only)</li>
@@ -7815,6 +7821,12 @@ Last verified (global): 2026-12-20</p>
 <li>Device-code phishing that binds a tenant to an attacker's scopes across agents</li>
 <li>Issuing, rotating and revoking the keys SecurityPolicy.identity_keys trusts: an identity platform's job</li>
 <li>Permissions an agent gains outside a DelegationLease, and requests between agents that reach no guarded tool</li>
+</ul>
+<p>ASI05 Unexpected Code Execution / RCE:</p>
+<ul>
+<li>Code that runs outside a guarded tool, such as a file written now and run later</li>
+<li>Process isolation by default: sandbox=True is opt-in and runs on E2B</li>
+<li>Shell and code-argument checks a policy has not set</li>
 </ul>
 
 
