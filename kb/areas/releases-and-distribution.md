@@ -153,7 +153,8 @@ cosign.
   ([why](../decisions/2026-12-06-ts-client-npm-scope.md)). It publishes through a
   trusted publisher allowed to run `npm publish` directly
   ([why](../decisions/2026-12-10-npm-trusted-publisher-direct-publish.md)). npm expires a
-  new trusted publisher that publishes nothing within 2 days.
+  new trusted publisher that publishes nothing within 2 days. The `tar` override stays until
+  `@openai/agents-core` pins a `tar` with no open advisory.
 - The Go, Java, .NET and Rust clients are in maintenance: fixes and wire-schema moves, no
   new features. They still take each release's version and tag
   ([why](../decisions/2026-12-19-clients-in-maintenance.md)).

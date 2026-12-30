@@ -188,6 +188,9 @@ absolute-link rule is an authoring rule.
   the day the tag is pushed, not ahead of time. Creating the publisher is his. The auto-mode
   classifier refuses an agent's tag push unless he says so in the session; on his word ("you
   do it") Claude pushed the 0.19.x client tags itself, one per push.
+  `clients/typescript/package.json` carries an npm `overrides` entry for `tar` (`^8.2.3`)
+  because the `@openai/agents-core` dev dependency (0.25.0) pins `tar` 8.1.1, which has open
+  advisories; drop it once agents-core pins a `tar` with none.
 - **crates.io, nuget.org, Maven Central (`publish-crates.yml`, `publish-nuget.yml`,
   `publish-maven.yml`).** A `clients/rust/vX.Y.Z`, `clients/dotnet/vX.Y.Z` or
   `clients/java/vX.Y.Z` tag on a `main` commit publishes that client, after its tests pass
