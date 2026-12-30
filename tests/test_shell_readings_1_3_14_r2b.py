@@ -12,6 +12,7 @@ import ast
 import dataclasses
 import shlex
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -40,14 +41,20 @@ def _allowed(command: str, policy: ShellCommandPolicy = NO_TOUCH) -> None:
     assert decision.verdict == "allow", (command, decision)
 
 
+def _best(work: Callable[[], object]) -> float:
+    """The smallest of three readings, so one stall on the machine does not decide a test."""
+    times = []
+    for _ in range(3):
+        start = time.process_time()
+        work()
+        times.append(time.process_time() - start)
+    return min(times)
+
+
 def _grows_slowly(small: str, large: str, times: int, policy: ShellCommandPolicy = OPEN) -> None:
     """``large`` is ``times`` as long as ``small``: deciding it takes no more than a few times
     as much longer (process time, so another program's load does not count)."""
-    spent = []
-    for line in (small, large):
-        start = time.process_time()
-        policy.decide(line)
-        spent.append(time.process_time() - start)
+    spent = [_best(lambda line=line: policy.decide(line)) for line in (small, large)]
     assert spent[1] < 4 * times * max(spent[0], 0.01), spent
 
 
