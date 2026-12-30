@@ -23,6 +23,16 @@ UNREAD_ASKS = ShellCommandPolicy(default="ask", deny=("rm *", "curl *", "touch *
 NO_WRITES = ShellCommandPolicy(default="allow", deny=("touch *",), read_deny=(), redirect_deny=())
 
 
+def _best(work: Callable[[], object]) -> float:
+    """The smallest of three readings, so one stall on the machine does not decide a test."""
+    times = []
+    for _ in range(3):
+        start = time.process_time()
+        work()
+        times.append(time.process_time() - start)
+    return min(times)
+
+
 def _denied(command: str, rule: str | None = None, detail: str = "") -> None:
     decision = NO_TOUCH.decide(command)
     assert decision.verdict == "deny", (command, decision)
@@ -847,9 +857,8 @@ class TestAValueReadFromInputIsFollowedToTheCommand:
         times = []
         for size in (60, 240):
             line = shape(size)
-            start = time.process_time()
             assert UNREAD_ASKS.decide(line).verdict == "ask"
-            times.append(time.process_time() - start)
+            times.append(_best(lambda line=line: UNREAD_ASKS.decide(line)))
         assert times[1] < 12 * max(times[0], 0.02), times
 
     def test_an_argv_is_read_as_the_line_it_runs(self) -> None:
@@ -1036,9 +1045,8 @@ class TestTheOtherWaysALineGivesAValueAreRead:
         times = []
         for size in (60, 240):
             line = shape(size)
-            start = time.process_time()
             assert UNREAD.decide(line).verdict == "allow"
-            times.append(time.process_time() - start)
+            times.append(_best(lambda line=line: UNREAD.decide(line)))
         assert times[1] < 12 * max(times[0], 0.02), times
 
 
