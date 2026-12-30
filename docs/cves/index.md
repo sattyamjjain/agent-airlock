@@ -105,6 +105,7 @@ catalog and the tests stay in lockstep.
 | [CVE-2026-78575](#cve-2026-78575) | IBM Langflow MCP stdio server config takes unvalidated command-line arguments | 8.8 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H, CWE-78 | Partial |
 | [CVE-2026-79538](#cve-2026-79538) | MetaMCP inspector proxy spawns the stdio command its query string names | 9.8 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H, CWE-94 | Partial |
 | [CVE-2026-79748](#cve-2026-79748) | MCPHub server-config endpoints spawn attacker-supplied stdio commands | 9.9 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H, CWE-862 | Partial |
+| [CVE-2026-82515](#cve-2026-82515) | Pulumi MCP Server: the caller's ``provider`` picks the code ``get-schema`` runs | 9.8 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H, CWE-306, CWE-94 | Partial |
 | [CVE-2026-85620](#cve-2026-85620) | Postgres MCP Pro restricted mode reads files through a FROM-clause function | 8.6 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:N/A:N, CWE-863 (CVSS 4.0: 9.2 CRITICAL) | Partial |
 | [CVE-2026-85787](#cve-2026-85787) | awslabs postgres-mcp-server's read-only denylist missed the dblink functions | 6.5 (MEDIUM) — CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:H/A:N, CWE-184 (CVSS 4.0: 7.1 HIGH) | Partial |
 | [CVE-2026-90898](#cve-2026-90898) | Bifrost MCP client registration spawns an unauthenticated stdio command | 9.8 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H, CWE-284 + CWE-306 | Partial |
@@ -2589,6 +2590,50 @@ split, the primitive decides whether a second-defence test is worth adding.
 This is that case, written down.
 
 <a id="cve-2026-79748"></a>
+
+### CVE-2026-82515
+
+**Pulumi MCP Server: the caller's ``provider`` picks the code ``get-schema`` runs**
+
+- **CVSS:** 9.8 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H, CWE-306, CWE-94
+- **Airlock fit:** partial
+- **NVD:** [https://nvd.nist.gov/vuln/detail/CVE-2026-82515](https://nvd.nist.gov/vuln/detail/CVE-2026-82515)
+- **Advisory:** [https://www.vulncheck.com/advisories/pulumi-mcp-server-0.3.0-unauthenticated-remote-code-execution-via-http-transport](https://www.vulncheck.com/advisories/pulumi-mcp-server-0.3.0-unauthenticated-remote-code-execution-via-http-transport)
+- **Regression test:** [`tests/cves/test_cve_2026_82515_pulumi_get_schema_provider.py`](https://github.com/sattyamjjain/agent-airlock/blob/main/tests/cves/test_cve_2026_82515_pulumi_get_schema_provider.py)
+
+**Vulnerability**
+
+"Pulumi MCP Server (@pulumi/mcp-server) from 0.1.6 and prior to 0.3.0 contains a missing
+authentication vulnerability in its HTTP transport, which binds to all interfaces by
+default and mints MCP sessions without any credential, combined with registry tools that
+pass a caller-supplied provider value to 'pulumi package get-schema', which fetches and
+runs the named provider. Unauthenticated remote attackers can make the server load and
+execute a provider of their choosing, achieving code execution as the server process with
+access to the operator's Pulumi access token and cloud credentials." Fixed in 0.3.0.
+
+**Airlock mitigation**
+
+**In scope:** the ``provider`` argument of an MCP tool decides which code is fetched and
+run, the "carried in an argument" shape of ``docs/cve-triage.md``. In 0.2.0 it is a plain
+``z.string()`` handed to ``spawn("pulumi", ["package", "get-schema", ...])``. The
+strict-validation contract, the CVE-2025-68144 and CVE-2026-118378 primitive, refuses it:
+a tool that declares ``provider`` as a registry name, with the pattern 0.3.0 itself added,
+has every payload in the fixture refused under ``@Airlock`` as ``validation_error`` before
+the tool runs, while ``aws`` is admitted. ``version``, joined to it with an ``@``, is held
+the same way. No guard, no preset.
+
+The same fixture covers CVE-2026-82516 (6.5, same package and argument): a ``provider``
+that starts with ``-`` is read as a pulumi option, and is not a registry name either.
+
+**Not covered.** A tool that declares ``provider: str`` gets no protection: every payload
+runs, and ``tool_arg_sink_defaults(mode="deny")`` refuses only the line break, as shell
+syntax (``TestABareStrIsOutOfReach``). The declared shape also refuses ``github.com/org/repo``, which 0.2.0's own tool text offers
+for Git-hosted components. A registry name is still a provider that pulumi fetches and
+runs: the shape does not say which names to trust. **Out of scope:** the HTTP transport
+that asks for no login is Pulumi's own.
+Triage: #850.
+
+<a id="cve-2026-82515"></a>
 
 ### CVE-2026-85620
 

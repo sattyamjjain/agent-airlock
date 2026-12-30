@@ -1,0 +1,30 @@
+{
+  "$schema": "Tool calls for CVE-2026-82515 (Pulumi MCP Server from 0.1.6 and before 0.3.0, CWE-306 and CWE-94). Its registry tools hand the caller's `provider`, joined to `version` with an @, to `pulumi package get-schema`, which fetches and runs the provider it names. Each `payloads` entry is a `provider` that is not a registry name: a repository, a path, a URL, a pinned name, an option (the CVE-2026-82516 shape) or a name with a trailing newline. Every value is an inert string: nothing is fetched and pulumi is never started. `provider_pattern` and `version_pattern` are the name rules 0.3.0 added. `benign` holds registry names a tool declaring that shape must admit; `refused_by_the_declared_shape` holds a value 0.2.0's own tool text offered and the shape refuses.",
+  "disclosed_at": "2026-12-29",
+  "references": {
+    "nvd": "https://nvd.nist.gov/vuln/detail/CVE-2026-82515",
+    "advisory": "https://www.vulncheck.com/advisories/pulumi-mcp-server-0.3.0-unauthenticated-remote-code-execution-via-http-transport",
+    "vulnerable_code": "https://registry.npmjs.org/@pulumi/mcp-server/-/mcp-server-0.2.0.tgz",
+    "fixed_release": "https://registry.npmjs.org/@pulumi/mcp-server/-/mcp-server-0.3.0.tgz",
+    "triage_issue": "https://github.com/sattyamjjain/agent-airlock/issues/850"
+  },
+  "provider_pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$",
+  "version_pattern": "^[A-Za-z0-9][A-Za-z0-9.+_-]*$",
+  "payloads": [
+    {"id": "repository", "provider": "github.com/example/provider"},
+    {"id": "relative-path", "provider": "./provider"},
+    {"id": "absolute-path", "provider": "/tmp/provider"},
+    {"id": "url", "provider": "https://e.example/p.tgz"},
+    {"id": "version-in-the-name", "provider": "aws@6.0.0"},
+    {"id": "option", "provider": "--example-option=/tmp/out"},
+    {"id": "trailing-newline", "provider": "aws\n"}
+  ],
+  "version_payloads": [
+    {"id": "option", "version": "-x"},
+    {"id": "path", "version": "6.0.0/../../provider"},
+    {"id": "trailing-newline", "version": "6.0.0\n"}
+  ],
+  "benign": ["aws", "azure-native", "random"],
+  "benign_versions": ["6.0.0", "7.0.0-alpha.1+build.5"],
+  "refused_by_the_declared_shape": ["github.com/org/repo"]
+}
