@@ -7727,7 +7727,7 @@ them with that reason instead of re-investigating.</p>
 <tr>
 <td>Scorecard vulnerabilities (23, 8 Dec 2026)</td>
 <td>Every one was npm <code>tar</code> below 8.0.2, pinned at 7.5.22 by <code>@openai/agents-core</code> 0.23.1, a dev dependency the TypeScript client's adapter tests use. No published package carried it.</td>
-<td><code>clients/typescript/package.json</code> overrides <code>tar</code> to <code>^8.0.2</code> (8.1.5 resolved); the client's 41 tests pass with it, and <code>npm audit</code> finds nothing in either npm tree. The override went once agents-core moved to <code>tar</code> 8.</td>
+<td><code>clients/typescript/package.json</code> overrides <code>tar</code> to <code>^8.0.2</code> (8.1.5 resolved); the client's 41 tests pass with it, and <code>npm audit</code> finds nothing in either npm tree. The override went on 28 Dec 2026, when agents-core moved to <code>tar</code> 8, and came back on 30 Dec as <code>^8.2.3</code>: agents-core 0.25.0 pins <code>tar</code> 8.1.1, which has advisories published from 29 Dec on. It goes when agents-core pins a <code>tar</code> with no open advisory.</td>
 </tr>
 <tr>
 <td>CodeQL ReDoS (1)</td>

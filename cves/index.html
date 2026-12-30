@@ -5307,6 +5307,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#cve-2026-82515" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CVE-2026-82515
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#cve-2026-85620" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -9376,6 +9387,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#cve-2026-82515" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CVE-2026-82515
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#cve-2026-85620" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -9906,6 +9928,12 @@ catalog and the tests stay in lockstep.</p>
 <td><a href="#cve-2026-79748">CVE-2026-79748</a></td>
 <td>MCPHub server-config endpoints spawn attacker-supplied stdio commands</td>
 <td>9.9 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H, CWE-862</td>
+<td>Partial</td>
+</tr>
+<tr>
+<td><a href="#cve-2026-82515">CVE-2026-82515</a></td>
+<td>Pulumi MCP Server: the caller's <code>provider</code> picks the code <code>get-schema</code> runs</td>
+<td>9.8 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H, CWE-306, CWE-94</td>
 <td>Partial</td>
 </tr>
 <tr>
@@ -11993,6 +12021,42 @@ survives the authorization hole; one that does not, does not.</p>
 split, the primitive decides whether a second-defence test is worth adding.
 This is that case, written down.</p>
 <p><a id="cve-2026-79748"></a></p>
+<h3 id="cve-2026-82515">CVE-2026-82515<a class="headerlink" href="#cve-2026-82515" title="Permanent link">&para;</a></h3>
+<p><strong>Pulumi MCP Server: the caller's <code>provider</code> picks the code <code>get-schema</code> runs</strong></p>
+<ul>
+<li><strong>CVSS:</strong> 9.8 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H, CWE-306, CWE-94</li>
+<li><strong>Airlock fit:</strong> partial</li>
+<li><strong>NVD:</strong> <a href="https://nvd.nist.gov/vuln/detail/CVE-2026-82515">https://nvd.nist.gov/vuln/detail/CVE-2026-82515</a></li>
+<li><strong>Advisory:</strong> <a href="https://www.vulncheck.com/advisories/pulumi-mcp-server-0.3.0-unauthenticated-remote-code-execution-via-http-transport">https://www.vulncheck.com/advisories/pulumi-mcp-server-0.3.0-unauthenticated-remote-code-execution-via-http-transport</a></li>
+<li><strong>Regression test:</strong> <a href="https://github.com/sattyamjjain/agent-airlock/blob/main/tests/cves/test_cve_2026_82515_pulumi_get_schema_provider.py"><code>tests/cves/test_cve_2026_82515_pulumi_get_schema_provider.py</code></a></li>
+</ul>
+<p><strong>Vulnerability</strong></p>
+<p>"Pulumi MCP Server (@pulumi/mcp-server) from 0.1.6 and prior to 0.3.0 contains a missing
+authentication vulnerability in its HTTP transport, which binds to all interfaces by
+default and mints MCP sessions without any credential, combined with registry tools that
+pass a caller-supplied provider value to 'pulumi package get-schema', which fetches and
+runs the named provider. Unauthenticated remote attackers can make the server load and
+execute a provider of their choosing, achieving code execution as the server process with
+access to the operator's Pulumi access token and cloud credentials." Fixed in 0.3.0.</p>
+<p><strong>Airlock mitigation</strong></p>
+<p><strong>In scope:</strong> the <code>provider</code> argument of an MCP tool decides which code is fetched and
+run, the "carried in an argument" shape of <code>docs/cve-triage.md</code>. In 0.2.0 it is a plain
+<code>z.string()</code> handed to <code>spawn("pulumi", ["package", "get-schema", ...])</code>. The
+strict-validation contract, the CVE-2025-68144 and CVE-2026-118378 primitive, refuses it:
+a tool that declares <code>provider</code> as a registry name, with the pattern 0.3.0 itself added,
+has every payload in the fixture refused under <code>@Airlock</code> as <code>validation_error</code> before
+the tool runs, while <code>aws</code> is admitted. <code>version</code>, joined to it with an <code>@</code>, is held
+the same way. No guard, no preset.</p>
+<p>The same fixture covers CVE-2026-82516 (6.5, same package and argument): a <code>provider</code>
+that starts with <code>-</code> is read as a pulumi option, and is not a registry name either.</p>
+<p><strong>Not covered.</strong> A tool that declares <code>provider: str</code> gets no protection: every payload
+runs, and <code>tool_arg_sink_defaults(mode="deny")</code> refuses only the line break, as shell
+syntax (<code>TestABareStrIsOutOfReach</code>). The declared shape also refuses <code>github.com/org/repo</code>, which 0.2.0's own tool text offers
+for Git-hosted components. A registry name is still a provider that pulumi fetches and
+runs: the shape does not say which names to trust. <strong>Out of scope:</strong> the HTTP transport
+that asks for no login is Pulumi's own.
+Triage: #850.</p>
+<p><a id="cve-2026-82515"></a></p>
 <h3 id="cve-2026-85620">CVE-2026-85620<a class="headerlink" href="#cve-2026-85620" title="Permanent link">&para;</a></h3>
 <p><strong>Postgres MCP Pro restricted mode reads files through a FROM-clause function</strong></p>
 <ul>
