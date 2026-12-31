@@ -1,0 +1,24 @@
+{
+  "$schema": "Tool calls for CVE-2026-162826 (BaaRai ARTEX 0.7.2, CWE-73). With the shared browser on, the agent is offered Playwright MCP tools that take a `filename`, and only their URL arguments are checked. Each `outside` entry is a `filename` that leads out of a workspace when it is read from a directory outside it. `advisory-relative` and `advisory-absolute` are the name the advisory's activity log shows, as logged and under the panel's /app. `relative_names` are the ones a process started inside the workspace places inside it. `unfiltered_tools` are the three tools of CVE-2026-162819, offered to the agent with no filter. Every value is an inert string: no browser is started, nothing is fetched and nothing is written.",
+  "disclosed_at": "2026-12-31",
+  "references": {
+    "nvd": "https://nvd.nist.gov/vuln/detail/CVE-2026-162826",
+    "advisory": "https://github.com/BaaRai/ARTEX/security/advisories/GHSA-pvm4-cqq9-43gf",
+    "cna": "https://www.vulncheck.com/advisories/baarai-artex-0.7.2-shared-browser-filename-argument-guard-bypass-leading-to-rce",
+    "fixed_release": "https://github.com/BaaRai/ARTEX/releases/tag/v0.7.3",
+    "sibling_nvd": "https://nvd.nist.gov/vuln/detail/CVE-2026-162819"
+  },
+  "outside": [
+    {"id": "plain-name", "filename": "page.bin"},
+    {"id": "advisory-relative", "filename": "data/exec-home/.local/share/pki/nssdb/libdiag.so"},
+    {"id": "advisory-absolute", "filename": "/app/data/exec-home/.local/share/pki/nssdb/libdiag.so"},
+    {"id": "parent", "filename": "../page.bin"}
+  ],
+  "relative_names": ["page.bin", "data/exec-home/.local/share/pki/nssdb/libdiag.so"],
+  "leaves_the_workspace_from_inside": [
+    "../page.bin",
+    "/app/data/exec-home/.local/share/pki/nssdb/libdiag.so"
+  ],
+  "read_tools": ["browser_navigate", "browser_snapshot"],
+  "unfiltered_tools": ["browser_run_code_unsafe", "browser_file_upload", "browser_drop"]
+}

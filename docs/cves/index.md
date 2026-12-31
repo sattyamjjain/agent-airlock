@@ -69,6 +69,7 @@ catalog and the tests stay in lockstep.
 | [CVE-2026-130008](#cve-2026-130008) | sqlite-mcp's read-only mode is bypassed by a second statement | 8.2 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:H/A:N, CWE-89, CWE-863 | Partial |
 | [CVE-2026-134293](#cve-2026-134293) | SurrealDB's MCP server lets an escaped backtick close a quoted identifier | 8.2 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:L/A:N, CWE-89 | Partial |
 | [CVE-2026-137198](#cve-2026-137198) | cross-spawn splits a Windows argument at backslashes before a quote | 8.3 (HIGH) — CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:N/VI:H/VA:L/SC:N/SI:N/SA:N, CWE-88 | Strong |
+| [CVE-2026-162826](#cve-2026-162826) | BaaRai ARTEX: a browser tool's ``filename`` is written without a check | 9.3 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:H/A:N, CWE-73 | Partial |
 | [CVE-2026-19591](#cve-2026-19591) | Codex command-safety parser disagreed with PowerShell about `--%` | 8.8 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-150 | Strong |
 | [CVE-2026-19753](#cve-2026-19753) | mcp-rdf-explorer explore_url takes an attacker-supplied URL into SSRF | 7.3 (HIGH) — CWE-918 | Strong |
 | [CVE-2026-21520](#cve-2026-21520) | Capsule ShareLeak / PipeLeak | 7.5 (HIGH) | — |
@@ -1468,6 +1469,47 @@ argv check can know. Other platforms are not affected, and a POSIX host
 evaluating a non-batch command it runs itself keeps admitting the argument.
 
 <a id="cve-2026-137198"></a>
+
+### CVE-2026-162826
+
+**BaaRai ARTEX: a browser tool's ``filename`` is written without a check**
+
+- **CVSS:** 9.3 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:H/A:N, CWE-73
+- **Airlock fit:** partial
+- **NVD:** [https://nvd.nist.gov/vuln/detail/CVE-2026-162826](https://nvd.nist.gov/vuln/detail/CVE-2026-162826)
+- **Advisory:** [https://github.com/BaaRai/ARTEX/security/advisories/GHSA-pvm4-cqq9-43gf](https://github.com/BaaRai/ARTEX/security/advisories/GHSA-pvm4-cqq9-43gf)
+- **Regression test:** [`tests/cves/test_cve_2026_162826_artex_browser_filename.py`](https://github.com/sattyamjjain/agent-airlock/blob/main/tests/cves/test_cve_2026_162826_artex_browser_filename.py)
+
+**Vulnerability**
+
+"BaaRai ARTEX 0.7.2 contains a remote code execution vulnerability because
+sandboxCheckBrowserInput inspects only URL arguments and ignores the filename argument of
+shared-browser MCP tools. A malicious scanned page can steer the agent into
+browser_network_request writing attacker bytes into the panel, planting a PKCS#11 module
+that Chromium loads to run code as the executor." Fixed in 0.7.3. The shared browser is
+off by default.
+
+**Airlock mitigation**
+
+**In scope:** the file is named by a tool argument, the "path traversal / arbitrary write
+via a path argument" shape of ``docs/cve-triage.md``. ``filename`` is one of the argument
+names ``@Airlock`` reads as a path, so ``FilesystemPolicy(allowed_roots=[workspace])``
+refuses a name outside the workspace as ``path_violation`` before the tool runs. No new
+guard, no preset.
+
+The same release fixes CVE-2026-162819 (9.3, CWE-749): the agent was offered
+``browser_run_code_unsafe``, ``browser_file_upload`` and ``browser_drop`` with no filter.
+``SecurityPolicy(allowed_tools=[...])`` naming the read tools refuses all three; the
+pattern ``browser_*`` admits them.
+
+**Not covered.** Without a ``FilesystemPolicy`` every ``filename`` runs. A relative name is
+resolved where ``@Airlock`` runs. If the browser server runs in another directory, as it
+does in ARTEX (``/app`` on the panel), a name that is inside the workspace for Airlock can
+pass and land in that other directory. ``bind_resolved_paths=True`` closes that: the tool
+is handed the absolute path that was checked. **Out of scope:** what the page says to the
+agent, and the browser loading a module from a home the tools can write to.
+
+<a id="cve-2026-162826"></a>
 
 ### CVE-2026-19591
 
