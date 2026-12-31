@@ -2,8 +2,11 @@
 
 Writes a JSON list to stdout of CVEs that are **not** already recorded in
 this repo's CVE ledger, in the persistent watcher state file, or in an
-existing ``cve-response`` issue. Exits 0 either way; the caller branches
-on whether stdout is an empty list.
+existing ``cve-response`` issue. Each entry carries ``file``: true for the
+ones that open an issue (argument-shaped, and scored at least
+``MIN_FILED_CVSS`` or not scored yet), which come first. The others are only
+listed in the run summary. Exits 0 either way; the caller branches on whether
+stdout is an empty list, and then on ``file``.
 
 Used by ``.github/workflows/cve-watcher.yml``.
 
@@ -37,11 +40,16 @@ Dedup strategy (three layers, any one suppresses):
 
 1. The ledger — ``docs/cves/index.md``, and under ``tests/cves/`` every file name and the
    text of every ``.md`` and ``.py`` file.
-2. ``.airlock/cve-watcher-state.json`` — every CVE the watcher has filed,
-   so an untriaged CVE is not re-opened on every cron run.
-3. CVE ids found in ``cve-response`` issues, open **and** closed, so a CVE
-   closed as out-of-scope is not re-filed forever. This is the fallback
-   for when the cached state file is lost.
+2. ``.airlock/cve-watcher-state.json`` — every CVE the watcher has filed.
+   The workflow neither caches nor commits this file, so it only helps where
+   the checkout is kept between runs.
+3. CVE ids found in ``cve-response`` issues, open **and** closed, so an
+   untriaged CVE is not re-opened on every cron run and one closed as
+   out-of-scope is not re-filed forever. In the workflow this is the layer
+   that remembers what was filed.
+
+A CVE that opens no issue is in none of the three, so every run finds it
+again until it leaves the NVD window.
 """
 
 from __future__ import annotations
@@ -86,12 +94,23 @@ DEFERRED_LABEL = "cve-deferred"
 # Back-pressure. Unlike the sibling repo, agent-airlock's publish.yml has no
 # gate that blocks a release on open cve-response issues, so these caps exist
 # only to stop one vendor's advisory batch becoming forty issues in one cron
-# run. Nothing is dropped: `filed_cves` records only what is actually emitted,
-# so a held-back CVE is found again next run — which is also why the NVD
-# window is 7 days rather than the cron interval.
+# run. They count only the CVEs that open an issue (`_opens_an_issue`): until
+# 2026-12-31 the cap was applied before the shape was looked at, so high-scored
+# records that never get an issue came back every run and used its places.
+# `filed_cves` records only what is actually filed, so a held-back CVE is found
+# again next run — which is also why the NVD window is 7 days rather than the
+# cron interval.
 MAX_NEW_PER_RUN = int(os.environ.get("AIRLOCK_CVE_MAX_NEW_PER_RUN", "3"))
 MAX_OPEN_UNTRIAGED = int(os.environ.get("AIRLOCK_CVE_MAX_OPEN_UNTRIAGED", "10"))
 WINDOW_HOURS = int(os.environ.get("AIRLOCK_CVE_WINDOW_HOURS", "168"))
+
+# The lowest CVSS 3.1 base score that opens an issue. A record NVD has not
+# scored yet is filed: a missing score says nothing about severity.
+MIN_FILED_CVSS = float(os.environ.get("AIRLOCK_CVE_MIN_FILED_CVSS", "7.0"))
+
+# NVD's maximum. It answers oldest first, so a smaller page hides the newest
+# records: most weeks of December 2026 had 60 to 90 "mcp" records.
+RESULTS_PER_PAGE = 2000
 
 _CVE_RE = re.compile(r"CVE-\d{4}-\d{4,7}")
 
@@ -170,9 +189,12 @@ _HARDWARE_NOISE_RE = re.compile(
 # with the disposition a human gave each one.
 
 #: CWEs describing a defect carried *in an argument* — the seam this library
-#: sits on. Injection, neutralization and deserialization classes.
+#: sits on. Injection, neutralization and deserialization classes, and a file
+#: named by the caller. CWE-22 stays out: tests under ``tests/cves/`` pin that
+#: it does not file a record by itself.
 ARGUMENT_SHAPED_CWES: frozenset[str] = frozenset(
     {
+        "CWE-73",  # external control of file name or path
         "CWE-77",  # command injection
         "CWE-78",  # OS command injection
         "CWE-88",  # argument injection
@@ -270,8 +292,9 @@ def classify_shape(description: str, cwes: list[str] | tuple[str, ...] = ()) -> 
     evidence in the description — usually server-side authorization.
 
     This is a **triage prior, not a verdict**. A human still dispositions every
-    issue; the label only decides whether a tracker row is opened now or the
-    record is listed in the run log for a human to pull forward.
+    issue; the label only decides, with the score (:func:`_opens_an_issue`), whether
+    a tracker row is opened now or the record is listed in the run summary for a human
+    to pull forward.
     """
     if _SINK_RE.search(_sink_bearing_text(description)):
         return "candidate"
@@ -396,7 +419,7 @@ def _fetch(keyword: str, window_hours: int = WINDOW_HOURS) -> list[dict[str, Any
         "keywordSearch": keyword,
         "pubStartDate": (now - timedelta(hours=window_hours)).strftime("%Y-%m-%dT%H:%M:%S.000"),
         "pubEndDate": now.strftime("%Y-%m-%dT%H:%M:%S.000"),
-        "resultsPerPage": 50,
+        "resultsPerPage": RESULTS_PER_PAGE,
     }
     url = f"{NVD_SEARCH}?{urllib.parse.urlencode(params)}"
     req = urllib.request.Request(url, headers={"User-Agent": "agent-airlock cve-watcher"})
@@ -447,6 +470,17 @@ def extract(vuln: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _opens_an_issue(entry: dict[str, Any]) -> bool:
+    """Does this record get a tracker row, or only a line in the run summary?
+
+    Argument-shaped, and scored at least :data:`MIN_FILED_CVSS` or not scored yet.
+    """
+    if entry.get("shape") != "candidate":
+        return False
+    cvss = entry.get("cvss")
+    return cvss is None or cvss >= MIN_FILED_CVSS
+
+
 def collect_new_cves(
     *,
     ledger_paths: tuple[Path, ...] = LEDGER_PATHS,
@@ -457,8 +491,10 @@ def collect_new_cves(
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Collect undocumented CVEs with layered dedup.
 
-    Returns ``(new_entries, updated_state)``. The caller persists the state,
-    so a dry run leaves no trace.
+    Returns ``(new_entries, updated_state)``. Entries with ``file`` true open an
+    issue and come first; the backlog limit, the per-run cap and ``filed_cves``
+    apply to them alone. All the others follow, for the run summary. The caller
+    persists the state, so a dry run leaves no trace.
     """
     state = _load_state(state_path)
     filed = set(state.get("filed_cves", []))
@@ -478,6 +514,7 @@ def collect_new_cves(
                 # NVD matched an indexed field, not the text. See is_relevant().
                 dropped.append(cve_id)
                 continue
+            entry["file"] = _opens_an_issue(entry)
             results.append(entry)
 
     if dropped:
@@ -486,30 +523,33 @@ def collect_new_cves(
             f"ecosystem mention in the description: {', '.join(sorted(dropped))}\n"
         )
 
+    to_file = [e for e in results if e["file"]]
+    listed = [e for e in results if not e["file"]]
+
     # Applied here, not in the workflow's issue step: `filed_cves` below records
-    # exactly what this function returns, so a cap applied afterwards would mark
-    # held-back CVEs as filed and lose them.
-    if results:
+    # exactly the filed entries this function returns, so a cap applied afterwards
+    # would mark held-back CVEs as filed and lose them.
+    if to_file:
         backlog = open_untriaged_count(owner_repo, github_token)
         if backlog >= MAX_OPEN_UNTRIAGED:
             sys.stderr.write(
                 f"cve-watcher: {backlog} untriaged {RESPONSE_LABEL} issue(s) already open "
-                f"(limit {MAX_OPEN_UNTRIAGED}); holding {len(results)} CVE(s) until the "
-                f"queue drains: {', '.join(e['id'] for e in results)}\n"
+                f"(limit {MAX_OPEN_UNTRIAGED}); holding {len(to_file)} CVE(s) until the "
+                f"queue drains: {', '.join(e['id'] for e in to_file)}\n"
             )
-            return [], state
-        if len(results) > MAX_NEW_PER_RUN:
-            results.sort(key=lambda e: e.get("cvss") or 0.0, reverse=True)
-            held = results[MAX_NEW_PER_RUN:]
-            results = results[:MAX_NEW_PER_RUN]
+            to_file = []
+        elif len(to_file) > MAX_NEW_PER_RUN:
+            to_file.sort(key=lambda e: e.get("cvss") or 0.0, reverse=True)
+            held = to_file[MAX_NEW_PER_RUN:]
+            to_file = to_file[:MAX_NEW_PER_RUN]
             sys.stderr.write(
                 f"cve-watcher: capped at {MAX_NEW_PER_RUN} new issue(s) this run; holding "
                 f"{len(held)} for later: {', '.join(e['id'] for e in held)}\n"
             )
 
-    if results:
-        state["filed_cves"] = sorted(filed | {str(e["id"]) for e in results})
-    return results, state
+    if to_file:
+        state["filed_cves"] = sorted(filed | {str(e["id"]) for e in to_file})
+    return to_file + listed, state
 
 
 def main() -> int:
@@ -523,7 +563,7 @@ def main() -> int:
     # Only persist when about to file. The workflow branches on stdout, so if
     # it crashes between "stdout written" and "issue filed" the state must
     # already mark the CVE or the next run duplicates it.
-    if results:
+    if any(e["file"] for e in results):
         _save_state(state_path, state)
     return 0
 

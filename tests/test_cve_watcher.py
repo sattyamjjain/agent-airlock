@@ -198,16 +198,16 @@ class TestBackPressure:
         monkeypatch.setattr(mod, "MAX_NEW_PER_RUN", 2)
         batch = [
             _nvd(f"CVE-2026-990{i}", "MCP stdio command injection.", cvss=float(i))
-            for i in (1, 9, 5)
+            for i in (7, 9, 8)
         ]
         new, state = collect_new_cves(
             ledger_paths=(tmp_path / "empty.md",),
             state_path=tmp_path / "state.json",
             fetcher=lambda kw, b=batch: b if kw == "mcp" else [],
         )
-        assert [e["id"] for e in new] == ["CVE-2026-9909", "CVE-2026-9905"]
+        assert [e["id"] for e in new] == ["CVE-2026-9909", "CVE-2026-9908"]
         # Held-back CVEs must NOT be recorded as filed, or they are lost.
-        assert "CVE-2026-9901" not in state["filed_cves"]
+        assert "CVE-2026-9907" not in state["filed_cves"]
 
     def test_deep_queue_holds_everything(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -219,10 +219,82 @@ class TestBackPressure:
         new, state = collect_new_cves(
             ledger_paths=(tmp_path / "empty.md",),
             state_path=tmp_path / "state.json",
-            fetcher=lambda kw: [_nvd("CVE-2026-99008", "MCP protocol flaw.")],
+            fetcher=lambda kw: [_nvd("CVE-2026-99008", "MCP stdio command injection.")],
         )
         assert new == []
         assert state["filed_cves"] == []
+
+    def test_a_deep_queue_still_lists_what_is_never_filed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import scripts.cve_watcher as mod
+
+        monkeypatch.setattr(mod, "open_untriaged_count", lambda owner, token: 99)
+        batch = [
+            _nvd("CVE-2026-99011", "MCP stdio command injection.", cvss=9.0),
+            _nvd("CVE-2026-99012", "MCP server skips a login check.", cvss=9.0),
+        ]
+        new, state = _collect(tmp_path, batch)
+        assert [(e["id"], e["file"]) for e in new] == [("CVE-2026-99012", False)]
+        assert state["filed_cves"] == []
+
+
+def _collect(
+    tmp_path: Path, batch: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    return collect_new_cves(
+        ledger_paths=(tmp_path / "empty.md",),
+        state_path=tmp_path / "state.json",
+        fetcher=lambda kw: batch if kw == "mcp" else [],
+    )
+
+
+class TestOnlyFiledRecordsUseThePlaces:
+    """Until 2026-12-31 the cap took the three highest scores and the workflow looked at
+    the shape after that, so records that never get an issue kept the others out."""
+
+    def test_records_with_no_argument_shape_do_not_take_a_place(self, tmp_path: Path) -> None:
+        batch = [
+            _nvd(f"CVE-2026-9910{i}", "MCP server skips a login check.", cvss=9.8) for i in range(3)
+        ]
+        batch.append(_nvd("CVE-2026-99103", "MCP stdio command injection.", cvss=5.0))
+        batch.append(_nvd("CVE-2026-99104", "MCP stdio command injection.", cvss=7.5))
+        new, state = _collect(tmp_path, batch)
+        assert [e["id"] for e in new if e["file"]] == ["CVE-2026-99104"]
+        assert new[0]["id"] == "CVE-2026-99104"
+        assert len(new) == 5
+        assert state["filed_cves"] == ["CVE-2026-99104"]
+
+    @pytest.mark.parametrize(
+        ("cvss", "filed"), [(6.9, False), (7.0, True), (9.8, True), (None, True)]
+    )
+    def test_the_minimum_score(self, tmp_path: Path, cvss: float | None, filed: bool) -> None:
+        new, _ = _collect(tmp_path, [_nvd("CVE-2026-99105", "MCP stdio injection.", cvss=cvss)])
+        assert [e["file"] for e in new] == [filed]
+
+    def test_a_file_named_by_the_caller_is_argument_shaped(self) -> None:
+        assert classify_shape("An MCP tool ignores its filename argument.", ("CWE-73",)) == (
+            "candidate"
+        )
+
+    def test_the_fetch_asks_for_nvds_largest_page(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import scripts.cve_watcher as mod
+
+        asked: list[str] = []
+
+        def refuse(request: Any, timeout: float) -> Any:
+            asked.append(request.full_url)
+            raise OSError("no network in tests")
+
+        monkeypatch.setattr(mod.urllib.request, "urlopen", refuse)
+        assert mod._fetch("mcp") == []
+        assert "resultsPerPage=2000" in asked[0]
+
+    def test_the_workflow_files_what_the_script_marks(self) -> None:
+        workflow = Path(__file__).parent.parent / ".github" / "workflows" / "cve-watcher.yml"
+        text = workflow.read_text(encoding="utf-8")
+        assert 'if not c.get("file"):' in text
+        assert 'c.get("shape")' not in text
 
 
 class TestExtract:
