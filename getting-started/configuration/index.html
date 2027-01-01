@@ -8347,7 +8347,9 @@ name that resolves to an internal service needs <code>allow_private_ips=True</co
 allowlists a made-up name needs <code>resolver=</code> (a function from a hostname to its addresses) or
 <code>resolve_hostnames=False</code>. The escape hatch is for private ranges, not a rebind to metadata:
 an <code>allowed_endpoints</code> host (and, for <code>SSRFEgressGuard</code>, an <code>allow_internal_hosts</code> host) that
-resolves to a cloud metadata address is refused unless <code>allow_metadata_urls=True</code>.</p>
+resolves to a cloud metadata address is refused unless <code>allow_metadata_urls=True</code> (for
+<code>SSRFEgressGuard</code>, unless that address is in <code>allow_internal_hosts</code> too). Task and pod
+credential addresses count as metadata.</p>
 <p><code>allowed_url_prefixes</code> scopes the allowlist to a path, not just a host (CVE-2026-120492): an
 operator who wants only <code>https://api.example.com/v1/tools/</code> lists that, and a URL is refused
 unless one entry matches on scheme, host and port and the URL's path, with its dot segments

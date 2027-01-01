@@ -8382,6 +8382,10 @@ and the 1.3.3 writers that take only paths when a name the glob may expand to me
 ends nothing (<code>sort -o -- *</code>, <code>python3 -W -- *</code>), and a glob too long for the policy to
 read is held. Write <code>./*</code> for <code>*</code>, or put <code>--</code>
 before the glob: <code>cp ./* dist/</code>, <code>tar czf a.tgz -- *</code> and <code>cp *.py dist/</code> are allowed.
+Since 1.3.15 rg, fd (<code>fdfind</code>) and ag are held too (<code>rg foo *</code>: write <code>rg foo -- *</code>), as
+options of theirs run a command. So are <code>git grep</code> before its pattern (<code>git grep -e foo *</code>),
+<code>git difftool</code>, which takes <code>--extcmd</code>, and <code>git diff</code>, <code>git log</code>, <code>git show</code> and the other
+git commands that take <code>--output=FILE</code>.
 Info-ZIP's <code>unzip</code> reads a word after <code>--</code> that starts with <code>-</code> as an option still, so
 <code>unzip -- *</code> is held too: write <code>./*</code>. It is off with <code>redirect_deny=()</code>.
 <code>PAGER=cat man ls</code> needs <code>cat</code> allowed. sed, awk, man, tcpdump and vim run commands from
@@ -8903,7 +8907,17 @@ heredoc body is data bash never runs, so in a line with one no reset counts and 
 value the line gives is tried. The command word is read after a keyword or precommand
 word (<code>then $X</code>, <code>command $X</code>, <code>! $X</code>, <code>{ $X; }</code>) and once a <code>$'...'</code> value is decoded. <code>${X}</code>, <code>${X:-WORD}</code>, <code>${X-WORD}</code>,
 <code>${X:=WORD}</code>, <code>${X?}</code> and <code>${X:?}</code> read as the value and <code>${X+WORD}</code> / <code>${X:+WORD}</code> as
-the word; a computed form (<code>${X%m}</code>, <code>${X:1}</code>) is not read. A quoted suffix is read as bash
+the word. Since 1.3.15 a computed form of a value the line gives (<code>${X#q}</code>, <code>${X%/*}</code>,
+<code>${X/a/b}</code>, <code>${X:1}</code>, <code>${X,,}</code>, <code>${!X}</code>, <code>${1#q}</code>, zsh's <code>$X:t</code> and <code>${${X}#q}</code>) is worked
+out as bash, zsh and dash each read it, and the line is judged with what it gives, wherever
+the value goes next (<code>Y=${X#q}; $Y</code>, <code>set -- ${X#q}; $1</code>, a function's or a child shell's
+argument, a default, an export). What the policy does not work out (<code>${X@A}</code>, <code>${!my*}</code>,
+zsh's <code>${(L)X}</code>, a value or a pattern over 4,096 characters, more work than one decision may
+take) is refused where it names a program or may put a command into text a shell runs. As an
+argument (<code>echo ${f%.txt}.md</code>) it is not refused for that. A name the line does not give (<code>${1#v}</code> with no arguments) is not worked
+out, and a default written for it (<code>${1:-python3.11}</code>) is. An operator on a glob gives a glob,
+judged as one written out: <code>"${bin%/*}/pip"</code> over <code>/opt/*/bin/python</code> is allowed, <code>${p##*/}</code>
+over <code>bin/*</code> may name any program. A quoted suffix is read as bash
 joins it (<code>X=r; $X'm'</code> is <code>rm</code>), and each command the value makes is decided as a written
 one, with the same readings, so <code>X=bash; $X -c 'rm -rf /tmp/x'</code>, <code>X=su; $X -c 'rm -rf
 /tmp/x' root</code> and <code>X=builtin; $X eval 'rm -rf /tmp/x'</code> meet the rm rule, and <code>eval $X -rf
@@ -8945,8 +8959,12 @@ and a value with its own default (<code>${PY:-python3}</code>) or with an end ta
 joins nothing. A heredoc's body is text to these readings unless something on the line may
 run it. An array's elements, the words of a <code>[[ ]]</code> test, a <code>case</code> pattern and the name
 after <code>command -v</code> are no program to them, unless the line runs the array. An array
-element <code>printf -v</code> sets (<code>printf -v 'a[0]' ls</code>) is read; still not read is a plain
-variable it sets (<code>printf -v X</code>).</p>
+element <code>printf -v</code> sets (<code>printf -v 'a[0]' ls</code>) is read, and since 1.3.15 so is a plain
+variable it sets (<code>printf -v X ls; $X</code> is judged as <code>ls</code>), where its format holds only
+letters, digits, <code>_.:-</code> and whole numbers (<code>printf -v X '%03d' 5; ./run-$X.sh</code>). With any
+other format (<code>%s</code>, <code>%x</code>, a <code>/</code>), a program word that reads it is refused. A number the
+shell counts (<code>((i++)); ./run-$i.sh</code>) is read as a number, and a word a computed value has
+more than 400 forms of as one not known.</p>
 <p>That reading also takes zsh's (it drops the backslash of an escape it does not know),
 stops at a NUL and wraps octal escapes past <code>\377</code> as both shells do, decodes a
 <code>NAME=value</code> word before its value is followed (<code>PAGER=$'...'</code>), and reads a command after
