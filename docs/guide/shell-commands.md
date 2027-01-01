@@ -428,6 +428,10 @@ and the 1.3.3 writers that take only paths when a name the glob may expand to me
 ends nothing (`sort -o -- *`, `python3 -W -- *`), and a glob too long for the policy to
 read is held. Write `./*` for `*`, or put `--`
 before the glob: `cp ./* dist/`, `tar czf a.tgz -- *` and `cp *.py dist/` are allowed.
+Since 1.3.15 rg, fd (`fdfind`) and ag are held too (`rg foo *`: write `rg foo -- *`), as
+options of theirs run a command. So are `git grep` before its pattern (`git grep -e foo *`),
+`git difftool`, which takes `--extcmd`, and `git diff`, `git log`, `git show` and the other
+git commands that take `--output=FILE`.
 Info-ZIP's `unzip` reads a word after `--` that starts with `-` as an option still, so
 `unzip -- *` is held too: write `./*`. It is off with `redirect_deny=()`.
 `PAGER=cat man ls` needs `cat` allowed. sed, awk, man, tcpdump and vim run commands from
@@ -966,7 +970,17 @@ heredoc body is data bash never runs, so in a line with one no reset counts and 
 value the line gives is tried. The command word is read after a keyword or precommand
 word (`then $X`, `command $X`, `! $X`, `{ $X; }`) and once a `$'...'` value is decoded. `${X}`, `${X:-WORD}`, `${X-WORD}`,
 `${X:=WORD}`, `${X?}` and `${X:?}` read as the value and `${X+WORD}` / `${X:+WORD}` as
-the word; a computed form (`${X%m}`, `${X:1}`) is not read. A quoted suffix is read as bash
+the word. Since 1.3.15 a computed form of a value the line gives (`${X#q}`, `${X%/*}`,
+`${X/a/b}`, `${X:1}`, `${X,,}`, `${!X}`, `${1#q}`, zsh's `$X:t` and `${${X}#q}`) is worked
+out as bash, zsh and dash each read it, and the line is judged with what it gives, wherever
+the value goes next (`Y=${X#q}; $Y`, `set -- ${X#q}; $1`, a function's or a child shell's
+argument, a default, an export). What the policy does not work out (`${X@A}`, `${!my*}`,
+zsh's `${(L)X}`, a value or a pattern over 4,096 characters, more work than one decision may
+take) is refused where it names a program or may put a command into text a shell runs. As an
+argument (`echo ${f%.txt}.md`) it is not refused for that. A name the line does not give (`${1#v}` with no arguments) is not worked
+out, and a default written for it (`${1:-python3.11}`) is. An operator on a glob gives a glob,
+judged as one written out: `"${bin%/*}/pip"` over `/opt/*/bin/python` is allowed, `${p##*/}`
+over `bin/*` may name any program. A quoted suffix is read as bash
 joins it (`X=r; $X'm'` is `rm`), and each command the value makes is decided as a written
 one, with the same readings, so `X=bash; $X -c 'rm -rf /tmp/x'`, `X=su; $X -c 'rm -rf
 /tmp/x' root` and `X=builtin; $X eval 'rm -rf /tmp/x'` meet the rm rule, and `eval $X -rf
@@ -1010,8 +1024,12 @@ and a value with its own default (`${PY:-python3}`) or with an end taken off (`$
 joins nothing. A heredoc's body is text to these readings unless something on the line may
 run it. An array's elements, the words of a `[[ ]]` test, a `case` pattern and the name
 after `command -v` are no program to them, unless the line runs the array. An array
-element `printf -v` sets (`printf -v 'a[0]' ls`) is read; still not read is a plain
-variable it sets (`printf -v X`).
+element `printf -v` sets (`printf -v 'a[0]' ls`) is read, and since 1.3.15 so is a plain
+variable it sets (`printf -v X ls; $X` is judged as `ls`), where its format holds only
+letters, digits, `_.:-` and whole numbers (`printf -v X '%03d' 5; ./run-$X.sh`). With any
+other format (`%s`, `%x`, a `/`), a program word that reads it is refused. A number the
+shell counts (`((i++)); ./run-$i.sh`) is read as a number, and a word a computed value has
+more than 400 forms of as one not known.
 
 That reading also takes zsh's (it drops the backslash of an escape it does not know),
 stops at a NUL and wraps octal escapes past `\377` as both shells do, decodes a

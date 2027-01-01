@@ -182,6 +182,15 @@ src/agent_airlock/
 │                      Also holds `GIT_COMMAND_KEYS` (the shell policy's `git -c` list) and
 │                      `git_config_commands`, which `_git_subcommand` follows for a
 │                      `git config` write; imports nothing, read by `shell_command_policy.py`
+├── _shell_words.py    `read_script` (1.3.15): shell text as words whose quotes, blanks and
+│                      expansions are kept apart, with where each stands (blocks, loops,
+│                      subshells, functions); decides nothing
+├── _shell_patterns.py what `${X#q}`, `${X/a/b}`, `${X:1}`, `${X^^}` and `$X:t` make of a known
+│                      text in bash, zsh and dash, linear in the pattern, and `Work`, the one
+│                      budget a decision has
+├── _shell_values.py   `LineValues`: the values a line gives its names and parameters, and each
+│                      text rewritten with what its expansions give, or a mark for one that is
+│                      not computed. All three are read by `shell_command_policy.py` only
 ├── _pq.py             post-quantum names (V0.11.0): RFC 9964 ML-DSA names and FIPS 204
 │                      sizes, the PQ key-exchange groups (RFC 10024 and OpenSSH names), and
 │                      the cached `mldsa_available()` probe every ML-DSA path asks first (a
@@ -791,7 +800,13 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      line's verdict. `_known_forms` reads every bare-name prefix that is surely set
      (`_name_lengths`, a skipped unsure one never drops the word), braced `${X}`, and
      `_GIVING`'s value-giving operators (`-`, `=`, `?`, and `+` as its word); a computed
-     form gives none; at most `_MAX_KNOWN_FORMS` forms, built lazily (`itertools.islice`).
+     form of a known value is not read here: since 1.3.15 `decide` judges the line a second
+     time (`_computed`) with every text a walk scans rewritten by `LineValues.rewritten`
+     (`_shell_values.py`), each expansion of a value the line gives replaced by what bash,
+     zsh and dash make of it, or by `UNCOMPUTED_TEXT`, which `_refuse_uncomputed` refuses
+     (`_COMPUTED_RUN`) where a program's name stands; the worse verdict stands. One work
+     budget (`_shell_patterns.Work`) covers all of a decision's expansions. At most
+     `_MAX_KNOWN_FORMS` forms, built lazily (`itertools.islice`).
      The value is `_values_at`: the one `value_places` holds at `_Walk._latest_sure` (the
      latest `assign_places` entry before the command in a scope that reaches it, from a
      `_Segment.loose` segment, with no `reset_places` / `reset_all_places` entry between,
@@ -916,7 +931,8 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      read through a link the line makes toward a descriptor, `_descriptor_tail` for an
      undecided chain), `_interpreter_values_again`, `_interpreter_run_time_words` (`_RunTime`:
      `$_`, positionals and run-time setters whose values may come from the line's words;
-     `_may_be_option`, where `_PATTERN_SYNTAX` counts as the shell deciding the word),
+     `_may_be_option`, where `_PATTERN_SYNTAX` counts as the shell deciding the word; since
+     1.3.15 also for rg, fd, ag, `git grep`, `git difftool` and git's `--output` commands),
      `_refuse_re_evaluated` (arithmetic, `_math_texts` with `_MODULE_MATH` for zsh/system,
      subscripts, `${X@P}`, `compgen -W`, quoted compound values) and
      `_hold_shifting_words` (`_shifting_words`: words `nullglob` or `{,}` removes, held).
@@ -1071,7 +1087,8 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
    `safe_types._resolved_ip_is_internal` and the LAN guard's `_is_lan_bound`, so a range
    added to one goes into each;
    the metadata set is `safe_types._CANONICAL_METADATA_IPS`, which `SSRFEgressGuard` reads
-   too, and the metadata host names are `safe_types._METADATA_HOSTNAMES`, which `SafeURL` and
+   too (for an allowlisted name's answer also in the IPv4-mapped, NAT64 and zoned forms,
+   since 1.3.15), and the metadata host names are `safe_types._METADATA_HOSTNAMES`, which `SafeURL` and
    `supply_chain` read too), and a hostname that passes `allowed_endpoints` is then resolved
    (`resolve_hostnames`, `resolver`) and refused on an internal or missing answer; a name
    the allowlist refuses is never looked up. Since 1.2.0 the deny checks (blocked patterns,

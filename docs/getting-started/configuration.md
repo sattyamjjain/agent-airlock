@@ -271,7 +271,9 @@ name that resolves to an internal service needs `allow_private_ips=True`, and a 
 allowlists a made-up name needs `resolver=` (a function from a hostname to its addresses) or
 `resolve_hostnames=False`. The escape hatch is for private ranges, not a rebind to metadata:
 an `allowed_endpoints` host (and, for `SSRFEgressGuard`, an `allow_internal_hosts` host) that
-resolves to a cloud metadata address is refused unless `allow_metadata_urls=True`.
+resolves to a cloud metadata address is refused unless `allow_metadata_urls=True` (for
+`SSRFEgressGuard`, unless that address is in `allow_internal_hosts` too). Task and pod
+credential addresses count as metadata.
 
 `allowed_url_prefixes` scopes the allowlist to a path, not just a host (CVE-2026-120492): an
 operator who wants only `https://api.example.com/v1/tools/` lists that, and a URL is refused

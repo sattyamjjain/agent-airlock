@@ -14,7 +14,7 @@
 - **Other rules from that guide:** edit only `README.md`; one pull request per entry; don't
   touch other entries, formatting or line endings; disclose affiliation in the pull request.
 - **Test count:** the entry format has no room for one. If you add one to the pull request
-  body, use the README TEST-BADGE value at submission time (v1.3.14 = 38,224).
+  body, use the README TEST-BADGE value at submission time (v1.3.15 = 42,585).
 
 ## Entry (the guide's template; replace DD.MM.YYYY with the submission date)
 

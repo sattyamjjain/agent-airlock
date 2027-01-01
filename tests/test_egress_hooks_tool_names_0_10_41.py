@@ -205,9 +205,13 @@ class TestCheckedIps:
         guard = SSRFEgressGuard(resolver=lambda h: [PUBLIC, "2606:2800:21f:cb07::1", PUBLIC])
         assert guard.check_url("https://x/").checked_ips == (PUBLIC, "2606:2800:21f:cb07::1")
 
-    def test_an_answer_that_is_not_an_address_is_left_out(self) -> None:
-        guard = SSRFEgressGuard(resolver=lambda h: ["not-an-address", PUBLIC])
-        assert guard.check_url("https://x/").checked_ips == (PUBLIC,)
+    @pytest.mark.parametrize("answer", [["not-an-address", PUBLIC], [PUBLIC, "not-an-address"]])
+    def test_an_answer_that_is_not_an_address_refuses_the_host(self, answer: list[str]) -> None:
+        # Left out of ``checked_ips`` until 1.3.15, and the host allowed on the rest, though a
+        # client may read that answer as an address.
+        decision = SSRFEgressGuard(resolver=lambda h: answer).check_url("https://x/")
+        assert decision.verdict is V.DENY_UNRESOLVABLE
+        assert decision.checked_ips == ()
 
     def test_an_ip_literal(self) -> None:
         decision = _guard().check_url(f"http://{PUBLIC}/")
@@ -252,11 +256,14 @@ class TestCheckedIps:
         assert decision.verdict is V.ALLOW_HOST_ALLOWLISTED
         assert decision.checked_ips == ()
 
-    @pytest.mark.parametrize("answer", [[], ["not-an-address"]])
-    def test_no_address_is_unresolvable(self, answer: list[str]) -> None:
+    @pytest.mark.parametrize(
+        ("answer", "why"),
+        [([], "resolved to no address"), (["not-an-address"], "answer that is not an address")],
+    )
+    def test_no_address_is_unresolvable(self, answer: list[str], why: str) -> None:
         decision = SSRFEgressGuard(resolver=lambda h: answer).check_url("https://x/")
         assert decision.verdict is V.DENY_UNRESOLVABLE
-        assert "resolved to no address" in decision.explain[1]
+        assert why in decision.explain[1]
 
     def test_no_address_with_the_opt_out_allows_with_nothing_checked(self) -> None:
         guard = SSRFEgressGuard(resolver=lambda h: [], deny_on_resolution_failure=False)
