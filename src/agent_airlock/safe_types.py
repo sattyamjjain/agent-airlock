@@ -457,6 +457,30 @@ _CANONICAL_METADATA_IPS: frozenset[ipaddress.IPv4Address | ipaddress.IPv6Address
         ipaddress.ip_address("169.254.169.253"),  # AWS / Azure secondary
         ipaddress.ip_address("100.100.100.200"),  # Alibaba Cloud ECS metadata
         ipaddress.ip_address("fd00:ec2::254"),  # AWS IMDS IPv6
+        # (1.3.15) the other addresses where clouds hand out credentials, each read from the
+        # page named (2026-12-27)
+        # AWS ECS task credentials: docs.aws.amazon.com/sdkref/latest/guide/
+        # feature-container-credentials.html
+        ipaddress.ip_address("169.254.170.2"),
+        # AWS EKS Pod Identity Agent: docs.aws.amazon.com/eks/latest/userguide/
+        # pod-id-agent-setup.html
+        ipaddress.ip_address("169.254.170.23"),
+        ipaddress.ip_address("fd00:ec2::23"),
+        # Google Cloud, IPv6-only VMs: docs.cloud.google.com/compute/docs/metadata/overview
+        ipaddress.ip_address("fd20:ce::254"),
+        # Akamai: techdocs.akamai.com/cloud-computing/docs/access-the-metadata-service-api
+        ipaddress.ip_address("fd00:a9fe:a9fe::1"),
+        # Oracle Cloud, IPv6-only VNICs: docs.oracle.com/en-us/iaas/Content/Compute/Tasks/
+        # gettingmetadata.htm
+        ipaddress.ip_address("fd00:c1::a9fe:a9fe"),
+        # Scaleway: cloud-init's page, docs.cloud-init.io/en/latest/reference/datasources/
+        # scaleway.html (Scaleway's own docs could not be read)
+        ipaddress.ip_address("169.254.42.42"),
+        ipaddress.ip_address("fd00:42::42"),
+        # OpenStack: docs.openstack.org/nova/latest/user/metadata.html
+        ipaddress.ip_address("fe80::a9fe:a9fe"),
+        # Azure's 168.63.129.16 is left out: a public address with other uses (DNS, DHCP,
+        # health probes).
     }
 )
 
@@ -524,10 +548,11 @@ _NAT64_WELL_KNOWN = ipaddress.IPv6Network("64:ff9b::/96")
 _SHARED_ADDRESS_SPACE = ipaddress.IPv4Network("100.64.0.0/10")
 
 
-def _check_answers(value: str, resolved: object) -> list[str]:
+def _check_answers(value: str, resolved: object, *, private_allowed: bool = False) -> list[str]:
     """The resolver's answers for the host of ``value``, each read by :func:`_resolved_answer_reason`;
     raises ``SafeURLValidationError`` for an internal or unreadable one, and (1.2.1) for no
-    answer or an answer that is not a list: nothing would have been checked."""
+    answer or an answer that is not a list: nothing would have been checked. With
+    ``private_allowed`` only a metadata address or an unreadable answer is refused."""
     answers = list(resolved) if isinstance(resolved, list | tuple) else None
     if not answers:
         raise SafeURLValidationError(
@@ -537,6 +562,8 @@ def _check_answers(value: str, resolved: object) -> list[str]:
         )
     for addr in answers:
         blocked = _resolved_answer_reason(addr)
+        if private_allowed and blocked not in (None, _METADATA_REASON, _UNREADABLE_REASON):
+            continue
         if blocked is not None:
             raise SafeURLValidationError(
                 # (1.3.8) the resolver's address, not the host: the model wrote the host
@@ -546,6 +573,11 @@ def _check_answers(value: str, resolved: object) -> list[str]:
                 reason="dns_rebinding",
             )
     return answers
+
+
+#: The two reasons :func:`_resolved_answer_reason` gives that hold whatever else is allowed.
+_METADATA_REASON = "cloud metadata"
+_UNREADABLE_REASON = "unreadable answer"
 
 
 def _shown_answer(addr: object) -> str:
@@ -630,7 +662,7 @@ def _resolved_answer_reason(addr: object) -> str | None:
     answer it cannot read as a canonical address (not a string, ``0177.0.0.1``, ``127.1``):
     a custom resolver's odd answer is refused, never passed unread."""
     if not isinstance(addr, str) or "\x00" in addr:
-        return "unreadable answer"
+        return _UNREADABLE_REASON
     text = addr.strip().strip("[]")
     address, zone, _ = text.partition("%")
     blocked = _resolved_ip_is_internal(address)  # the zone stripped: `127.0.0.1%lo0`
@@ -639,9 +671,9 @@ def _resolved_answer_reason(addr: object) -> str | None:
     try:
         parsed = ipaddress.ip_address(address)
     except ValueError:
-        return "unreadable answer"
+        return _UNREADABLE_REASON
     if zone and parsed.version == 4:
-        return "unreadable answer"  # an IPv4 address has no zone
+        return _UNREADABLE_REASON  # an IPv4 address has no zone
     return None
 
 
@@ -654,7 +686,7 @@ def _resolved_ip_is_internal(addr: str) -> str | None:
     (incl. its IPv6-transition encodings via :func:`metadata_ip_candidates`).
     """
     if _CANONICAL_METADATA_IPS.intersection(_transition_candidates(addr)):
-        return "cloud metadata"
+        return _METADATA_REASON
     try:
         ip = ipaddress.ip_address(addr.strip().strip("[]"))
     except ValueError:
@@ -1407,8 +1439,10 @@ class SafeURLValidator:
                 resolved A/AAAA address against the private/loopback/link-local/
                 metadata blocklist — defeating the DNS-rebinding bypass where a
                 public-looking hostname resolves to an internal IP
-                (GHSA-mrvx-jmjw-vggc). Requires ``block_private_ips`` to have
-                anything to enforce. Use :meth:`resolve_and_pin` to also pin the
+                (GHSA-mrvx-jmjw-vggc). With ``block_private_ips`` off and
+                ``block_metadata_urls`` on it refuses a metadata address, and as ever a
+                name with no answer or one it cannot read, and admits a private one
+                (1.3.15). Use :meth:`resolve_and_pin` to also pin the
                 resolved IP for the connection (TOCTOU-safe: resolve once,
                 connect to that IP).
             resolver: Hostname → list-of-IP-strings resolver used by the
@@ -1569,7 +1603,7 @@ class SafeURLValidator:
             # slip past the string blocklist above.
             if _CANONICAL_METADATA_IPS.intersection(addresses):
                 raise SafeURLValidationError(
-                    "URL points to a cloud-metadata IP through an alternate encoding",
+                    "URL points to a cloud-metadata IP",
                     url=value,
                     reason="metadata_url",
                 )
@@ -1611,11 +1645,18 @@ class SafeURLValidator:
             # (handled above) since there is nothing to resolve.
             if self.dns_rebinding_guard:
                 self._check_resolved_ips(hostname, value)
+        elif self.dns_rebinding_guard and self.block_metadata_urls:
+            # (1.3.15) private answers are allowed here, a metadata address still is not.
+            # Until then the guard did nothing with ``block_private_ips`` off.
+            self._check_resolved_ips(hostname, value, private_allowed=True)
 
         return value
 
-    def _check_resolved_ips(self, hostname: str, value: str) -> None:
-        """Resolve ``hostname`` and reject if any resolved IP is internal.
+    def _check_resolved_ips(
+        self, hostname: str, value: str, *, private_allowed: bool = False
+    ) -> None:
+        """Resolve ``hostname`` and reject if any resolved IP is internal, or with
+        ``private_allowed`` if any is a cloud-metadata address or cannot be read.
 
         Raises ``SafeURLValidationError(reason="dns_rebinding")`` when a
         resolved A/AAAA address falls in the private / loopback / link-local /
@@ -1636,7 +1677,7 @@ class SafeURLValidator:
                 url=value,
                 reason="dns_rebinding",
             ) from exc
-        _check_answers(value, resolved)
+        _check_answers(value, resolved, private_allowed=private_allowed)
 
     def resolve_and_pin(self, value: str) -> tuple[str, list[str]]:
         """Validate ``value`` and return ``(url, pinned_ips)`` for a TOCTOU-safe connect.

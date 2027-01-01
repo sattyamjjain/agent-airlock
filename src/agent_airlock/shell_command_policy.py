@@ -151,12 +151,20 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
+from types import MappingProxyType
 from typing import Any, Literal, NamedTuple
 from urllib.parse import unquote
 
 from ._filter_scripts import awk_effects, sed_commands, substitution_replacements
 from ._git_remotes import GIT_COMMAND_KEYS, git_config_commands, git_remote_finding
 from ._pq import PQ_KEY_EXCHANGE_GROUPS, is_pq_algorithm_name, is_pq_key_exchange
+from ._shell_values import (
+    MAY_COMPUTE,
+    UNCOMPUTED_CODE,
+    UNCOMPUTED_TEXT,
+    VALUE_NAME,
+    LineValues,
+)
 from ._url_host import DOTS, decimal_ipv4, folded, host_spellings, whatwg_ipv4
 from .filesystem import (
     _ALIASED_ROOTS,
@@ -644,6 +652,12 @@ def _refuse_shell_text(argv: list[str]) -> None:
             return
 
 
+#: (1.3.15) How many words the readers of a program's name keep the answer for: a line asks
+#: them the same few words many times for each command, and once more for what it computes.
+_NAMES_KEPT = 256
+
+
+@functools.lru_cache(maxsize=_NAMES_KEPT)
 def _program(token: str) -> str:
     """The name rules match a program by: a bare name, or a system directory's file. Any
     other path (``./git``) is kept whole, so a rule for ``git`` never admits a file that
@@ -1246,7 +1260,7 @@ class _Line:
             return end + 1
         if char == '"':
             return self._double_quoted(line, index + 1, word)
-        if any(line.startswith(marker, index) for marker in _WORD_MARKERS):
+        if line.startswith(_WORD_MARKERS, index):
             raise _Unanalyzable(_SUBSTITUTION)
         if char == "$" and line.startswith("$'", index):
             return self._ansi_c(line, index, word)
@@ -1304,7 +1318,7 @@ class _Line:
                     word.append(line[index + 1])
                 index += 2
                 continue
-            if any(line.startswith(marker, index) for marker in _WORD_MARKERS):
+            if line.startswith(_WORD_MARKERS, index):
                 raise _Unanalyzable(_SUBSTITUTION)
             if char == "$":
                 self.expands = self._word_dollar = True
@@ -1884,6 +1898,9 @@ class _Segment(list[str]):
     #: (1.3.4) the segment sits inside ``(( ... ))``: arithmetic, which assigns
     #: (:func:`_arithmetic_assignments`); the scanner splits it at the parentheses
     arithmetic: bool = False
+    #: (1.3.15) those parentheses are subshells, which run the segment as a command
+    #: (:func:`_parentheses_apart`)
+    commands: bool = False
     #: (1.3.14) the shell runs none of the segment's words as a command
     #: (:class:`_NotRun`): the readings 1.3.14 adds pass over it
     not_run: bool = False
@@ -2221,6 +2238,11 @@ def _segments(
     ``within`` places a line ``eval`` runs at ``eval``'s own place, and whether that is
     plain, and the scope its values reach; any other line is numbered on ``walk``."""
     mode = walk.decode if walk is not None else 0
+    if walk is not None:  # (1.3.15) numbered here as below
+        if within is None:
+            line = walk.computed(line, (walk.line_count + 1,))
+        else:
+            line = walk.computed(line, within[2])
     whole = line
     if walk is not None and (
         "\\\n" in line
@@ -2303,6 +2325,7 @@ def _segments(
     compound = False
     before: str | None = None
     depth = 0  # (1.3.4) parentheses open inside `((`, counted from the second
+    apart = "((" in line and _parentheses_apart(line)  # (1.3.15)
     redirected = any(is_operator and "<" in text for text, is_operator in scanned.tokens)
     subshells: list[list[tuple[int, ...]]] = []  # (1.3.14) the commands of each open `(`
     opened_empty = False  # the last `(` closed an empty segment
@@ -2328,6 +2351,7 @@ def _segments(
             walk.case_patterns.add(segment.at)  # (1.3.13) a word bash matches, never runs
         segment.scope = scope
         segment.arithmetic = depth > 0
+        segment.commands = depth > 0 and apart  # (1.3.15)
         segment.plain = (
             outer_plain
             and not scanned.heredoc
@@ -2418,6 +2442,43 @@ def _segments(
     end = len(scanned.tokens)
     close(None, unrun=not_run.ends(end, current, "", False))
     return [segment for segment in segments if segment]
+
+
+def _parentheses_apart(line: str) -> bool:
+    """(1.3.15) Whether two parentheses of ``line`` that the walk reads as an arithmetic
+    command may be two subshells: a ``( (``, or a ``((`` whose second one closes before
+    anything but the first's own end (``((ls) )``, ``((ls`` newline ``)`` newline ``)``),
+    which bash and zsh read as commands. Quoted text is passed over."""
+    opened: list[int] = []
+    arithmetic: int | None = None  # how many were open before the `((` being read
+    index = 0
+    while index < len(line):
+        character = line[index]
+        if character == "\\":
+            index += 1
+        elif character in "'\"":
+            closed = line.find(character, index + 1)
+            index = closed if closed > 0 else index
+        elif character == "(":
+            if arithmetic is None and _SPACED_PARENTHESES.match(line, index):
+                return True
+            if arithmetic is None and line.startswith("(", index + 1):
+                arithmetic = len(opened)
+            opened.append(index)
+        elif character == ")" and opened:
+            opened.pop()
+            if arithmetic is not None and len(opened) == arithmetic + 1:
+                if not line.startswith(")", index + 1):
+                    return True
+                arithmetic = None
+                opened.pop()
+                index += 1
+        index += 1
+    return arithmetic is not None
+
+
+#: (1.3.15) Two opening parentheses with blanks between them.
+_SPACED_PARENTHESES = re.compile(r"\([ \t]+\(")
 
 
 #: (1.3.14) What ``>&`` and ``<&`` copy or close: a descriptor (``2>&1``, ``<&-``).
@@ -4542,7 +4603,28 @@ def _rest(argv: list[str], start: int) -> list[Inner]:
     return [rest] if rest else []
 
 
+def _with_any_name(inner: list[Inner]) -> list[Inner]:
+    """``inner``, and each argv in it as ``env`` and ``sudo`` read it: a word with a ``=`` is
+    an assignment whatever its name, so ``a.b=1 sh -c X`` runs ``sh``. A function bash takes
+    from its environment is refused (1.3.15)."""
+    found = list(inner)
+    for argv in inner:
+        if isinstance(argv, str):
+            continue
+        lead = list(itertools.takewhile(lambda word: "=" in word, argv))
+        if any(word.startswith("BASH_FUNC_") for word in lead):
+            raise _SetsVariable("it sets a function bash takes from its environment")
+        kept = [word for word in lead if _is_assignment(word)]
+        if kept != lead and len(lead) < len(argv):
+            found.append([*kept, *argv[len(lead) :]])
+    return found
+
+
 def _env(argv: list[str]) -> list[Inner]:
+    return _with_any_name(_env_command(argv))
+
+
+def _env_command(argv: list[str]) -> list[Inner]:
     args = argv[1:]
     index = 0
     while index < len(args):
@@ -5411,14 +5493,13 @@ def _sudo(argv: list[str]) -> list[Inner]:
         # versions and sudo-rs (1.9 leaves `$` alone): a marker in them is refused.
         _refuse_substitution_in(argv[start:])
         return [shlex.join(argv[start:])]
-    return inner
+    return _with_any_name(inner)
 
 
 def _doas(argv: list[str]) -> list[Inner]:
     if "-s" in argv[1:]:
         raise _Unanalyzable("it opens a root shell")
-    inner: list[Inner] = _simple(("-u", "-C"), ("-n", "-L"))(argv)
-    return inner
+    return _with_any_name(_simple(("-u", "-C"), ("-n", "-L"))(argv))
 
 
 def _chroot(argv: list[str]) -> list[Inner]:
@@ -6698,6 +6779,7 @@ def _is_python(program: str) -> bool:
     return _versioned(program, ("python", "pypy")) is not None
 
 
+@functools.lru_cache(maxsize=_NAMES_KEPT)
 def _wrapper(program: str) -> _Wrapper | None:
     if program in _SHELLS:
         return _shell
@@ -8016,6 +8098,7 @@ _TOOL_ALIASES = {
 }
 
 
+@functools.lru_cache(maxsize=_NAMES_KEPT)
 def _tool_name(word: str) -> str:
     """A program's name for the 1.3.1 tool checks: :func:`_program`'s, or the base name of
     a path outside the system directories (``/usr/lib/postgresql/16/bin/psql``), since
@@ -10099,6 +10182,8 @@ _TILDE = re.compile(r"^~([+-]?)(?=/|$)")
 _TILDE_VARIABLES = {"": "HOME", "+": "PWD", "-": "OLDPWD"}
 #: The most forms of one word the line's own variable values are put into.
 _MAX_VARIANTS = 32
+#: (1.3.15) The forms of a word that holds a computed value, and those past 32 of a line.
+_MAX_COMPUTED_VARIANTS = 400
 _MORE_VALUES = "its words take more values than the policy reads"
 
 
@@ -10182,11 +10267,26 @@ def _with_values(
         position = match.end()
     pieces.append([text[position:]])
     out = [""]
+    # (1.3.15) the reading of what a line computes knows more of its names than the first one:
+    # a word it puts a value in may have more forms
+    most = _MAX_VARIANTS if VALUE_NAME not in text else _MAX_COMPUTED_VARIANTS
     for choices in pieces:
         out = [left + right for left in out for right in dict.fromkeys(choices)]
-        if len(out) > _MAX_VARIANTS:
+        if len(out) > most:
             return None
+    if len(out) > _MAX_VARIANTS and not _may_read_forms(len(out)):
+        return None
     return list(dict.fromkeys(out))
+
+
+def _may_read_forms(count: int) -> bool:
+    """(1.3.15) Whether the line being read again may still be read with ``count`` more forms
+    of a word (:attr:`LineValues.forms`)."""
+    values = _LINE_VALUES.get()
+    if values is None:
+        return False
+    values.forms -= count
+    return values.forms >= 0
 
 
 def _a_place_between(
@@ -19421,6 +19521,7 @@ _WRITERS: dict[str, Callable[[str, list[str]], list[_Destination]]] = {
 }
 
 
+@functools.lru_cache(maxsize=_NAMES_KEPT)
 def _writer_name(word: str) -> str:
     """A program word as the writer table reads it: its last part at any path (``./cp``,
     ``/opt/homebrew/bin/gcp``), case-folded and without ``.exe``, and (1.3.2) without the
@@ -19526,6 +19627,7 @@ _PLANTED_HELD = frozenset(
     | {"rpmbuild", "rpmkeys", "rpmquery", "rpmsign", "rpmspec", "apt", "apt-get"}
     | {"apt-cache", "aptitude", "strace", "ltrace", "psql", "mysql", "mariadb", "man"}
     | {"tcpdump", "make", "gmake", "gdb", "gdb-multiarch", "sqlite3", "tree"}
+    | {"rg", "fd", "fdfind", "ag"}  # (1.3.15) --pre and --hostname-bin; -x and -X; --pager
     | {*_VIM_PROGRAMS, "ex", "vimdiff", "gvimdiff"}
 )
 #: (1.3.3) Writers whose options only name a path (``cp -t DIR``, ``ln -S SUFFIX``, ``base64
@@ -19544,17 +19646,390 @@ _PLUS_OPTIONS = frozenset({*_VIM_PROGRAMS, "ex", "vimdiff", "gvimdiff"})
 _NO_OPTION_END = frozenset({"unzip"})
 
 
-def _planted_globs(argv: list[str], globbed: AbstractSet[str]) -> tuple[str, list[str]] | None:
+#: ``git grep``'s options that take the next word as their value (git 2.47): the short
+#: letters, and the long names, each of which git also reads by a prefix.
+_GIT_GREP_VALUES = frozenset("ABCefm")
+_GIT_GREP_VALUE_NAMES = (
+    *("context", "before-context", "after-context", "max-count", "max-depth", "threads"),
+)
+
+
+def _glob_names_option(
+    word: str, globbed: AbstractSet[str], shapes: Iterable[str], *, extended: bool = False
+) -> bool:
+    """Whether a glob of the line may expand to a word an option starts (``shapes``), read
+    with zsh's ``EXTENDED_GLOB`` where ``extended`` (``^x*`` matches what ``x*`` does not)."""
+    if word not in globbed:
+        return False
+    bare = _SIMPLE_NAMES.sub("", word)  # `"$X"*`: X may be unset
+    if bare not in (word, "") and _glob_names_option(bare, {bare}, shapes, extended=extended):
+        return True
+    forms = _brace_expansions(word) if "{" in word else [word]
+    if forms is None or (_PATTERN_SYNTAX if extended else _GROUP_SYNTAX).search(word):
+        return True
+    return any(
+        not form or len(form) > _MAX_GLOB or any(_globs_meet(form, s, dots=True) for s in shapes)
+        for form in (forms[1:] if len(forms) > 1 else forms)
+    )
+
+
+def _may_vanish(word: str, globbed: AbstractSet[str], *, nullglob: bool = False) -> bool:
+    """(1.3.15) Whether the shell may leave nothing of a glob of the line: a brace word that
+    is all empty (``{,}``), and with ``nullglob`` one whose forms are empty or globs that
+    match nothing (``x*``, ``{x*,}``)."""
+    if word not in globbed:
+        return False
+    forms = _brace_expansions(word) if "{" in word else None
+    if forms is not None and len(forms) > 1 and not any(forms[1:]):
+        return True
+    if not nullglob:
+        return False
+    if forms is None:
+        return True
+    return all(not f or re.search(r"[*?\[(^#]", f) for f in (forms[1:] if forms[1:] else forms))
+
+
+def _kept_words(
+    program: str, argv: list[str], globbed: AbstractSet[str], *, vanish: bool
+) -> list[str]:
+    """(1.3.15) ``argv`` without the brace words that are all empty, which bash drops
+    (``rg -e {,} -- *`` hands ``-e`` the ``--``), and with ``vanish`` without the globs
+    ``nullglob`` drops when they match nothing (``rg -e x* -- *``), but for those that may
+    name an option, which are held themselves."""
+    return argv[:1] + [
+        word
+        for word in argv[1:]
+        if not _may_vanish(word, globbed, nullglob=vanish)
+        or (
+            not _may_vanish(word, globbed)
+            and any(
+                _globs_meet(form, shape, dots=True) and not _holds_its_value(program, form)
+                for form in (_brace_expansions(word) or [word] if "{" in word else [word])
+                if form and (form != word or "{" not in word)
+                for shape in ("-*", "+*")
+            )
+        )
+    ]
+
+
+#: ``$NAME`` or ``${NAME}``, ``${NAME:-DEFAULT}`` with it, at the start of a word.
+_LEADING_NAME = re.compile(
+    r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)(?::?-([^{}]*))?\})(.*)", re.ASCII | re.DOTALL
+)
+#: A ``$NAME`` or ``${NAME}``, which an unset name leaves empty.
+_SIMPLE_NAMES = re.compile(r"\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})", re.ASCII)
+#: The start of a quoted word that is no option, whatever glob option the line turns on.
+_PLAIN_START = re.compile(r"[\w./\\@%]")
+
+
+def _expands_to_plain(word: str, given: Mapping[str, list[str]], *, extended: bool = False) -> bool:
+    """(1.3.15) Whether a quoted ``$`` word is a plain word (``"$PAT"``) by every value the
+    line gives its name (``given``), by its default, and where the name is unset, which
+    leaves an empty word or what follows it (``"$X-n"``). A value that starts with ``^`` is
+    a glob where ``extended`` (``for p in ^x``)."""
+    match = _LEADING_NAME.fullmatch(word)
+    if match is None:
+        return False  # `$1`, `$@`, `${X#y}`
+    plain, braced, default, rest = match.groups()
+    return all(
+        not text or _PLAIN_START.match(text) or (text[0] == "^" and not extended)
+        for text in (head + rest for head in [*given.get(plain or braced, []), default or ""])
+    )
+
+
+#: (1.3.15) The git subcommands that write the file ``--output=NAME`` names (git 2.47),
+#: which git reads after a revision too (``difftool`` also runs ``--extcmd=PROGRAM``). The
+#: first end their options at the first ``--`` wherever it stands, but for the value of
+#: ``-L`` and ``--decorate-refs``; the others may read it as an option's value, unless the
+#: option takes none (:data:`_GIT_VALUELESS`). ``cherry-pick``, ``revert``, ``fast-export``
+#: and ``stash list`` take commits, not files, and are not read.
+_GIT_OUTPUT_LOGS = _words(
+    "diff log show whatchanged diff-tree diff-index diff-files reflog rev-list"
+)
+_GIT_OUTPUT_OTHERS = _words("format-patch difftool range-diff shortlog blame annotate archive")
+_GIT_DASHES_TAKEN = re.compile(r"-(?![SGO])[^-]*L|--decorate-r[^=]*")
+#: ``git diff``'s options that take a value (each long one also read by a prefix): outside a
+#: repository, or with ``--no-index``, git gives them a ``--`` that follows.
+_GIT_DIFF_TAKER = re.compile(r"-[^-SGOI]*[SGOIl]")
+_GIT_DIFF_VALUES = _words(
+    "--anchored --src-prefix --dst-prefix --line-prefix --word-diff-regex --rotate-to --skip-to "
+    "--ignore-matching-lines --output --output-indicator-new --output-indicator-old "
+    "--output-indicator-context --ws-error-highlight --inter-hunk-context --diff-filter "
+    "--diff-algorithm --find-object --max-depth --stat-width --stat-name-width --stat-count "
+    "--stat-graph-width"
+)
+_GIT_VALUELESS = re.compile(
+    r"-[wsCMefnplbckNdyg0-9]+|--no-[^=]*|--(?:porcelain|line-porcelain|incremental|root|"
+    r"show-stats|show-name|show-number|show-email|verbose|list|worktree-attributes|stdout|"
+    r"cover-letter|numbered|keep-subject|signoff|quiet|dir-diff|gui|prompt|cached|staged)"
+)
+#: ``--NAME=`` written out before a glob's first wildcard: every word it may expand to is
+#: that option (``--author=*bob*``).
+_GIT_NAMED_VALUE = re.compile(r"--([a-z][a-z-]*)=")
+
+
+#: git's own program for each: ``/usr/lib/git-core/git-diff``.
+_GIT_PROGRAMS = frozenset(f"git-{c}" for c in (*_GIT_OUTPUT_LOGS, *_GIT_OUTPUT_OTHERS, "grep"))
+
+
+def _git_takes_dashes(command: str, last: str) -> bool:
+    """(1.3.15) Whether a git subcommand may read the ``--`` after the word ``last`` as the
+    value of that option."""
+    if command in _GIT_OUTPUT_OTHERS:
+        return last.startswith("-") and "=" not in last and not _GIT_VALUELESS.fullmatch(last)
+    if _GIT_DASHES_TAKEN.fullmatch(last):
+        return True
+    return command == "diff" and (
+        _GIT_DIFF_TAKER.fullmatch(last) is not None
+        or (
+            last[:2] == "--"
+            and last not in ("--", "--word-diff", "--stat")
+            and any(name.startswith(last) for name in _GIT_DIFF_VALUES)
+        )
+    )
+
+
+def _git_command_words(argv: list[str], globbed: AbstractSet[str]) -> tuple[str, list[str]]:
+    """The subcommand of a ``git`` command and the words after it, read without the words
+    that vanish (:func:`_may_vanish`) up to there."""
+    if _writer_name(argv[0]) != "git":  # `/usr/lib/git-core/git-grep`, git's own program
+        return _writer_name(argv[0])[4:], argv[1:]
+    places = [i for i, word in enumerate(argv) if not _may_vanish(word, globbed)]
+    kept = [argv[i] for i in places]
+    try:
+        index = _git_globals(kept, 0)[0]
+    except _Unanalyzable:
+        return "", []  # refused where the command itself is read
+    return (kept[index], argv[places[index] + 1 :]) if index < len(kept) else ("", [])
+
+
+def _git_output_globs(
+    command: str, words: list[str], globbed: AbstractSet[str], *, vanish: bool, extended: bool
+) -> list[str]:
+    """(1.3.15) The globs before ``--`` of a git subcommand that writes the file a planted
+    ``--output=NAME`` names (``git diff *``, ``git log HEAD *``). git tells a path, after
+    which it takes no option, from a revision by looking at the files, so a plain word ends
+    nothing here."""
+    found: list[str] = []
+    before = {""}  # what may be the word before: several where a word may vanish
+    for word in words:
+        if word == "--" and not any(_git_takes_dashes(command, last) for last in before):
+            break
+        named = _GIT_NAMED_VALUE.match(word)
+        if (
+            named is None or any(run.startswith(named.group(1)) for run in ("output", "extcmd"))
+        ) and _glob_names_option(word, globbed, ("-*",), extended=extended):
+            found.append(word)
+        before = {word} | (before if _may_vanish(word, globbed, nullglob=vanish) else set())
+    return found
+
+
+def _git_grep_globs(
+    words: list[str],
+    globbed: AbstractSet[str],
+    dollar: AbstractSet[str],
+    given: Mapping[str, list[str]],
+    split: AbstractSet[str],
+    *,
+    vanish: bool = False,
+    extended: bool = False,
+) -> list[str]:
+    """(1.3.15) The globs of a ``git grep`` that may still expand to its options (``git grep
+    -e foo *`` beside a file ``-Osh`` runs ``sh``): those before ``--`` and before the first
+    plain word, after which git refuses an option (``git grep foo *``, ``git grep 'x$' *``).
+    A live ``$`` word ends them only where it is quoted (not in ``split``) and
+    :func:`_expands_to_plain` says so; a line with a live substitution is refused before
+    this is read. A word that may vanish (:func:`_may_vanish`) is read both ways."""
+    found: list[str] = []
+    #: whether the word before takes this one as its value: both where that is not certain
+    states = {False}
+    for word in words:
+        value = False
+        if _glob_names_option(word, globbed, ("-*",), extended=extended):
+            found.append(word)  # may be several words, options among them
+            states = states | {False}
+            continue
+        if _may_vanish(word, globbed, nullglob=vanish):
+            states = states | ({False} if True in states else set())
+            continue
+        if (
+            word[:1] == "-" and word in dollar and not _GIT_NAMED_VALUE.match(word)
+        ):  # `-A"$N"`, `--$N`: it may take a value or not
+            states = {False, True}
+            continue
+        if word == "--":
+            ends = True
+        elif word.startswith("--"):
+            ends = False
+            value = "=" not in word and any(
+                known.startswith(word[2:]) for known in _GIT_GREP_VALUE_NAMES
+            )
+        elif word.startswith("-") and len(word) > 1:
+            ends = False
+            taker = next((i for i, c in enumerate(word[1:], 1) if c in _GIT_GREP_VALUES), 0)
+            pager = word.find("O")  # `-Oless`: the rest is the pager's name
+            value = taker == len(word) - 1 and (pager < 0 or pager > taker)
+        elif word[:1] == "$" and word in dollar:
+            ends = word not in split and _expands_to_plain(word, given, extended=extended)
+        else:
+            ends = word not in ("(", ")")
+        after = {False} if True in states else set()
+        states = after if ends or False not in states else after | {value}
+        if not states:
+            break
+    return found
+
+
+#: (1.3.15) How rg 14, fd 10 and ag 2.2 read their options: the short letters that take no
+#: value, those that take one (attached, or the next word), and the long flags. An option not
+#: listed is read as one that may take the next word.
+_SEARCH_OPTIONS: dict[str, tuple[frozenset[str], frozenset[str], frozenset[str]]] = {
+    "rg": (
+        _SEARCH_FLAGS["rg"][0],
+        frozenset("ABCEMTdefgjmrt"),
+        _SEARCH_FLAGS["rg"][1]
+        | frozenset(
+            _words(
+                "--files --pretty --passthru --stats --debug --trace --mmap --stop-on-nonmatch "
+                "--glob-case-insensitive --ignore-file-case-insensitive --max-columns-preview "
+                "--block-buffered --line-buffered --auto-hybrid-regex --include-zero "
+                "--type-list --null-data --byte-offset --sort-files --passthrough --ignore "
+                "--messages --unicode --pcre2-unicode --require-git --ignore-dot --ignore-vcs "
+                "--ignore-global --ignore-parent --ignore-exclude --ignore-files "
+                "--ignore-messages"
+            )
+        ),
+    ),
+    **dict.fromkeys(
+        ("fd", "fdfind"),
+        (
+            frozenset("HIsigalLp0Fuq1"),
+            frozenset("dEteSocj"),
+            frozenset(
+                _words(
+                    "--hidden --no-ignore --unrestricted --case-sensitive --ignore-case --glob "
+                    "--regex --fixed-strings --absolute-path --list-details --follow --full-path "
+                    "--print0 --prune --quiet --show-errors --one-file-system --hyperlink "
+                    "--relative-path --ignore --ignore-vcs --require-git --mount --xdev "
+                    "--dereference"
+                )
+            ),
+        ),
+    ),
+    "ag": (
+        frozenset("cHlLo0aDfFinQrRsStuUvwz"),
+        frozenset("ABCgGmpW"),
+        frozenset(
+            _words(
+                "--count --column --files-with-matches --files-without-matches --follow "
+                "--fixed-strings --hidden --ignore-case --literal --case-sensitive --smart-case "
+                "--unrestricted --skip-vcs-ignores --invert-match --word-regexp --search-zip "
+                "--null --print0 --vimgrep --stats --stats-only --only-matching --all-types "
+                "--all-text --debug --one-device --search-binary --passthrough --silent --group "
+                "--break --heading --color --numbers --filename --nocolor --nobreak --nogroup "
+                "--noheading --nonumbers --nofilename --norecurse --recurse --nopager "
+                "--print-long-lines --print-all-files --ackmate --parallel --mmap --nommap "
+                "--multiline --nomultiline --affinity --noaffinity --nofollow"
+            )
+        ),
+    ),
+}
+
+
+#: The options of :data:`_SEARCH_OPTIONS` programs whose value is a program they run.
+_SEARCH_RUNS = ("--pre", "--hostname-bin", "--exec", "--exec-batch", "--pager")
+
+
+def _holds_its_value(program: str, glob: str) -> bool:
+    """(1.3.15) Whether every word ``glob`` may expand to is one harmless option of rg, fd or
+    ag with its value: the option is written out before the first wildcard, and a short one
+    is followed by at least a character (``-g*.py``, ``--glob=*``; ``-g*`` matches a file
+    named ``-g``, which takes the next word)."""
+    if program not in _SEARCH_OPTIONS:
+        return False
+    fixed = re.split(r"[*?\[]", glob, maxsplit=1)[0]
+    if fixed.startswith("--"):
+        name, eq, _value = fixed.partition("=")
+        return bool(eq) and "$" not in name and not any(r.startswith(name) for r in _SEARCH_RUNS)
+    flags, valued, _names = _SEARCH_OPTIONS[program]
+    if not fixed.startswith("-"):
+        return False
+    at = next((i for i, letter in enumerate(fixed) if i and letter not in flags), 0)
+    return (
+        bool(at)
+        and fixed[at] in valued
+        and bool(re.sub(r"\*|[?@+!]?\(.*", "", _SIMPLE_NAMES.sub("", glob[at + 1 :])))
+    )
+
+
+def _fd_runs_at(program: str, part: list[str]) -> int:
+    """(1.3.15) Where fd's ``-x`` or ``-X`` is in ``part``, or its length: a ``--`` after it
+    belongs to the command fd runs, whose ``;`` lets options follow."""
+    if program in ("fd", "fdfind"):
+        for index, word in enumerate(part):
+            if word.startswith("--exec") or re.match(r"-[^-dEteSocj]*[xX]", word):
+                return index
+    return len(part)
+
+
+def _search_dash_ends(program: str, args: list[str]) -> bool:
+    """(1.3.15) Whether the ``--`` that ends ``args`` surely ends the options of rg, fd or
+    ag: the word before it takes no value, or holds its own (``-C3``, ``-tpy``, ``--x=y``)."""
+    flags, valued, names = _SEARCH_OPTIONS[program]
+    before = args[-2] if len(args) > 1 else ""
+    if not before.startswith("-") or before in ("-", "--"):
+        return True
+    if before.startswith("--"):
+        return "=" in before or before in names or before[:5] == "--no-"
+    for index, letter in enumerate(before[1:], 1):
+        if letter in valued:
+            return index < len(before) - 1
+        if letter not in flags:
+            return False
+    return True
+
+
+def _planted_globs(
+    argv: list[str],
+    globbed: AbstractSet[str],
+    dollar: AbstractSet[str] = frozenset(),
+    given: Mapping[str, list[str]] = MappingProxyType({}),
+    split: AbstractSet[str] = frozenset(),
+    *,
+    vanish: bool = False,
+    extended: bool = False,
+) -> tuple[str, list[str]] | None:
     """The program of ``argv`` (1.3.3) and each glob before ``--`` that may expand to a word
     it reads as an option: unquoted (``globbed``) and able to match a name that starts with
     ``-`` (or ``+`` for vim), as a name led by a wildcard can (bash's ``*`` skips only a
     leading dot). ``./*`` and ``-- *`` expand to no option, but ``--`` ends nothing for
     :data:`_NO_OPTION_END` programs. A glob longer than :data:`_MAX_GLOB` is kept, unread.
     None when there is none, or the program is in neither :data:`_PLANTED_HELD` nor
-    :data:`_PLANTED_PATHS` and is no interpreter (``python3.12`` is one)."""
+    :data:`_PLANTED_PATHS`, is no interpreter (``python3.12`` is one) and no ``git grep``
+    or git command that writes its ``--output`` (1.3.15, :func:`_git_grep_globs`,
+    :func:`_git_output_globs`). ``dollar`` holds the words the shell expands a ``$``
+    in and ``given`` the values the line gives its names; ``vanish`` reads the line as
+    ``nullglob`` may make it (:func:`_kept_words`), ``extended`` as ``EXTENDED_GLOB`` may."""
     for part in _coreutils_argvs(argv):
         program = _writer_name(part[0]) if part else ""
         reader = _interpreter_named(part[0]) if part else None  # (1.3.10) `py *`
+        if part and not isinstance(reader, _Interpreter):
+            if program == "git" or program in _GIT_PROGRAMS:
+                command, words = _git_command_words(part, globbed)
+                read = []
+                if command == "grep":
+                    read = _git_grep_globs(
+                        words, globbed, dollar, given, split, vanish=vanish, extended=extended
+                    )
+                elif command in _GIT_OUTPUT_LOGS or command in _GIT_OUTPUT_OTHERS:
+                    read = _git_output_globs(
+                        command, words, globbed, vanish=vanish, extended=extended
+                    )
+                if read:
+                    return program, read
+                continue
+            else:
+                part = _kept_words(program, part, globbed, vanish=vanish)
         if (
             program not in _PLANTED_HELD
             and program not in _PLANTED_PATHS
@@ -19568,9 +20043,11 @@ def _planted_globs(argv: list[str], globbed: AbstractSet[str]) -> tuple[str, lis
             else len(part)
         )
         found: list[str] = []
+        runs = _fd_runs_at(program, part)
         for index, word in enumerate(part[1:end], 1):
             if (
                 word == "--"
+                and index < runs
                 and program not in _NO_OPTION_END
                 and not isinstance(reader, _Interpreter)  # its end is `end`, read above
                 and _double_dash_ends(program, part[1 : index + 1])
@@ -19583,6 +20060,12 @@ def _planted_globs(argv: list[str], globbed: AbstractSet[str]) -> tuple[str, lis
             forms = _brace_expansions(word) if "{" in word else [word]
             if forms is not None and len(forms) > 1:
                 forms = [form for form in forms if form != word]
+            if program in _SEARCH_OPTIONS and forms is not None:  # `"$X"*`: X may be unset
+                forms += [
+                    bare
+                    for form in forms
+                    if (bare := _SIMPLE_NAMES.sub("", form)) not in (form, "")
+                ]
             if (
                 isinstance(reader, _Interpreter)
                 and forms is not None
@@ -19600,6 +20083,7 @@ def _planted_globs(argv: list[str], globbed: AbstractSet[str]) -> tuple[str, lis
                     for form in forms
                     if len(form) > _MAX_GLOB
                     or any(_globs_meet(form, shape, dots=True) for shape in shapes)
+                    and not _holds_its_value(program, form)
                 ]
             )
         if found:
@@ -19647,6 +20131,8 @@ def _valued_globs(
 #: (bash's ``extglob`` and zsh's ``KSH_GLOB`` ``@(a|b)``, zsh's ``(a|b)``) and zsh's
 #: ``EXTENDED_GLOB`` operators ``^x``, ``x~y``, ``x#`` and ``<n-m>``.
 _PATTERN_SYNTAX = re.compile(r"[(^#<]|.~")
+#: (1.3.15) The part of it zsh and bash's ``extglob`` read without ``EXTENDED_GLOB``.
+_GROUP_SYNTAX = re.compile(r"[(<]")
 
 
 def _shifting_words(
@@ -19755,6 +20241,8 @@ def _double_dash_ends(program: str, args: list[str]) -> bool:
     every reading the policy has of the program, no option takes it as its value (``sort
     -o -- *`` writes to a file named ``--`` and reads the glob as options). With no
     reading, only when the word before it is no option word that could take a value."""
+    if program in _SEARCH_OPTIONS:
+        return _search_dash_ends(program, args)
     if program in _COPIER_READINGS:
         readings = _readings(args, _COPIER_READINGS[program])
     elif program in _PACKERS:
@@ -22187,6 +22675,9 @@ def _url_variants(words: list[str], walk: _Walk) -> list[list[str] | None]:
     does not follow, when a client reads it or it holds a URL (``//``)."""
     out: list[list[str] | None] = []
     client = any(_client(word) is not None for word in words)
+    # (1.3.15) more where a value the line computes is put in (:func:`_with_values`)
+    computed = any(VALUE_NAME in word for word in words)
+    most = _MAX_COMPUTED_VARIANTS if computed else _MAX_VARIANTS
     for index, word in enumerate(words):
         forms: list[str] = []
         forms += walk.meanings.get(word, [])
@@ -22199,7 +22690,7 @@ def _url_variants(words: list[str], walk: _Walk) -> list[list[str] | None]:
                 continue
             forms += found[1:]
         out += [[*words[:index], form, *words[index + 1 :]] for form in forms if form != word]
-        if len(out) > _MAX_VARIANTS:
+        if len(out) > most:
             return [None]
     return out
 
@@ -22611,6 +23102,8 @@ class ShellCommandPolicy:
         """
         with _start_budget(command) as left, _glob_reads():
             decision = self._decide(command, argument, 0, _budget(command))
+        if decision.verdict != "deny" and left[0] >= 0:
+            decision = self._computed(command, argument, decision)
         if left[0] < 0 and decision.verdict != "deny":
             # (1.3.11) spent past the budget where a reader walking a text on its own went
             # on without that text's commands (:func:`_refuse_stdin_tool`)
@@ -22622,6 +23115,57 @@ class ShellCommandPolicy:
                 f"the command cannot be checked: {_TOO_MANY_STARTS}",
             )
         return decision
+
+    def _computed(
+        self, command: Any, argument: str, decision: ShellCommandDecision
+    ) -> ShellCommandDecision:
+        """(1.3.15) ``decision`` made worse by the line read again with each expansion that
+        computes from a value the line gives (``X=xls; ${X#x}``) replaced by what it gives
+        (:mod:`agent_airlock._shell_values`), in the line and in every text it hands a shell.
+        Only a line with such an expansion is read again."""
+        if _LINE_VALUES.get() is not None:
+            return decision
+        line = command.decode("utf-8") if isinstance(command, bytes) else command
+        words = [line] if isinstance(line, str) else line
+        if not any(MAY_COMPUTE.search(word) for word in words):
+            return decision
+        values = LineValues(_ansi_c_text, lambda text: _bodies_apart(text, False))
+        values.add(line if isinstance(line, str) else list(line))
+        if not values.changes(words):
+            return decision
+        token = _LINE_VALUES.set(values)
+        try:
+            with _start_budget(line) as left, _glob_reads():
+                found = self._decide(line, argument, 0, _budget(line))
+        finally:
+            _LINE_VALUES.reset(token)
+        if left[0] < 0 and found.verdict != "deny":
+            why = f"the command cannot be checked: {_TOO_MANY_STARTS}"
+            found = ShellCommandDecision("deny", argument, "", "unanalyzable", why)
+        return _worse(decision, replace(found, detail=values.told(found.detail)))
+
+    def _refuse_uncomputed(self, walk: _Walk) -> None:
+        """(1.3.15) Refuse a command whose program word holds a value the check cannot compute
+        (:data:`UNCOMPUTED_TEXT`), however it got there: also through a name of more values
+        than are each read as the program, one of them not computed."""
+        unread = {
+            name
+            for name, values in walk.values.items()
+            if name.startswith(VALUE_NAME)
+            and len(values) > _MAX_VARIANTS
+            and any(value.startswith(UNCOMPUTED_TEXT) for value in values)
+        }
+        for argv in walk.everything if unread else ():
+            for word in _program_words(argv):
+                if unread.intersection(re.findall(VALUE_NAME + r"\d+", word)):
+                    raise _Unanalyzable(_COMPUTED_RUN)
+        for argv in walk.everything:
+            if any(UNCOMPUTED_TEXT in word or UNCOMPUTED_CODE in word for word in argv) and any(
+                # a word with a blank in it is a program and its words where the shell parts it
+                UNCOMPUTED_TEXT in "".join(word.split()[:1]) or UNCOMPUTED_CODE in word
+                for word in _program_words(argv)
+            ):
+                raise _Unanalyzable(_COMPUTED_RUN)
 
     def _decide(
         self,
@@ -22741,6 +23285,7 @@ class ShellCommandPolicy:
                 raise _DashRunsNothing from empty
             raise
         self._refuse_joined(walk)
+        self._refuse_uncomputed(walk)
         decision = self._judge(walk, argument)
         readings = [walk]
         modes = _further_readings(walk)
@@ -22751,6 +23296,7 @@ class ShellCommandPolicy:
                 command, decode=mode, stdin_fed=fed, joined=joined, carried=carried
             )
             readings.append(meant_walk)
+            self._refuse_uncomputed(meant_walk)
             if meant_walk.zsh_differs and 2 not in modes:
                 modes.append(2)  # a word only this reading decodes reads two ways
             modes += sorted(meant_walk.byte_readings - set(modes))  # (1.3.7)
@@ -22976,7 +23522,9 @@ class ShellCommandPolicy:
                         budget.setters.append(known)
                     if depth >= _MAX_DEPTH or budget[1] < 0:
                         raise _Unanalyzable("it nests too many commands to check")
-                    line = known if commands is None else _with_a_command(known)
+                    # (1.3.15) a name set through a computed one (`eval "$1=\\$2"`) runs nothing
+                    computed = any(name.startswith(VALUE_NAME) for name in reading.values)
+                    line = known if commands is None and not computed else _with_a_command(known)
                     found = self._decide(line, argument, depth + 1, budget, feeds, carried)
                     if isinstance(known, _MayName):
                         found = known.told(found)
@@ -23005,8 +23553,11 @@ class ShellCommandPolicy:
         other."""
         seen = budget.respelled if isinstance(budget, _LineBudget) else set()
         for reading in readings:
+            alone: set[str] = set()  # (1.3.15) the words with no other spelling
             for command in reading.everything:
-                for known in self._spelled_commands(command, reading):
+                if alone.issuperset(command):
+                    continue
+                for known in self._spelled_commands(command, reading, alone):
                     for carried in reading.carries(known):
                         key = (id(self), fed, tuple(known), carried)
                         if key in seen:
@@ -23022,18 +23573,22 @@ class ShellCommandPolicy:
                             return decision
         return decision
 
-    def _spelled_commands(self, argv: list[str], reading: _Walk) -> Iterator[list[str]]:
+    def _spelled_commands(
+        self, argv: list[str], reading: _Walk, alone: set[str]
+    ) -> Iterator[list[str]]:
         """(1.3.14) ``argv`` with one program word in another spelling (:meth:`_spellings`):
         each word in a command position, and those one of :data:`_RUNS_ITS_WORDS` may run
         that then name a deny or ask rule's program (it meets a program anywhere). A word
-        that names a variable is read with the line's values (``D=$HOME/../../bin; $D/rm``)."""
+        that names a variable is read with the line's values (``D=$HOME/../../bin; $D/rm``).
+        ``alone`` is given each word that has none, where no word of ``argv`` has one."""
 
         def spellings(word: str) -> list[str]:
             forms = _with_values(word, reading.values, reading.arrays) if "$" in word else None
             each = [self._spellings(form, reading.directories()) for form in forms or [word]]
             return list(dict.fromkeys(itertools.chain(*each)))
 
-        if not any(spellings(word) for word in argv):
+        if not any(spellings(word) for word in argv if word not in alone):
+            alone.update(argv)
             return
         places = _command_places(argv)
         own = len(places)
@@ -23252,6 +23807,9 @@ class ShellCommandPolicy:
                 if all(self._write_text(w.target, w, places) is None for w in writes):
                     continue
             fix = "" if program in _NO_OPTION_END else ", or put `--` before the glob"
+            # `rg foo -g *.py`, `git grep *foo *`
+            if program in _SEARCH_OPTIONS or program == "git" or program in _GIT_PROGRAMS:
+                fix += ", or quote it if it is a pattern"
             return self._held(
                 argument,
                 program,
@@ -23317,17 +23875,23 @@ class ShellCommandPolicy:
         if feeding:  # `read X <<< PATH`: a here-string is the line `read` hands on
             for text, where in zip(walk.herestrings, walk.herestring_at, strict=True):
                 targets += [("read", w, s, False, where) for w, s in _split_words([text])]
+        clear: set[tuple[str, bool, bool]] = set()  # (1.3.15) read, at no cost
         for program, word, split, pattern, at in targets:
-            found = self._word_read(
-                word,
-                walk,
-                directories,
-                split=split,
-                dots=dots,
-                pattern=pattern,
-                budget=budget,
-                spellings=spellings,
-            )
+            found = None
+            if (word, split, pattern) not in clear:
+                left = (*budget, *spellings)
+                found = self._word_read(
+                    word,
+                    walk,
+                    directories,
+                    split=split,
+                    dots=dots,
+                    pattern=pattern,
+                    budget=budget,
+                    spellings=spellings,
+                )
+                if found is None and left == (*budget, *spellings):
+                    clear.add((word, split, pattern))
             if (
                 found is None
                 # a file reader's word, or one split out of shell text (`eval 'cat $F'`)
@@ -23618,7 +24182,11 @@ class ShellCommandPolicy:
         # items, the values of curl's and wget's options) while the line gives no command
         # name another meaning (a function, an alias, `hash`, `enable`)
         grammar = not walk.functions and all(_RENAMING.isdisjoint(argv) for argv in walk.everything)
-        for argv, fed in zip(walk.raw, walk.feeds, strict=True):
+        # (1.3.15) a command said again names the same hosts, which count once
+        commands = {
+            (tuple(argv), fed): argv for argv, fed in zip(walk.raw, walk.feeds, strict=True)
+        }
+        for (_, fed), argv in commands.items():
             program = _program(argv[0])
             words = _brace_words(argv, walk.globbed)
             if words is None:
@@ -24255,6 +24823,11 @@ _ZSH_NAMED = re.compile(
     r"|\$\{commands\[([A-Za-z0-9_][\w.+-]*)\]\}",
     re.ASCII,
 )
+
+
+#: (1.3.15) What a word a shell may expand to a program's name holds (:data:`_ZSH_NAMED`, a
+#: brace or a glob).
+_MAY_EXPAND = re.compile(r"[{*?\[=$]")
 
 
 #: (1.3.14) Why a file the line writes and then sources is refused.
@@ -25563,6 +26136,8 @@ def _known_programs() -> tuple[str, ...]:
                 *_READ_PROGRAMS,
                 "python",
                 "pypy",
+                *_SEARCH_OPTIONS,  # (1.3.15) `/usr/bin/r[g] foo *`
+                "git-grep",
             }
         )
     )
@@ -25830,6 +26405,18 @@ def _command_places(argv: list[str]) -> list[int]:
     return sorted(places)
 
 
+def _program_words(argv: list[str]) -> list[str]:
+    """(1.3.15) The words of ``argv`` that name a program: those of :func:`_command_places`,
+    past the assignments a keyword stands before (``do L=1 ls``)."""
+    found = []
+    for place in _command_places(argv):
+        words = argv[place:]
+        while words and _is_assignment(words[0]):
+            words = _command_word_first(list(itertools.dropwhile(_is_assignment, words)))
+        found += words[:1]
+    return found
+
+
 def _command_word_first(argv: list[str]) -> list[str]:
     """``argv`` from its command word (1.3.13): past builtin prefixes
     (:func:`_past_builtin_prefixes`) and the keywords before a command (``then``, ``!``,
@@ -26030,6 +26617,14 @@ def _glob_reads() -> Iterator[None]:
         yield
     finally:
         _GLOB_READS.reset(token)
+
+
+#: (1.3.15) The values the line of the decision in progress gives, while the reading that
+#: computes from them is made (:meth:`ShellCommandPolicy._computed`); None outside it.
+_LINE_VALUES: contextvars.ContextVar[LineValues | None] = contextvars.ContextVar(
+    "_LINE_VALUES", default=None
+)
+_COMPUTED_RUN = "its program is a value the shell computes in a way the check does not follow"
 
 
 #: (1.3.14) Whether the text being read holds heredoc bodies that are text alone
@@ -26293,6 +26888,125 @@ def _in_parts(carried: _Carried) -> list[_Carried]:
     return [carried._replace(values=values) for values in itertools.product(*groups)]
 
 
+#: (1.3.15) The commands whose facts are kept from one to the next (:func:`_facts_of`): how
+#: many, and the most words and characters of one.
+_FACTS_KEPT = 256
+_FACTS_WORDS = 8
+_FACTS_LENGTH = 512
+
+
+class _Facts:
+    """(1.3.15) What :meth:`_Walk.command` reads of a command in its words alone, each worked
+    out when it is first asked for, so a refusal one of them makes comes where it did. They
+    are kept for the same words elsewhere on a line, and on other lines: a reader added here
+    must read nothing but the words and :attr:`_Segment.arithmetic`."""
+
+    def __init__(self, words: list[str]) -> None:
+        self.words = words
+
+    @functools.cached_property
+    def sure_names(self) -> tuple[str, ...]:
+        return tuple(_sure_names(self.words))
+
+    @functools.cached_property
+    def assigned_names(self) -> tuple[str, ...]:
+        return tuple(_assigned_names(self.words))
+
+    @functools.cached_property
+    def assignments(self) -> tuple[tuple[str, str], ...]:
+        return tuple(_assignments(self.words))
+
+    @functools.cached_property
+    def loop_values(self) -> tuple[tuple[str, str], ...]:
+        return tuple(_loop_values(self.words))
+
+    @functools.cached_property
+    def bodies(self) -> tuple[_Facts, ...]:
+        """:func:`_keyword_bodies`, the command itself first."""
+        return (self, *(_facts_of(body) for body in _keyword_bodies(self.words)[1:]))
+
+    @functools.cached_property
+    def compound_values(self) -> tuple[tuple[str, str], ...]:
+        return tuple(_compound_values(self.words))
+
+    @functools.cached_property
+    def appended_names(self) -> frozenset[str]:
+        return frozenset(_appended_names(self.words))
+
+    @functools.cached_property
+    def unread(self) -> frozenset[str]:
+        return frozenset(_unread_variables(self.words))
+
+    @functools.cached_property
+    def resets(self) -> frozenset[str]:
+        return frozenset(_reset_variables(self.words) | _expansion_assignments(self.words))
+
+    @functools.cached_property
+    def unset_names(self) -> tuple[str, ...]:
+        return tuple(_unset_names(self.words))
+
+    @functools.cached_property
+    def runs_no_text(self) -> bool:
+        """True, once :func:`_refuse_code_builtins` refuses nothing."""
+        _refuse_code_builtins(self.words)
+        return True
+
+    @functools.cached_property
+    def evaluated_again(self) -> tuple[tuple[str, bool], ...] | None:
+        """The names :func:`_re_evaluated_names` gives; None where no text is evaluated."""
+        again = _re_evaluated_names(self.words)
+        words, program = self._command
+        if again or _evaluated_texts(self.words, words, program):
+            return tuple(dict.fromkeys(again))
+        return None
+
+    @functools.cached_property
+    def operand_names(self) -> tuple[tuple[str, bool], ...]:
+        return tuple(dict.fromkeys(_operand_names(*self._command)))
+
+    @functools.cached_property
+    def _command(self) -> tuple[list[str], str]:
+        words = self.words[_keyword_end(self.words, assignments=True) :]
+        return words, _program(words[0]) if words else ""
+
+    @functools.cached_property
+    def arithmetic(self) -> frozenset[str]:
+        return frozenset(_arithmetic_assignments(self.words))
+
+    @functools.cached_property
+    def sets_nothing_else(self) -> bool:
+        """True, once :func:`_refuse_set_otherwise` refuses nothing."""
+        arithmetic = [name for body in self.bodies for name in body.arithmetic]
+        _refuse_set_otherwise(self.words, self.unread | self.resets | set(arithmetic))
+        return True
+
+    @functools.cached_property
+    def reruns_code(self) -> bool:
+        return any(_RERUN_CODE.search(word) for word in self.words)
+
+    @functools.cached_property
+    def only_command(self) -> bool:
+        """Whether :func:`_command_words` leaves every word and follows none."""
+        if any("=" in word for word in self.words):
+            return False
+        followed: list[Inner] = []
+        return len(_command_words(self.words, followed)) == len(self.words) and not followed
+
+
+@functools.lru_cache(maxsize=_FACTS_KEPT)
+def _kept_facts(words: tuple[str, ...], arithmetic: bool) -> _Facts:
+    segment = _Segment(words)
+    segment.arithmetic = arithmetic
+    return _Facts(segment)
+
+
+def _facts_of(argv: list[str]) -> _Facts:
+    """The facts of ``argv``: those of the same words read before, where they are few."""
+    if len(argv) > _FACTS_WORDS or _length(argv) > _FACTS_LENGTH:
+        return _Facts(argv)
+    return _kept_facts(tuple(argv), bool(getattr(argv, "arithmetic", False)))
+
+
 @dataclass
 class _Walk:
     """Every command a line runs (wrappers and what they launch), the innermost ones, and
@@ -26362,6 +27076,8 @@ class _Walk:
     #: word, place)``: planted once the walk finds the line may turn the option on.
     vanishing: list[tuple[str, str, tuple[int, ...] | None]] = field(default_factory=list)
     patterns: list[tuple[str, str, tuple[int, ...] | None]] = field(default_factory=list)
+    #: (1.3.15) each ``git grep`` with a ``$`` word, and its place (:meth:`_plant_git_greps`).
+    git_greps: list[tuple[list[str], tuple[int, ...] | None]] = field(default_factory=list)
     globbed: set[str] = field(default_factory=set)
     #: Words holding a ``$'...'`` or ``$"..."`` string, with the text bash gives them, and
     #: the variables the line gives an array (``NAME=(...)``), whose values it does not read.
@@ -26571,6 +27287,8 @@ class _Walk:
     arguments: _Arguments | None = None
     in_child: bool = False
     children: list[_Child] = field(default_factory=list)
+    #: (1.3.15) the values of the names :meth:`computed` writes into a text
+    computed_values: dict[str, list[str]] = field(default_factory=dict)
     _moved: tuple[str, ...] | None = field(default=None, repr=False)
     #: (1.3.1) a value the line gives runs something when make expands it (linear: set as
     #: each value is recorded, never by scanning every value at each make)
@@ -26891,6 +27609,8 @@ class _Walk:
         :data:`_MAX_VARIANTS` values with them the line is refused, never read without."""
         if name in self._chosen:  # (1.3.14)
             return [self._chosen[name]]
+        if name in self.computed_values:  # (1.3.15) what the text itself was written with
+            return self.computed_values[name]
         latest = self._latest_sure(name, at)
         if latest is None and at is not None and self.settled:
             return self._unsure_values(name, at, written) or None
@@ -27556,6 +28276,8 @@ class _Walk:
             run_on = bare[len(name) :]
         if name in seen or len(seen) > _MAX_VALUE_DEPTH or (operator or "")[:2] in ("+", ":+"):
             return False, [whole]
+        if name.startswith(VALUE_NAME):  # (1.3.15) its values are computed, and reach no array
+            return False, [whole]
         reached = name in self.array_sets
         sure = None if seen or name in self.array_sets else self._values_at(name, at, written=True)
         texts = [text for text in (sure or self.values.get(name, [])) if text]
@@ -27750,6 +28472,8 @@ class _Walk:
                 place, name, text = entry
                 before = read.get(entry, [text])
                 forms = self._settled_forms(entry, evaluated)
+                if name in evaluated and text not in forms and self._quoted(entry):
+                    forms = [text, *forms]  # (1.3.15) `C='X=touch; $X m'; sh -c "$C"`
                 ended = [each for form in forms for each in self._ended_words(form)]
                 spelled = map(_spelled_first, [*forms, *ended])
                 forms += [each for each in spelled if each is not None]
@@ -27770,6 +28494,13 @@ class _Walk:
             if not changed:
                 return
         raise _Unanalyzable(_MORE_VALUES)
+
+    def _quoted(self, entry: tuple[tuple[int, ...], str, str]) -> bool:
+        """(1.3.15) Whether the line keeps the ``$`` of an assignment's value from the shell
+        that assigns it, so the value holds it as written."""
+        place, name, text = entry
+        live = text in self.dollar or f"{name}={text}" in self.dollar
+        return not live and (place, name) not in self.appended
 
     def _settled_forms(
         self, entry: tuple[tuple[int, ...], str, str], evaluated: AbstractSet[str]
@@ -28122,6 +28853,8 @@ class _Walk:
         after = _after_test(argv, self.grouped)  # zsh's `if [[ -n 1 ]] CMD`
         self.expanded += after
         self.after_tests += after
+        if not any(_MAY_EXPAND.search(word) or _wrapper(_program(word)) for word in argv):
+            return  # (1.3.15) every word is as written
         reading, live_words = argv, frozenset(self.globbed)
         if self._brace_words_count(argv, live):
             reading, live_words = self._brace_reading(reading, live)
@@ -28299,8 +29032,10 @@ class _Walk:
         found: dict[tuple[tuple[str, ...], _Carried], Inner] = {}
         for command, arguments, lines, live in self._children_read():
             words = [command] if isinstance(command, str) else command
-            carried = self.carry(command, aliases=False, lines=lines, live=live) or _Carried()
-            if arguments is not None and _reads_arguments(words[0]):
+            passed = arguments if arguments is not None and _reads_arguments(words[0]) else ()
+            carried = self.carry(command, aliases=False, lines=lines, live=live, beside=passed)
+            carried = carried or _Carried()
+            if passed:
                 carried = carried._replace(arguments=arguments)
             if _SOURCES.search(" ".join(words)):
                 carried = carried._replace(files=self._files_given())
@@ -28474,6 +29209,7 @@ class _Walk:
             walk._read_interpreters()
             walk._raise_deferred()
             walk._refuse_re_evaluated()
+            walk._plant_git_greps()
             walk._hold_shifting_words()
             walk._keep_run_arrays()
         except _Unanalyzable as why:
@@ -28519,14 +29255,19 @@ class _Walk:
         aliases: bool = True,
         lines: tuple[int, int] = (0, 0),
         live: bool | None = None,
+        beside: _Arguments = (),
     ) -> _Carried | None:
         """(1.3.14) What this line gives ``command`` (:class:`_Carried`), or None when that is
         nothing it may read: a command decided alone lost the line's values (``X=LINE SH -c
         '$X'``), aliases, directory and the globs among its words. Not what only its own
         ``lines`` assign (:attr:`_Child.lines`). ``live``: :attr:`_Child.live`, for a child;
-        None for a command whose words may be values put in."""
+        None for a command whose words may be values put in. ``beside`` (1.3.15): the words
+        a shell runs the line with, which may be text it runs (``sh -c '"$@"' x eval '$X'``)."""
         words = {command} if isinstance(command, str) else set(command)
         named = {name for word in words for name in _NAME.findall(word)}
+        named.update(
+            name for word in beside if word and "$" in word for name in _NAME.findall(word)
+        )
         if live is not False:
             named -= self._left_of_a_value(set() if live else words, named)
         values = self._carried_values(command, named, lines)
@@ -28639,11 +29380,7 @@ class _Walk:
         (:class:`_Carried`), each value as one the first line's own shell is given before
         its first command. None is :attr:`sure`, so what is held for an unknown value is
         held still."""
-        for name, values in carried.values:
-            self.values[name] = list(values)
-            places = [((*_CARRIED_AT, index), value) for index, value in enumerate(values)]
-            self.value_places[name] = [*places]
-            self.assign_places[(name, _CARRIED_AT[:1])] = [(*_CARRIED_AT, 0)]
+        self._take_values(carried.values)
         self.aliases = {name: list(given) for name, given in carried.aliases}
         self.split |= carried.split
         self.globbed |= carried.globbed
@@ -28664,6 +29401,38 @@ class _Walk:
             self.value_places[name] = [((*_CARRIED_AT, k), v) for k, v in enumerate(texts)]
             self.assign_places[(name, _CARRIED_AT[:1])] = [(*_CARRIED_AT, 0)]
 
+    def _take_values(
+        self,
+        given: Iterable[tuple[str, tuple[str, ...]]],
+        scope: tuple[int, ...] = _CARRIED_AT[:1],
+    ) -> None:
+        """Give each name its values, before the first command of the line ``scope`` is."""
+        before = (*scope, _CARRIED_AT[1])
+        for name, values in given:
+            self.values[name] = list(values)
+            places = [((*before, index), value) for index, value in enumerate(values)]
+            self.value_places[name] = [*places]
+            self.assign_places[(name, scope)] = [(*before, 0)]
+
+    def computed(self, line: str, scope: tuple[int, ...]) -> str:
+        """(1.3.15) ``line`` as the reading of what it computes has it (:data:`_LINE_VALUES`),
+        with the values that gives this walk; ``line`` itself outside that reading.
+
+        Raises:
+            _Unanalyzable: a value that is not computed is read as commands.
+        """
+        values = _LINE_VALUES.get()
+        if values is None or "$" not in line:
+            if UNCOMPUTED_CODE in line:
+                raise _Unanalyzable(_COMPUTED_RUN)
+            return line
+        if UNCOMPUTED_CODE in line:
+            raise _Unanalyzable(_COMPUTED_RUN)
+        written = values.rewritten(line)
+        self.computed_values.update((name, list(given)) for name, given in written.named)
+        self._take_values(written.values, scope)
+        return written.text
+
     def _placed(self, command: Sequence[str]) -> _Segment:
         """(1.3.14) An argv given whole, placed as the first line's only command, where the
         values :meth:`_take` puts reach it."""
@@ -28672,6 +29441,51 @@ class _Walk:
         segment.at = (*segment.scope, 0)
         segment.loose = True
         return segment
+
+    def _plant(
+        self,
+        read: list[str],
+        at: tuple[int, ...] | None,
+        given: Mapping[str, list[str]],
+        split: AbstractSet[str] = frozenset(),
+    ) -> None:
+        """Keep the globs of a command that may expand to its options
+        (:func:`_planted_globs`), and those that may only under a glob option the line may
+        turn on (:meth:`_hold_shifting_words`)."""
+        planted = _planted_globs(read, self.globbed, self.dollar, given, split)
+        if planted is not None:
+            program, globs = planted
+            self.planted += [(program, glob, at, program in _PLANTED_PATHS) for glob in globs]
+            return
+        globs = [word for word in read if word in self.globbed]
+        if len(globs) > 1:  # (1.3.15) `rg -e x* -- *`, whose `x*` nullglob may drop
+            planted = _planted_globs(read, self.globbed, self.dollar, given, split, vanish=True)
+            if planted is not None and planted[0] not in _PLANTED_PATHS:
+                self.vanishing += [(planted[0], glob, at) for glob in planted[1]]
+        if given or any(
+            _PATTERN_SYNTAX.search(glob) for glob in globs
+        ):  # (1.3.15) `git grep ^x* *`
+            planted = _planted_globs(read, self.globbed, self.dollar, given, split, extended=True)
+            if planted is not None and planted[0] not in _PLANTED_PATHS:
+                self.patterns += [(planted[0], glob, at) for glob in planted[1]]
+
+    def _plant_git_greps(self) -> None:
+        """(1.3.15) :meth:`_plant` for each ``git grep`` with a ``$`` word, once the whole
+        line is walked: a value given after it reaches it in a loop. A name whose value the
+        line does not show may be an option."""
+        if not self.git_greps:
+            return
+        run_time, fed = self._run_time()
+        given, _added = self._line_values()
+        unseen = {*run_time.names, *self.arrays, *self.reset}  # `((X--))`
+        for name, value in [*fed, *((name, "-") for name in unseen)]:
+            given.setdefault(name, []).append(value)
+        given.setdefault("_", []).append("-")  # the last word of a command before
+        split = self.split
+        if run_time.every:
+            split = split | self.dollar  # a value the line does not show: none ends them
+        for read, at in self.git_greps:
+            self._plant(read, at, given, split)
 
     def _hold_shifting_words(self) -> None:
         """(1.3.4) Hold the words :func:`_shifting_words` found where the line may turn on
@@ -29411,32 +30225,34 @@ class _Walk:
             raise _Unanalyzable("its wrappers nest too deep")
         self._module_deepest = max(self._module_deepest, depth)
         plain = loose = False
-        counted = getattr(argv, "arithmetic", False)  # (1.3.14) `(( a[1] ))` runs nothing
+        facts = _facts_of(argv)
+        # (1.3.14) `(( a[1] ))` runs nothing; (1.3.15) `((ls) )` is two subshells
+        counted = getattr(argv, "arithmetic", False) and not getattr(argv, "commands", False)
         if isinstance(argv, _Segment):
             at, plain, scope, loose = argv.at, argv.plain, argv.scope, argv.loose
         if loose and at is not None and not (isinstance(argv, _Segment) and argv.body_line):
             self._put(self.plain_places, at, scope)  # (1.3.4) a here-string ends no plain command
         if plain and at is not None:
-            for name in _sure_names(argv):
+            for name in facts.sure_names:
                 earliest = self._entry(self.sure, name, {})
                 if scope not in earliest or at < earliest[scope]:
                     self._put(earliest, scope, at)
         if loose and at is not None:
-            for name in _sure_names(argv):
+            for name in facts.sure_names:
                 self._append_to(self._entry(self.assign_places, (name, scope), []), at)
         if plain and at is not None and argv[:1] == ["cd"] and len(argv) == 2:
             self._append_to(self.sure_moves, (at, argv[1]))  # (1.3.14)
         written = argv  # (1.3.14)
         launched: list[Inner] = []  # what PAGER= and the like name, then what options run
         own_lines: list[Inner] = []  # (1.2.1) what the program itself runs, of `launched`
-        self._add_to(self.assigned, _assigned_names(argv))
-        self._extend(self.assignments, _assignments(argv))
+        self._add_to(self.assigned, facts.assigned_names)
+        self._extend(self.assignments, list(facts.assignments))
         if isinstance(argv, _Segment) and argv.body_line:
             self._flag("body_line", True)
-        bodies = _keyword_bodies(argv)
-        compound = [pair for body in bodies for pair in _compound_values(body)]
+        bodies = facts.bodies
+        compound = tuple(pair for body in bodies for pair in body.compound_values)
         declared = "local" in argv
-        for name, value in _assignments(argv) + _loop_values(argv) + compound:
+        for name, value in facts.assignments + facts.loop_values + compound:
             given = self._entry(self.values, name, [])
             if value not in given:
                 self._append_to(given, value)
@@ -29448,36 +30264,30 @@ class _Walk:
                 if getattr(argv, "near", False) and (not loose or declared):
                     self._append_to(self.near_places, (at, name))
         if at is not None:  # (1.3.14)
-            self.appended |= {(at, name) for name in _appended_names(argv)}
+            self.appended |= {(at, name) for name in facts.appended_names}
             given_beside = _values_given_beside(argv, self.aliases)
             self._extend(self.keyword_places, [(at, *pair) for pair in given_beside])
         # (1.2.1) in text only 1.2.1 walks, an unread variable is unsure, never an array:
         # an array hides a `${F:-WORD}` default that main read
-        unread = _unread_variables(argv)
+        unread = facts.unread
         if beside_walk:
             self._add_to(self.reset, unread)
         else:
             self._add_to(self.arrays, unread)
-        resets = _reset_variables(argv) | _expansion_assignments(argv)
+        resets = facts.resets
         arithmetic: set[str] = set()
         for body in bodies:  # (1.3.4) `function f { CMD`, `coproc C { CMD`, `repeat 1 CMD`
-            _refuse_code_builtins(body)
-            again = _re_evaluated_names(body)
-            start = _keyword_end(body, assignments=True)
-            words = body[start:]
-            body_program = _program(words[0]) if words else ""
-            if again or _evaluated_texts(body, words, body_program):
-                self.rerun.append((tuple(dict.fromkeys(again)), id(argv), plain))
-            operands = _operand_names(words, body_program)
-            if operands:
-                self.rerun_operands.append((tuple(dict.fromkeys(operands)), id(argv), plain))
-            arithmetic |= _arithmetic_assignments(body)
-        self.rerun_code = self.rerun_code or any(_RERUN_CODE.search(word) for word in argv)
+            if body.runs_no_text and body.evaluated_again is not None:
+                self.rerun.append((body.evaluated_again, id(argv), plain))
+            if body.operand_names:
+                self.rerun_operands.append((body.operand_names, id(argv), plain))
+            arithmetic |= body.arithmetic
+        self.rerun_code = self.rerun_code or facts.reruns_code
         for name in sorted(arithmetic):  # (1.3.4) `(( HOME = 1 ))`, `(( mapfile[x] = 1 ))`
             if name.split("[", 1)[0] in _SETTER_GUARDED | _CODE_TABLES:
                 raise _SetsVariable(f"it sets {name.split('[', 1)[0]}")
         resets |= arithmetic
-        _refuse_set_otherwise(argv, unread | resets)
+        _ = facts.sets_nothing_else  # refused where it may
         if _EVERY_VARIABLE in resets:
             self._flag("reset_all", True)
             if loose and at is not None:
@@ -29486,7 +30296,7 @@ class _Walk:
         if loose and at is not None:
             for name in unread | resets:
                 self._append_to(self._entry(self.reset_places, (name, scope), []), at)
-        for name in _unset_names(argv):
+        for name in facts.unset_names:
             given = self._entry(self.values, name, [])
             if "" not in given:
                 self._append_to(given, "")
@@ -29502,13 +30312,16 @@ class _Walk:
             or unread
             or resets
             or "function" in argv
-            or _assigned_names(argv)
-            or _assignments(argv)
-            or _loop_values(argv)
-            or _unset_names(argv)
+            or facts.assigned_names
+            or facts.assignments
+            or facts.loop_values
+            or facts.unset_names
         ):
             self._module_clean = False  # (1.3.10) it recorded a variable
-        argv = _command_words(argv, launched, lenient=self.lenient_vars)
+        if self.lenient_vars or not facts.only_command:
+            argv = _command_words(argv, launched, lenient=self.lenient_vars)
+        else:
+            argv = list(argv)
         looks_up = False  # (1.3.14)
         if self.decode:
             undecoded = argv
@@ -29747,12 +30560,12 @@ class _Walk:
             # launcher's pick; None for its listing (`py -0`), which starts no Python
             python_words = _launcher_words(argv)
             read = python_words or argv
-            planted = _planted_globs(read, self.globbed)
-            if planted is not None:
-                held_program, globs = planted
-                self.planted += [
-                    (held_program, glob, at, held_program in _PLANTED_PATHS) for glob in globs
-                ]
+            if any(word in self.dollar for word in read) and any(
+                word == "grep" or word.endswith("git-grep") for word in read
+            ):
+                self.git_greps.append((read, at))  # (1.3.15) read with every value the line gives
+            else:
+                self._plant(read, at, {})
             self.planted += [
                 (program, glob, at, False)
                 for glob in _valued_globs(read, self.values, self.globbed)
@@ -30174,11 +30987,8 @@ def _dot_globbing(walk: _Walk) -> bool:
         return True
     if any(_zsh_glob_dots(argv) for argv in walk.raw):
         return True
-    return any(
-        any(option in folded for option in ("dotglob", "globdots", "globstar", "extglob"))
-        for argv in walk.raw
-        for folded in (word.lower().replace("_", "") for word in argv)
-    )
+    folded = "\n".join("\n".join(argv) for argv in walk.raw).lower().replace("_", "")
+    return any(option in folded for option in ("dotglob", "globdots", "globstar", "extglob"))
 
 
 def _dot_names(name: str) -> list[str]:

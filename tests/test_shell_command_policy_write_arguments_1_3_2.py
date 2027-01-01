@@ -630,13 +630,17 @@ class TestTheThirdRound:
         for policy in (ALLOW, NO_ASK):
             _refused(policy, command)
 
+    def test_a_command_an_array_holds_is_denied_as_written(self) -> None:
+        # held as a target the line does not decide before 1.3.15, which reads the array
+        _refused(ALLOW, 'X=(cp a); "${X[@]}" .git/hooks/pre-commit')
+        assert NO_ASK.decide('X=(cp a); "${X[@]}" .git/hooks/pre-commit').verdict == "deny"
+
     @pytest.mark.parametrize(
         "command",
         [
             "PWD=of=.git/hooks/pre-commit; dd if=evil ~+",  # ~+ is $PWD
             "OLDPWD=of=.git/config; dd if=evil ~-",
             "TAPE=.git/hooks/pre-commit tar -c x",  # tar's archive when -f is not given
-            'X=(cp a); "${X[@]}" .git/hooks/pre-commit',  # an array's values are not read
         ],
     )
     def test_what_the_line_does_not_decide_is_held(self, command: str) -> None:

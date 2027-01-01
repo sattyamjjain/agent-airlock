@@ -38,7 +38,9 @@ Install commands and package specs are [package install checks](package-install-
 - What a gate cannot follow, it asks about or denies. It never guesses an allow.
 - Over-refusal on ordinary coding-agent work is a bug too: grepping Markdown for a backtick
   must not be refused as substitution.
-- A shared list has one home: metadata addresses in `safe_types._CANONICAL_METADATA_IPS`,
+- A shared list has one home: metadata addresses in `safe_types._CANONICAL_METADATA_IPS`
+  (task and pod credential addresses count; each names the page it was read from; Azure's
+  168.63.129.16 is left out on purpose, a public address with other uses),
   metadata host names in `safe_types._METADATA_HOSTNAMES`, injected-directive and
   dangerous-shell text in `_risky_text.py`, http(s) host reading in `_url_host.http_host`.
 
@@ -153,6 +155,15 @@ anywhere in the line; every innermost command must match an allow rule, or `defa
   it and through a climb to a system directory. Never let that reading satisfy an allow
   rule or apply `default`: on Linux `Rscript` and `rscript` are different programs
   ([why](../decisions/2026-12-26-every-program-a-word-may-name.md)).
+- Since 1.3.15 a program word may be computed from a value the line gives (`${X#q}`,
+  `${X/a/b}`, `${!R}`, `${Q:-$Y}`, zsh's `$X:t`). One rule, in one place (`_shell_values.py`):
+  it is worked out exactly for every covered shell and judged, or refused where the word names
+  a program. "Cannot compute" is a value of its own that goes wherever the result would have
+  gone; never return None, an empty list or 0 for it, and never add a form in
+  `shell_command_policy.py`. What the line does not give is left as written. The same form as
+  an argument (`cp "$f" "${f%.txt}.bak"`) must stay allowed. The word after `+` counts when the
+  environment may hold the name, so `${SUDO:+sudo} ls` meets a `sudo` rule, as `${SUDO:-sudo}
+  ls` does.
 - The 1.3.14 readings must not cost ordinary lines, as the maintainer's reviews found: a
   heredoc's body is text unless something on the line may run it; `X=${X:-w}` and
   `X=${X%/}` join nothing to a value, and flags added to one (`C="$C -v"`) are read with all

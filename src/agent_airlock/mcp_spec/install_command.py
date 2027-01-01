@@ -36,6 +36,7 @@ Not read: an install with no package words (``npm install``, ``npm ci``, ``pnpm 
 
 from __future__ import annotations
 
+import functools
 import posixpath
 import re
 from collections.abc import Callable
@@ -232,6 +233,7 @@ _LAUNCHER_PICK = re.compile(r"-(?:V:|[1-9])[^$`*?\[{]*", re.DOTALL)
 _LAUNCHER_LISTS = frozenset({"-0", "-0p", "--list", "--list-paths"})
 
 
+@functools.lru_cache(maxsize=256)
 def _python_name(word: str) -> str | None:
     """(1.3.10) The Python a program word runs, its name read as :func:`_program_name` reads
     an installer's (case folded, ``\\`` a separator, trailing dots and a ``PATHEXT`` suffix

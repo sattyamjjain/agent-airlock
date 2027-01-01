@@ -11,6 +11,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [1.3.15] - 2027-01-01
+
+A patch release for `ShellCommandPolicy` and the cloud metadata list. The policy works out a
+program's name where the line computes it, and holds a glob that may expand to an option of rg,
+fd, ag or git. Some lines that 1.3.14 allowed are refused: read "Changed" before you upgrade.
+
+### Security
+
+- `ShellCommandPolicy` holds a glob before `--` for rg too, since a file named like one of its options could make it run a program. fd (`fdfind`) and ag are held for the same reason, and so are `git grep` before its pattern (`git grep *`, `git grep -e foo *`), `git difftool` (`--extcmd`) and the git commands that take `--output=FILE` (`git diff *`, `git log *`, `git show *`), where such a file could make git write another. Put `--` before the glob: `rg foo -- *`.
+- The shipped shell preset refuses `rg --hostname-bin`, which runs a program for the host name, as it refuses `rg --pre`.
+- The cloud metadata list also holds the ECS task credentials address, the EKS Pod Identity Agent's two addresses and the metadata addresses of Google Cloud (IPv6), Akamai, Scaleway, Oracle and OpenStack, so an allowlisted host name that resolves to one of them is refused.
+- A program named by a value the line computes (`${X#q}`, `${X/a/b}`, `${X:1}`, `${!X}`, `${1#q}`, zsh's `$X:t`) is worked out as bash, zsh and dash each read it and judged by the policy's rules. One the policy does not work out is refused where it names a program.
+- `env` and `sudo` read a variable of any name (`env a.b=1 sh -c '...'`), so the command after it is judged. A function handed to bash through its environment (`env 'BASH_FUNC_ls%%=...'`) is refused.
+
+### Changed
+
+- A line that computes a value and never closes a `${` is refused, and so is one that computes a value inside blocks nested more than 1,000 deep.
+- A program word that reads a variable `printf -v` sets is refused where the format holds more than letters, digits, `_.:-` and whole numbers (`printf -v X '%s' ls; $X`).
+- A host name whose answer the egress guard cannot read as an address is refused.
+- `EndpointPolicy(allow_private_ips=True, allowed_endpoints=["169.254.170.2"])` needs `allow_metadata_urls=True`, since that address counts as metadata now. `SafeURL`'s rebinding check with private addresses allowed refuses a name that does not resolve.
+- An allowlisted name may resolve to a metadata address that is itself in `allow_internal_hosts`.
+- A refusal for one of the new metadata addresses carries the metadata reason (`deny_metadata`, `metadata_url`) where it had the private-address one.
+
 ## [1.3.14] - 2026-12-27
 
 A patch release. Approvals, grants and effect records bind to the value of more kinds of argument,
