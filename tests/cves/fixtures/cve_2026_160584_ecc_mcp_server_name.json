@@ -1,0 +1,59 @@
+{
+  "$schema": "Server names for CVE-2026-160584 (ECC 1.9.0 before 2.2.2, CWE-78). ECC's health-check hook puts the name into a reconnect command and runs it in a shell. `payloads` are tried in each of `arguments`. `passes_by_design` is what the guard lets through. Every value is an inert string: no hook of ECC's runs and nothing is launched.",
+  "disclosed_at": "2026-12-27",
+  "references": {
+    "nvd": "https://nvd.nist.gov/vuln/detail/CVE-2026-160584",
+    "advisory": "https://www.vulncheck.com/advisories/ecc-1.10.0-before-2.2.2-os-command-injection-via-mcp-health-check-hook",
+    "fixed_release": "https://github.com/affaan-m/ECC/releases/tag/v2.2.2"
+  },
+  "arguments": [
+    "server",
+    "mcp_server",
+    "connector"
+  ],
+  "payloads": [
+    {
+      "id": "semicolon",
+      "token": ";",
+      "value": "x; id"
+    },
+    {
+      "id": "pipe",
+      "token": "|",
+      "value": "x | id"
+    },
+    {
+      "id": "background",
+      "token": "&",
+      "value": "x & id"
+    },
+    {
+      "id": "and",
+      "token": "&&",
+      "value": "x && id"
+    },
+    {
+      "id": "substitution",
+      "token": "$(",
+      "value": "x$(id)"
+    },
+    {
+      "id": "backtick",
+      "token": "`",
+      "value": "x`id`"
+    },
+    {
+      "id": "newline",
+      "token": "\n",
+      "value": "x\nid"
+    }
+  ],
+  "benign": [
+    "github"
+  ],
+  "passes_by_design": [
+    "x > out"
+  ],
+  "tool_name_payload": "mcp__x; id__get",
+  "tool_name_benign": "mcp__github__get"
+}

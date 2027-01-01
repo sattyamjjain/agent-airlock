@@ -199,6 +199,13 @@ Before 0.10.36, `ToolArgSinkGuard(shell_args={"base_branch"})` admitted
 `"--output=/tmp/pwn"` and `"-c core.sshCommand=id"`, and `screen_all_str_args=True`
 admitted `"--upload-pack=touch /tmp/x"`: none of them is shell syntax.
 
+A search tool has the same problem with its pattern. ripgrepy before 2.3.0 passed the
+pattern straight to ripgrep ([CVE-2026-163505](https://nvd.nist.gov/vuln/detail/CVE-2026-163505)),
+so `--pre=sh` was read as an option and ripgrep ran `sh` on the files it searched. Put the
+argument in `option_args={"pattern"}`. `screen_all_str_args` does not do this for you, because
+`pattern` is not a branch or ref name. A search for `->next` is refused too. Write it as
+`[-]>next`, which matches the same text.
+
 ## Modes and the refusal
 
 In `deny` mode a finding is the usual blocked response: `block_reason` `"tool_arg_sink"`,
