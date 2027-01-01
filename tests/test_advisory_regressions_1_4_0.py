@@ -195,6 +195,19 @@ REGRESSIONS: dict[str, tuple[str, ...]] = {
         "test_shell_readings_1_3_14.py::TestMakeReadsTheInputAVariableHolds::test_the_line_is_refused",
         "test_shell_readings_1_3_14.py::TestTextAnArrayHoldsIsRead::test_the_text_is_read",
     ),
+    "GHSA-2qg7-fg2g-94wq": (
+        "test_shell_planted_options_1_3_15.py::TestAGlobASearchProgramMayReadAsAnOption::test_rg_is_held_through_the_preset",
+        "test_shell_planted_options_1_3_15.py::TestAGlobGitMayReadAsItsOutput::test_the_preset_asks",
+        "test_shell_planted_options_1_3_15.py::TestThePresetRefusesTheHostnameProgram::test_rg_does_not_run_a_program",
+    ),
+    "GHSA-fv4r-q9g7-6mqm": (
+        "test_metadata_addresses_1_3_15.py::TestAListedNameThatResolvesToOne::test_the_guard_refuses_it",
+        "test_metadata_addresses_1_3_15.py::TestAListedNameThatResolvesToOne::test_an_endpoint_policy_that_allows_private_answers_refuses_it",
+    ),
+    "GHSA-4fgx-7xp4-m7p9": (
+        "test_shell_values_1_3_15.py::TestOperatorsOnAValueTheLineGives::test_the_value_is_computed",
+        "test_shell_values_1_3_15.py::TestPositionalParameters::test_they_are_followed",
+    ),
 }
 
 

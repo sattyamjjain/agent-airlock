@@ -5867,7 +5867,8 @@ def shell_command_defaults(
     - allow ``git status``, ``git log``, ``git diff``, ``rg``, ``ls`` and ``cat``;
     - ask before ``git push``, ``git commit``, ``sudo`` and ``doas``;
     - deny a recursive ``rm``, a force push (``--force``, ``-f``, ``+refspec``),
-      ``find -delete`` and ``rg --pre`` (which runs a command on every file). A shell or
+      ``find -delete``, ``rg --pre`` (which runs a command on every file) and, since
+      v1.3.15, ``rg --hostname-bin`` (which runs one for the host name). A shell or
       interpreter reading its program from a pipe is refused whatever the rules say;
     - deny a redirection that writes to a device or system path (``cat /dev/zero >
       /dev/sda``, ``ls > /etc/cron.d/x``), the policy's ``redirect_deny`` default (v0.10.35).
@@ -5940,6 +5941,7 @@ def shell_command_defaults(
             "git push +*",
             "find -delete",
             "rg --pre*",
+            "rg --hostname-bin*",
         ),
         default=default,
         command_args=tuple(_names_of(command_args, "command_args")),

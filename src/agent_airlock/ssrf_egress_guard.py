@@ -110,7 +110,12 @@ from .network import (
     authority_has_differential,
     is_blocked_ipv6_range,
 )
-from .safe_types import _CANONICAL_METADATA_IPS, _METADATA_HOSTNAMES
+from .safe_types import (
+    _CANONICAL_METADATA_IPS,
+    _METADATA_HOSTNAMES,
+    _answer_address,
+    _ip_candidates,
+)
 
 logger = structlog.get_logger("agent-airlock.ssrf_egress_guard")
 
@@ -310,14 +315,16 @@ def _decode_literal_ip(host: str) -> tuple[_IPv4 | _IPv6, str] | None:
 
 
 #: Cloud metadata addresses as parsed objects, so a resolved address is compared
-#: canonically (``fd00:ec2:0:0:0:0:0:254`` == ``fd00:ec2::254``): AWS, GCP and Azure
-#: IMDS, Alibaba Cloud's ``100.100.100.200`` and AWS's IPv6 ``fd00:ec2::254``.
+#: canonically (``fd00:ec2:0:0:0:0:0:254`` == ``fd00:ec2::254``). The list and its sources
+#: are in ``safe_types``.
 _METADATA_IP_OBJS = _CANONICAL_METADATA_IPS
 
 
 def _is_metadata_ip(ip: _IPv4 | _IPv6) -> bool:
-    """True iff ``ip`` is a cloud metadata (IMDS) address, compared canonically."""
-    return ip in _METADATA_IP_OBJS
+    """True iff ``ip`` is a cloud metadata (IMDS) address, compared canonically: the address
+    itself or, since 1.3.15, one it carries (IPv4-mapped, 6to4, Teredo, NAT64, SIIT) or
+    names with a zone, as ``EndpointPolicy`` reads an answer."""
+    return bool(_METADATA_IP_OBJS & _ip_candidates(frozenset({str(ip)})))
 
 
 def _blocked_reason(ip: _IPv4 | _IPv6) -> tuple[SSRFEgressVerdict, str] | None:
@@ -601,19 +608,27 @@ class SSRFEgressGuard:
             # over-long label (``a..b.example``): no resolver can answer for such a host,
             # so it takes the unresolvable branch instead of escaping as an exception.
             return self._unresolvable(host, f"error {exc}")
+        if addrs is None or isinstance(addrs, str | bytes):  # a string is not a list of them
+            return self._unreadable_answer(host)
         checked: list[str] = []
         for addr in addrs:
+            if not isinstance(addr, str):
+                return self._unreadable_answer(host)
+            if not addr.strip():
+                continue  # a blank line of a resolver's output names nothing
             # A resolved address is canonical, but a rebind could hand back an
             # alternate encoding too — decode defensively.
             decoded = _decode_literal_ip(addr)
             if decoded is None:
-                continue
+                return self._unreadable_answer(host)
             ip, _enc = decoded
             if str(ip) not in self._allow_hosts:
                 blocked = _blocked_reason(ip)
                 if blocked is not None:
                     verdict, reason = blocked
                     return self._deny(host, ip, "dns", verdict, reason)
+            if _answer_address(addr) is None:
+                return self._unreadable_answer(host)
             checked.append(str(ip))
         if not checked:
             # An empty answer, or none an address: nothing was checked, so an allow would
@@ -630,13 +645,32 @@ class SSRFEgressGuard:
         """``DENY_UNRESOLVABLE``, or an allow that checked nothing when the operator opted out."""
         if not self._deny_on_resolution_failure:
             return SSRFEgressDecision(allowed=True, verdict=SSRFEgressVerdict.ALLOW, host=host)
+        return self._deny_unresolvable(host, why)
+
+    def _lists(self, addr: str, ip: _IPv4 | _IPv6) -> bool:
+        """Whether the allowlist names the address of a readable answer, its zone left out."""
+        return str(ip) in self._allow_hosts or _answer_address(addr) in self._allow_hosts
+
+    def _unreadable_answer(self, host: str) -> SSRFEgressDecision:
+        """The refusal for an answer that is not a canonical address (1.3.15: ``010.0.0.1``,
+        trailing text, an IPv4 zone): the host resolved, and nothing here can say to what, so
+        ``deny_on_resolution_failure`` does not apply. Until then the answer was skipped."""
+        return self._deny_unresolvable(
+            host,
+            "it resolved to an answer that is not an address",
+            rule="host resolved to an answer this guard cannot read",
+        )
+
+    def _deny_unresolvable(
+        self, host: str, why: str, *, rule: str = "host did not resolve"
+    ) -> SSRFEgressDecision:
         return SSRFEgressDecision(
             allowed=False,
             verdict=SSRFEgressVerdict.DENY_UNRESOLVABLE,
             host=host,
             encoding="dns",
             explain=[
-                "rule=unresolvable: host did not resolve; failing closed",
+                f"rule=unresolvable: {rule}; failing closed",
                 f"resolved_ip=<none> (host {host!r}, {why})",
                 "encoding=dns",
             ],
@@ -903,9 +937,10 @@ class SSRFEgressGuard:
     def _allowlisted_name(self, host: str) -> SSRFEgressDecision:
         """The decision for a host *name* on the allowlist (the written host is trusted).
 
-        Refused (``DENY_METADATA``) when any resolved address is the cloud metadata
-        address (IPv4 IMDS or the IPv6 ``fd00:ec2::254``): the escape hatch is for private
-        ranges. Otherwise ``ALLOW_HOST_ALLOWLISTED`` with the resolved addresses in
+        Refused (``DENY_METADATA``) when any resolved address is a cloud metadata address
+        (instance metadata, or task and pod credentials): the escape hatch is for private
+        ranges, unless that address is on the allowlist too. An answer that is not a
+        canonical address is refused (1.3.15). Otherwise ``ALLOW_HOST_ALLOWLISTED`` with the resolved addresses in
         ``checked_ips``. A resolution failure keeps the allow, with an explain line and no
         ``checked_ips``, since the hatch named this host explicitly.
         """
@@ -922,14 +957,20 @@ class SSRFEgressGuard:
                     "encoding=dns",
                 ],
             )
+        if addrs is None or isinstance(addrs, str | bytes):  # a string is not a list of them
+            return self._unreadable_answer(host)
         checked: list[str] = []
         for addr in addrs:
+            if not isinstance(addr, str):
+                return self._unreadable_answer(host)
+            if not addr.strip():
+                continue  # a blank line of a resolver's output names nothing
             decoded = _decode_literal_ip(addr)
-            if decoded is None:
-                continue
+            if decoded is None or _answer_address(addr) is None:
+                return self._unreadable_answer(host)
             ip, _enc = decoded
             checked.append(str(ip))
-            if _is_metadata_ip(ip):
+            if not self._lists(addr, ip) and _is_metadata_ip(ip):
                 logger.warning(
                     "ssrf_egress_allowlisted_host_rebind_metadata",
                     host=_logged(host),
@@ -944,7 +985,7 @@ class SSRFEgressGuard:
                     encoding="dns",
                     explain=[
                         f"rule=deny_metadata: host {host!r} is allowlisted but resolved to "
-                        "the cloud metadata (IMDS) address — the allowlist is for private "
+                        "a cloud metadata (IMDS) address — the allowlist is for private "
                         "ranges, not a rebind to metadata",
                         f"resolved_ip={ip} (from allowlisted host {host!r})",
                         "encoding=dns",

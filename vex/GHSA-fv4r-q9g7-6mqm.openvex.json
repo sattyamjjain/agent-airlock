@@ -1,0 +1,28 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://raw.githubusercontent.com/sattyamjjain/agent-airlock/main/vex/GHSA-fv4r-q9g7-6mqm.openvex.json",
+  "author": "agent-airlock maintainers (https://github.com/sattyamjjain/agent-airlock/blob/main/MAINTAINERS.md)",
+  "role": "Project maintainer",
+  "timestamp": "2027-01-01T12:18:07Z",
+  "version": 1,
+  "tooling": "scripts/gen_vex.py, from the fixed-advisory table in SECURITY.md",
+  "statements": [
+    {
+      "vulnerability": {
+        "@id": "https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-fv4r-q9g7-6mqm",
+        "name": "GHSA-fv4r-q9g7-6mqm",
+        "description": "SSRFEgressGuard (v0.8.29 to v1.3.14) left the ECS task credentials address, the EKS Pod Identity Agent's addresses and the metadata addresses of Google Cloud over IPv6, Akamai, Scaleway, Oracle and OpenStack out of its metadata list, so a name in allow_internal_hosts whose DNS answer someone else controls could resolve to one. EndpointPolicy(allow_private_ips=True) and SafeURLValidator(block_private_ips=False) read the same list."
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/agent-airlock@1.3.15",
+          "identifiers": {
+            "purl": "pkg:pypi/agent-airlock@1.3.15"
+          }
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "SECURITY.md lists GHSA-fv4r-q9g7-6mqm (severity medium) as fixed in v1.3.15. Upgrade to the newest release on a supported minor line (SECURITY.md, Supported Versions)."
+    }
+  ]
+}
