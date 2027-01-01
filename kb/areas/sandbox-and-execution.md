@@ -77,8 +77,10 @@ order itself is on [call path](call-path.md).
   and `cloudpickle` too, since the container has no network.
 - The job requires an exact number of docker-marked tests to pass, and none to skip; a skip
   is not a pass. Adding or removing a docker-marked test means changing that count in
-  `ci.yml` in the same PR (`tests/CLAUDE.md`), and the count in the `Dockerfile` header with
-  it (five today).
+  `ci.yml` in the same PR (`tests/CLAUDE.md`). Five of the seven drive `DockerBackend`, and
+  the `Dockerfile` header states that five; the other two compare the shell policy with real
+  shells, in the image built from `tests/shell_reference/`
+  ([argument value gates](argument-value-gates.md)).
 - The handle ledger does not travel into the sandbox: validation happens in the parent, so
   nothing inside the sandbox can consult it (`SECURITY.md`).
 
