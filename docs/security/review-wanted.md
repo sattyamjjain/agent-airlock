@@ -20,6 +20,14 @@ which ClusterFuzzLite runs on pull requests and weekly
 ([code scanning](code-scanning.md)). They state what each reader must never do; a run of
 them with `HYPOTHESIS_PROFILE=deep` is a good place to start.
 
+The shell command policy is also compared with the shells themselves.
+[`tests/test_shell_policy_real_shells.py`](https://github.com/sattyamjjain/agent-airlock/blob/main/tests/test_shell_policy_real_shells.py)
+generates lines that reach a denied program or file in many spellings, then runs each line the
+policy allows in bash, zsh and dash under `strace`, inside a container with no network. CI runs
+4,000 generated lines from a fixed seed; `AIRLOCK_SHELL_REFERENCE_SEED` and
+`AIRLOCK_SHELL_REFERENCE_LINES` try others. It covers the spellings its generator writes, not
+every line a shell accepts.
+
 ## What a useful finding looks like
 
 - **An admitted input the reference reads differently.** A URL the guard admits that

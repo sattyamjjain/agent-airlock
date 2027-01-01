@@ -183,10 +183,10 @@ class TestTheDockerGateReadsTheSummaryLine:
     @pytest.mark.skipif(shutil.which("grep") is None, reason="needs a grep binary")
     @pytest.mark.parametrize(
         ("passed", "skipped", "gate_passes"),
-        [(5, 0, True), (15, 0, False), (5, 1, False)],
-        ids=["five-passed", "fifteen-passed", "five-passed-one-skipped"],
+        [(7, 0, True), (17, 0, False), (7, 1, False)],
+        ids=["seven-passed", "seventeen-passed", "seven-passed-one-skipped"],
     )
-    def test_only_exactly_five_passed_and_nothing_skipped_passes(
+    def test_only_exactly_seven_passed_and_nothing_skipped_passes(
         self, tmp_path: Path, passed: int, skipped: int, gate_passes: bool
     ) -> None:
         log = _real_pytest_summary(tmp_path, passed=passed, skipped=skipped)

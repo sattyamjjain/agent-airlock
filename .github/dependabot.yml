@@ -64,7 +64,7 @@ updates:
   # Base images pinned by digest: the sandbox test image, the serve image, the gateway
   # benchmark's echo server and the ClusterFuzzLite build image.
   - package-ecosystem: docker
-    directories: ["/", "/deploy/serve", "/benchmarks/vs_gateway/gateway_harness", "/.clusterfuzzlite"]
+    directories: ["/", "/deploy/serve", "/benchmarks/vs_gateway/gateway_harness", "/.clusterfuzzlite", "/tests/shell_reference"]
     schedule:
       interval: weekly
       day: monday

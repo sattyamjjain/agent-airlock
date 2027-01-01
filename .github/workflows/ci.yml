@@ -592,13 +592,17 @@ jobs:
       - name: Build the sandbox image
         run: docker build -t agent-airlock-sandbox:local .
 
+      - name: Build the image that holds the reference shells
+        run: docker build -t airlock-shell-reference:local tests/shell_reference
+
       # A skip is not a pass. `_skip_unless_docker` skips when the daemon or
       # the image is missing, which would let this job go green having executed
       # nothing — the same "zeros reading as results" failure the benchmark
-      # harness was fixed for. Assert all five actually ran.
+      # harness was fixed for. Assert all seven actually ran.
       - name: Run the docker-marked tests
         env:
           AIRLOCK_DOCKER_TEST_IMAGE: agent-airlock-sandbox:local
+          AIRLOCK_SHELL_REFERENCE_IMAGE: airlock-shell-reference:local
         run: |
           set -o pipefail
           # Collect only the files that hold docker-marked tests. Collecting all of tests/
@@ -609,12 +613,12 @@ jobs:
           [ -n "$docker_files" ] || { echo "::error::no docker-marked test files found"; exit 1; }
           pytest -m docker -v --no-cov $docker_files | tee docker-tests.log
           # Match pytest's final summary line, not any "5 passed" substring: until 0.10.24
-          # "15 passed" and "5 passed, 1 skipped" both satisfied an unanchored grep. Exactly
-          # five passed, and nothing failed, skipped or errored; the deselected count and
+          # "15 passed" and "5 passed, 1 skipped" both satisfied an unanchored grep for 5. Exactly
+          # seven passed, and nothing failed, skipped or errored; the deselected count and
           # warnings are the only extras allowed. ANSI colour codes are stripped first.
           sed -E 's/\x1b\[[0-9;]*m//g' docker-tests.log > docker-tests.plain.log
-          grep -qE '^=+ 5 passed(, [0-9]+ deselected)?(, [0-9]+ warnings?)? in ' docker-tests.plain.log || {
-            echo "::error::expected exactly 5 docker-marked tests to pass and none to skip; see the summary line"
+          grep -qE '^=+ 7 passed(, [0-9]+ deselected)?(, [0-9]+ warnings?)? in ' docker-tests.plain.log || {
+            echo "::error::expected exactly 7 docker-marked tests to pass and none to skip; see the summary line"
             exit 1
           }
 

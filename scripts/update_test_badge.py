@@ -35,8 +35,8 @@ BADGE_TEMPLATE = """{start}
 **Test suite:** {total:,} tests · **Coverage:** {coverage} · **v{version}**<br>
 <sub>Coverage runs {run:,} of {total:,}; the {excluded} excluded are \
 {benchmarks} benchmark tests (not correctness tests), {docker} docker-marked \
-(need a daemon — they run in CI's `docker-sandbox` job, against the image built \
-from the Dockerfile at the repo root) and {live} live API contract tests (need an \
+(need a daemon — they run in CI's `docker-sandbox` job, against the images \
+that job builds) and {live} live API contract tests (need an \
 Anthropic API key and spend API credit; `make test-live`).</sub>
 {end}"""
 

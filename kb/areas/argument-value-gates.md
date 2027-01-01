@@ -57,6 +57,9 @@ It splits a command with its own POSIX scanner, never a shell, follows wrappers 
 commands they launch, and decides with allow, ask and deny rules. Deny and ask rules match
 anywhere in the line; every innermost command must match an allow rule, or `default` decides.
 
+- `tests/test_shell_policy_real_shells.py` runs every generated line the policy allows in
+  bash, zsh and dash, in a container. A disagreement it finds is a vulnerability: keep the
+  line out of public text, CI logs included, until the fix is on PyPI.
 - Substitution is refused only where a shell performs it; single-quoted text is text
   ([why](../decisions/2026-11-12-shell-substitution-read-as-a-shell-does.md)). Argv lists
   for programs that run their arguments as shell get the same check

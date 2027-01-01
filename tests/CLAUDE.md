@@ -28,7 +28,9 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
   it and each test also skips without `AIRLOCK_LIVE=1` and `ANTHROPIC_API_KEY`: no workflow
   runs it, `make test-live` does (recipe in `tests/live/README.md`).
 - **Docker-marked tests** are opt-in (`-m 'not docker'` in default `addopts`; run them with
-  `pytest -m docker`). CI's `docker-sandbox` job builds the repo `Dockerfile`, runs
+  `pytest -m docker`). CI's `docker-sandbox` job builds the repo `Dockerfile` and
+  `tests/shell_reference/Dockerfile` (the shells `test_shell_policy_real_shells.py` compares
+  `ShellCommandPolicy` with), runs
   `pytest -m docker` over only the files that hold docker-marked tests (collecting all of
   `tests/` adds collection-time skips of modules whose extras the job lacks), and matches
   the log's pytest summary line, anchored, for an exact passed-count: adding or removing a
