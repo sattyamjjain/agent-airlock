@@ -69,9 +69,11 @@ catalog and the tests stay in lockstep.
 | [CVE-2026-130008](#cve-2026-130008) | sqlite-mcp's read-only mode is bypassed by a second statement | 8.2 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:H/A:N, CWE-89, CWE-863 | Partial |
 | [CVE-2026-134293](#cve-2026-134293) | SurrealDB's MCP server lets an escaped backtick close a quoted identifier | 8.2 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:L/A:N, CWE-89 | Partial |
 | [CVE-2026-137198](#cve-2026-137198) | cross-spawn splits a Windows argument at backslashes before a quote | 8.3 (HIGH) — CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:N/VI:H/VA:L/SC:N/SI:N/SA:N, CWE-88 | Strong |
+| [CVE-2026-147689](#cve-2026-147689) | ARTEX: a forged request registers a stdio MCP server, which starts at once | 7.5 (HIGH) — CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-352 | Partial |
 | [CVE-2026-160584](#cve-2026-160584) | ECC: an MCP server's name is put into a reconnect command and run in a shell | 7.5 (HIGH) — CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-78 | Partial |
 | [CVE-2026-161875](#cve-2026-161875) | Skyphone: ``launch_app`` formats the app name into an adb shell command | 7.5 (HIGH) — CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-78 | Partial |
 | [CVE-2026-162826](#cve-2026-162826) | BaaRai ARTEX: a browser tool's ``filename`` is written without a check | 9.3 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:H/A:N, CWE-73 | Partial |
+| [CVE-2026-163493](#cve-2026-163493) | mcp-server-starrocks: ``query_and_plotly_chart`` evaluates ``plotly_expr`` | 7.5 (HIGH) — CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-95 | Partial |
 | [CVE-2026-163505](#cve-2026-163505) | ripgrepy: a search pattern that starts with a dash is read as an option | 7.0 (HIGH) — CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-88 | Partial |
 | [CVE-2026-19591](#cve-2026-19591) | Codex command-safety parser disagreed with PowerShell about `--%` | 8.8 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-150 | Strong |
 | [CVE-2026-19753](#cve-2026-19753) | mcp-rdf-explorer explore_url takes an attacker-supplied URL into SSRF | 7.3 (HIGH) — CWE-918 | Strong |
@@ -1473,6 +1475,41 @@ evaluating a non-batch command it runs itself keeps admitting the argument.
 
 <a id="cve-2026-137198"></a>
 
+### CVE-2026-147689
+
+**ARTEX: a forged request registers a stdio MCP server, which starts at once**
+
+- **CVSS:** 7.5 (HIGH) — CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-352
+- **Airlock fit:** partial
+- **NVD:** [https://nvd.nist.gov/vuln/detail/CVE-2026-147689](https://nvd.nist.gov/vuln/detail/CVE-2026-147689)
+- **Advisory:** [https://github.com/BaaRai/ARTEX/security/advisories/GHSA-722v-v7rm-x93c](https://github.com/BaaRai/ARTEX/security/advisories/GHSA-722v-v7rm-x93c)
+- **Regression test:** [`tests/cves/test_cve_2026_147689_artex_mcp_registration.py`](https://github.com/sattyamjjain/agent-airlock/blob/main/tests/cves/test_cve_2026_147689_artex_mcp_registration.py)
+
+**Vulnerability**
+
+"BaaRai ARTEX before 0.7.0 contains a cross-site request forgery vulnerability that allows
+same-site attackers to perform state-changing actions by abusing the artex_token cookie
+without Origin checks. Attackers can lure a logged-in operator into a text/plain POST to
+/api/mcp that registers a stdio MCP server, whose command runs immediately as the ARTEX
+server process." Fixed in 0.7.0, which refuses a cookie-authenticated change from another
+origin.
+
+**Airlock mitigation**
+
+**Out of scope:** the forged request. Airlock sits in no HTTP handler and cannot see which
+origin sent a registration.
+
+**In scope:** what the request hands over, a stdio spawn config that ``pgSaveMCP`` starts as
+soon as it is saved. That is the shape of CVE-2026-79748 and CVE-2026-90898, and where the
+defect and its primitive split, ``docs/cve-triage.md`` lets the primitive decide.
+``McpSubprocessArgInjectionGuard`` refuses the advisory's body when the host checks the
+config before it spawns. No new guard, and the preset does not claim this CVE.
+
+**Not covered.** An allowlisted launcher starts whatever package the forged request names.
+Triage: #860.
+
+<a id="cve-2026-147689"></a>
+
 ### CVE-2026-160584
 
 **ECC: an MCP server's name is put into a reconnect command and run in a shell**
@@ -1587,6 +1624,39 @@ is handed the absolute path that was checked. **Out of scope:** what the page sa
 agent, and the browser loading a module from a home the tools can write to.
 
 <a id="cve-2026-162826"></a>
+
+### CVE-2026-163493
+
+**mcp-server-starrocks: ``query_and_plotly_chart`` evaluates ``plotly_expr``**
+
+- **CVSS:** 7.5 (HIGH) — CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-95
+- **Airlock fit:** partial
+- **NVD:** [https://nvd.nist.gov/vuln/detail/CVE-2026-163493](https://nvd.nist.gov/vuln/detail/CVE-2026-163493)
+- **Advisory:** [https://github.com/StarRocks/mcp-server-starrocks/issues/63](https://github.com/StarRocks/mcp-server-starrocks/issues/63)
+- **Regression test:** [`tests/cves/test_cve_2026_163493_starrocks_plotly_expr.py`](https://github.com/sattyamjjain/agent-airlock/blob/main/tests/cves/test_cve_2026_163493_starrocks_plotly_expr.py)
+
+**Vulnerability**
+
+"StarRocks mcp-server-starrocks before 0.5.0 contains an eval injection vulnerability in the
+query_and_plotly_chart tool that allows attackers to execute code by supplying a crafted
+plotly_expr argument. Attackers can bypass validate_plotly_expr() by passing pandas
+DataFrame.eval by reference in trendline_options, including via prompt injection, to execute
+OS commands as the MCP server user." 0.5.0 removes the tool.
+
+**Airlock mitigation**
+
+**In scope:** the code is the tool's own argument, the "Code injection into an interpreter
+sink" shape of ``docs/cve-triage.md``. ``plotly_expr`` is documented as one Plotly Express
+call, and its documented example passes only plain values. A tool that declares that shape
+refuses every expression that names an object, called or not, at strict validation. No new
+guard, no preset.
+
+**Not covered.** A tool that declares ``plotly_expr: str`` runs the expression, and the
+declared shape also refuses honest charts that pass a list or a dict. **Out of scope:**
+evaluating model-written text at all, which upstream fixed by removing the tool.
+Triage: #861.
+
+<a id="cve-2026-163493"></a>
 
 ### CVE-2026-163505
 
