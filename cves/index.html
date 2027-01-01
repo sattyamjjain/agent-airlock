@@ -4894,10 +4894,43 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#cve-2026-160584" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CVE-2026-160584
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cve-2026-161875" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CVE-2026-161875
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#cve-2026-162826" class="md-nav__link">
     <span class="md-ellipsis">
       
         CVE-2026-162826
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cve-2026-163505" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CVE-2026-163505
       
     </span>
   </a>
@@ -8985,10 +9018,43 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#cve-2026-160584" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CVE-2026-160584
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cve-2026-161875" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CVE-2026-161875
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#cve-2026-162826" class="md-nav__link">
     <span class="md-ellipsis">
       
         CVE-2026-162826
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cve-2026-163505" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CVE-2026-163505
       
     </span>
   </a>
@@ -9737,9 +9803,27 @@ catalog and the tests stay in lockstep.</p>
 <td>Strong</td>
 </tr>
 <tr>
+<td><a href="#cve-2026-160584">CVE-2026-160584</a></td>
+<td>ECC: an MCP server's name is put into a reconnect command and run in a shell</td>
+<td>7.5 (HIGH) — CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-78</td>
+<td>Partial</td>
+</tr>
+<tr>
+<td><a href="#cve-2026-161875">CVE-2026-161875</a></td>
+<td>Skyphone: <code>launch_app</code> formats the app name into an adb shell command</td>
+<td>7.5 (HIGH) — CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-78</td>
+<td>Partial</td>
+</tr>
+<tr>
 <td><a href="#cve-2026-162826">CVE-2026-162826</a></td>
 <td>BaaRai ARTEX: a browser tool's <code>filename</code> is written without a check</td>
 <td>9.3 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:H/A:N, CWE-73</td>
+<td>Partial</td>
+</tr>
+<tr>
+<td><a href="#cve-2026-163505">CVE-2026-163505</a></td>
+<td>ripgrepy: a search pattern that starts with a dash is read as an option</td>
+<td>7.0 (HIGH) — CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-88</td>
 <td>Partial</td>
 </tr>
 <tr>
@@ -11140,6 +11224,64 @@ whether the launcher in between is a patched cross-spawn is not something an
 argv check can know. Other platforms are not affected, and a POSIX host
 evaluating a non-batch command it runs itself keeps admitting the argument.</p>
 <p><a id="cve-2026-137198"></a></p>
+<h3 id="cve-2026-160584">CVE-2026-160584<a class="headerlink" href="#cve-2026-160584" title="Permanent link">&para;</a></h3>
+<p><strong>ECC: an MCP server's name is put into a reconnect command and run in a shell</strong></p>
+<ul>
+<li><strong>CVSS:</strong> 7.5 (HIGH) — CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-78</li>
+<li><strong>Airlock fit:</strong> partial</li>
+<li><strong>NVD:</strong> <a href="https://nvd.nist.gov/vuln/detail/CVE-2026-160584">https://nvd.nist.gov/vuln/detail/CVE-2026-160584</a></li>
+<li><strong>Advisory:</strong> <a href="https://www.vulncheck.com/advisories/ecc-1.10.0-before-2.2.2-os-command-injection-via-mcp-health-check-hook">https://www.vulncheck.com/advisories/ecc-1.10.0-before-2.2.2-os-command-injection-via-mcp-health-check-hook</a></li>
+<li><strong>Regression test:</strong> <a href="https://github.com/sattyamjjain/agent-airlock/blob/main/tests/cves/test_cve_2026_160584_ecc_mcp_server_name.py"><code>tests/cves/test_cve_2026_160584_ecc_mcp_server_name.py</code></a></li>
+</ul>
+<p><strong>Vulnerability</strong></p>
+<p>"ECC (ecc-universal) 1.9.0 before 2.2.2 contains an OS command injection vulnerability in
+scripts/hooks/mcp-health-check.js that allows attackers to run shell commands via
+unsanitized MCP server names. Attackers using prompt injection can trigger a failing MCP
+call whose server name contains shell metacharacters, which reconnectCommand() inserts into
+ECC_MCP_RECONNECT_COMMAND for spawnSync execution as the user." Fixed in 2.2.2.</p>
+<p><strong>Airlock mitigation</strong></p>
+<p><strong>In scope:</strong> at v2.2.1 the hook takes the name from the payload's own <code>server</code> or
+<code>mcp_server</code>, then from <code>tool_input.server</code>, <code>.mcp_server</code> or <code>.connector</code>, then from
+an <code>mcp__&lt;server&gt;__</code> tool name. Through <code>airlock hook</code>, a policy file with
+<code>shell_args = ["server", "mcp_server", "connector"]</code> refuses shell syntax in the three
+<code>tool_input</code> fields. No new guard, no preset.</p>
+<p><strong>Not covered.</strong> The guard reads <code>tool_input</code>, so the payload's own two fields are not
+screened. A name inside the tool name needs an allowlist such as <code>mcp__github__*</code>; with
+<code>["*"]</code> it passes. <code>&gt;</code> passes, because the default token set leaves it out.</p>
+<p>ECC reconnects after a failed call, and Claude Code's documentation says
+<code>PostToolUseFailure</code> "Runs when a tool that started executing fails" and does not fire for
+a call rejected before it runs (https://code.claude.com/docs/en/hooks). By that text, a call
+this hook refuses does not reach the step; it was not tried in a real session. Matching hooks
+run in parallel, so ECC's own <code>PreToolUse</code> step still runs on a refused call. It can
+reconnect too, but only for a name it finds in an MCP config, and Airlock does not stop it.</p>
+<p><strong>Out of scope:</strong> the command line ECC builds, which is upstream's to fix. The hole exists
+only once the operator sets a reconnect command that holds <code>{server}</code>. Triage: #858.</p>
+<p><a id="cve-2026-160584"></a></p>
+<h3 id="cve-2026-161875">CVE-2026-161875<a class="headerlink" href="#cve-2026-161875" title="Permanent link">&para;</a></h3>
+<p><strong>Skyphone: <code>launch_app</code> formats the app name into an adb shell command</strong></p>
+<ul>
+<li><strong>CVSS:</strong> 7.5 (HIGH) — CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-78</li>
+<li><strong>Airlock fit:</strong> partial</li>
+<li><strong>NVD:</strong> <a href="https://nvd.nist.gov/vuln/detail/CVE-2026-161875">https://nvd.nist.gov/vuln/detail/CVE-2026-161875</a></li>
+<li><strong>Advisory:</strong> <a href="https://github.com/qybaihe/skyphone/security/advisories/GHSA-xr88-pvc9-wm6q">https://github.com/qybaihe/skyphone/security/advisories/GHSA-xr88-pvc9-wm6q</a></li>
+<li><strong>Regression test:</strong> <a href="https://github.com/sattyamjjain/agent-airlock/blob/main/tests/cves/test_cve_2026_161875_skyphone_launch_app.py"><code>tests/cves/test_cve_2026_161875_skyphone_launch_app.py</code></a></li>
+</ul>
+<p><strong>Vulnerability</strong></p>
+<p>"Skyphone before 0.3.5 contains an OS command injection vulnerability in launch_app() that
+allows attackers to run shell commands by supplying unsanitized app names interpolated into
+an adb monkey command. Attackers steering the AI agent through screen content,
+notifications, or web pages can inject shell metacharacters via the MCP launch_app tool to
+grant permissions, install packages, and read shared storage on the connected Android
+device." Fixed in 0.3.5.</p>
+<p><strong>Airlock mitigation</strong></p>
+<p><strong>In scope:</strong> <code>build_launch_command()</code> at v0.3.4 formats <code>app</code> into
+<code>monkey -p {pkg} -c ...</code> for the device's shell, the "Command / argument injection into a
+spawn" shape of <code>docs/cve-triage.md</code>. <code>ToolArgSinkGuard(shell_args={"app"})</code> refuses
+shell syntax in it before the tool runs. No new guard, no preset.</p>
+<p><strong>Not covered.</strong> Another <code>monkey</code> option after a space and a <code>&gt;</code> in the name both pass:
+neither is in the default token set. <strong>Out of scope:</strong> the command line Skyphone builds,
+which is upstream's to fix, and what the screen says to the agent. Triage: #859.</p>
+<p><a id="cve-2026-161875"></a></p>
 <h3 id="cve-2026-162826">CVE-2026-162826<a class="headerlink" href="#cve-2026-162826" title="Permanent link">&para;</a></h3>
 <p><strong>BaaRai ARTEX: a browser tool's <code>filename</code> is written without a check</strong></p>
 <ul>
@@ -11173,6 +11315,31 @@ pass and land in that other directory. <code>bind_resolved_paths=True</code> clo
 is handed the absolute path that was checked. <strong>Out of scope:</strong> what the page says to the
 agent, and the browser loading a module from a home the tools can write to.</p>
 <p><a id="cve-2026-162826"></a></p>
+<h3 id="cve-2026-163505">CVE-2026-163505<a class="headerlink" href="#cve-2026-163505" title="Permanent link">&para;</a></h3>
+<p><strong>ripgrepy: a search pattern that starts with a dash is read as an option</strong></p>
+<ul>
+<li><strong>CVSS:</strong> 7.0 (HIGH) — CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-88</li>
+<li><strong>Airlock fit:</strong> partial</li>
+<li><strong>NVD:</strong> <a href="https://nvd.nist.gov/vuln/detail/CVE-2026-163505">https://nvd.nist.gov/vuln/detail/CVE-2026-163505</a></li>
+<li><strong>Advisory:</strong> <a href="https://www.vulncheck.com/advisories/ripgrepy-before-2.3.0-argument-injection-via-search-pattern-in-ripgrepy-run">https://www.vulncheck.com/advisories/ripgrepy-before-2.3.0-argument-injection-via-search-pattern-in-ripgrepy-run</a></li>
+<li><strong>Regression test:</strong> <a href="https://github.com/sattyamjjain/agent-airlock/blob/main/tests/cves/test_cve_2026_163505_ripgrepy_pattern.py"><code>tests/cves/test_cve_2026_163505_ripgrepy_pattern.py</code></a></li>
+</ul>
+<p><strong>Vulnerability</strong></p>
+<p>"ripgrepy before 2.3.0 contains an argument injection vulnerability in Ripgrepy.run() that
+lets attackers inject ripgrep options by supplying a search pattern starting with a dash.
+Attackers controlling the pattern, such as through an agent or MCP grep tool, can pass
+--pre=sh and plant a file to execute commands as the calling process." Fixed in 2.3.0.</p>
+<p><strong>Airlock mitigation</strong></p>
+<p><strong>In scope:</strong> <code>Ripgrepy.run()</code> at 2.2.0 appends the pattern to ripgrep's argv with no
+<code>--</code> before it, the "Command / argument injection into a spawn" shape of
+<code>docs/cve-triage.md</code>. <code>ToolArgSinkGuard(option_args={"pattern"})</code> refuses a pattern whose
+first non-space character is a dash, before the tool runs. No new guard, no preset.</p>
+<p><strong>Not covered.</strong> The name has to be in <code>option_args</code>: <code>shell_args={"pattern"}</code> and
+<code>screen_all_str_args=True</code> both let <code>--pre=sh</code> run, because it holds no shell syntax and
+<code>pattern</code> is not a branch or ref name. The setting also refuses a harmless search for
+<code>-&gt;next</code>; <code>[-]&gt;next</code> matches the same text and runs. <strong>Out of scope:</strong> the missing
+<code>--</code>, which is upstream's to fix, and who can plant the file ripgrep would hand to <code>sh</code>.</p>
+<p><a id="cve-2026-163505"></a></p>
 <h3 id="cve-2026-19591">CVE-2026-19591<a class="headerlink" href="#cve-2026-19591" title="Permanent link">&para;</a></h3>
 <p><strong>Codex command-safety parser disagreed with PowerShell about <code>--%</code></strong></p>
 <ul>

@@ -8205,6 +8205,12 @@ argument whose name (lower case, punctuation dropped) ends in <code>branch</code
 <p>Before 0.10.36, <code>ToolArgSinkGuard(shell_args={"base_branch"})</code> admitted
 <code>"--output=/tmp/pwn"</code> and <code>"-c core.sshCommand=id"</code>, and <code>screen_all_str_args=True</code>
 admitted <code>"--upload-pack=touch /tmp/x"</code>: none of them is shell syntax.</p>
+<p>A search tool has the same problem with its pattern. ripgrepy before 2.3.0 passed the
+pattern straight to ripgrep (<a href="https://nvd.nist.gov/vuln/detail/CVE-2026-163505">CVE-2026-163505</a>),
+so <code>--pre=sh</code> was read as an option and ripgrep ran <code>sh</code> on the files it searched. Put the
+argument in <code>option_args={"pattern"}</code>. <code>screen_all_str_args</code> does not do this for you, because
+<code>pattern</code> is not a branch or ref name. A search for <code>-&gt;next</code> is refused too. Write it as
+<code>[-]&gt;next</code>, which matches the same text.</p>
 <h2 id="modes-and-the-refusal">Modes and the refusal<a class="headerlink" href="#modes-and-the-refusal" title="Permanent link">&para;</a></h2>
 <p>In <code>deny</code> mode a finding is the usual blocked response: <code>block_reason</code> <code>"tool_arg_sink"</code>,
 an <code>error</code>, <code>fix_hints</code> saying what to send instead, and <code>metadata</code> with the <code>argument</code>
