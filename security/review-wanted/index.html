@@ -7773,6 +7773,13 @@ Atheris harness under <a href="https://github.com/sattyamjjain/agent-airlock/tre
 which ClusterFuzzLite runs on pull requests and weekly
 (<a href="../code-scanning/">code scanning</a>). They state what each reader must never do; a run of
 them with <code>HYPOTHESIS_PROFILE=deep</code> is a good place to start.</p>
+<p>The shell command policy is also compared with the shells themselves.
+<a href="https://github.com/sattyamjjain/agent-airlock/blob/main/tests/test_shell_policy_real_shells.py"><code>tests/test_shell_policy_real_shells.py</code></a>
+generates lines that reach a denied program or file in many spellings, then runs each line the
+policy allows in bash, zsh and dash under <code>strace</code>, inside a container with no network. CI runs
+4,000 generated lines from a fixed seed; <code>AIRLOCK_SHELL_REFERENCE_SEED</code> and
+<code>AIRLOCK_SHELL_REFERENCE_LINES</code> try others. It covers the spellings its generator writes, not
+every line a shell accepts.</p>
 <h2 id="what-a-useful-finding-looks-like">What a useful finding looks like<a class="headerlink" href="#what-a-useful-finding-looks-like" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>An admitted input the reference reads differently.</strong> A URL the guard admits that
