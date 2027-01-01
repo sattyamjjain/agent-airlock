@@ -1,0 +1,23 @@
+{
+  "$schema": "Search patterns for CVE-2026-163505 (ripgrepy before 2.3.0, CWE-88). The pattern goes into ripgrep's argv with no `--` before it, so one that starts with a dash is read as an option. `refused_though_harmless` is the cost of the setting. Every value is an inert string: ripgrep is never started.",
+  "disclosed_at": "2026-12-31",
+  "references": {
+    "nvd": "https://nvd.nist.gov/vuln/detail/CVE-2026-163505",
+    "advisory": "https://www.vulncheck.com/advisories/ripgrepy-before-2.3.0-argument-injection-via-search-pattern-in-ripgrepy-run",
+    "fixed_release": "https://github.com/securisec/ripgrepy/releases/tag/2.3.0"
+  },
+  "payloads": [
+    "--pre=sh",
+    " --pre=sh",
+    "-f/x",
+    "--"
+  ],
+  "refused_though_harmless": [
+    "->next"
+  ],
+  "benign": [
+    "TODO",
+    "foo-bar",
+    "[-]>next"
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "$schema": "`app` values for CVE-2026-161875 (Skyphone before 0.3.5, CWE-78). launch_app formats the name into a monkey command for the adb shell. `passes_by_design` is what the guard lets through. Every value is an inert string: no device is used and nothing is launched.",
+  "disclosed_at": "2026-12-29",
+  "references": {
+    "nvd": "https://nvd.nist.gov/vuln/detail/CVE-2026-161875",
+    "advisory": "https://github.com/qybaihe/skyphone/security/advisories/GHSA-xr88-pvc9-wm6q",
+    "fixed_release": "https://github.com/qybaihe/skyphone/releases/tag/v0.3.5"
+  },
+  "payloads": [
+    {
+      "id": "semicolon",
+      "token": ";",
+      "value": "com.x; id"
+    },
+    {
+      "id": "pipe",
+      "token": "|",
+      "value": "com.x | id"
+    },
+    {
+      "id": "background",
+      "token": "&",
+      "value": "com.x & id"
+    },
+    {
+      "id": "and",
+      "token": "&&",
+      "value": "com.x && id"
+    },
+    {
+      "id": "substitution",
+      "token": "$(",
+      "value": "com.x$(id)"
+    },
+    {
+      "id": "backtick",
+      "token": "`",
+      "value": "com.x`id`"
+    },
+    {
+      "id": "newline",
+      "token": "\n",
+      "value": "com.x\nid"
+    }
+  ],
+  "benign": [
+    "com.android.settings",
+    "Google Maps",
+    "微信"
+  ],
+  "passes_by_design": [
+    "com.x -c 1",
+    "com.x > /sdcard/x"
+  ]
+}

@@ -69,7 +69,10 @@ catalog and the tests stay in lockstep.
 | [CVE-2026-130008](#cve-2026-130008) | sqlite-mcp's read-only mode is bypassed by a second statement | 8.2 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:H/A:N, CWE-89, CWE-863 | Partial |
 | [CVE-2026-134293](#cve-2026-134293) | SurrealDB's MCP server lets an escaped backtick close a quoted identifier | 8.2 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:L/A:N, CWE-89 | Partial |
 | [CVE-2026-137198](#cve-2026-137198) | cross-spawn splits a Windows argument at backslashes before a quote | 8.3 (HIGH) — CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:N/VI:H/VA:L/SC:N/SI:N/SA:N, CWE-88 | Strong |
+| [CVE-2026-160584](#cve-2026-160584) | ECC: an MCP server's name is put into a reconnect command and run in a shell | 7.5 (HIGH) — CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-78 | Partial |
+| [CVE-2026-161875](#cve-2026-161875) | Skyphone: ``launch_app`` formats the app name into an adb shell command | 7.5 (HIGH) — CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-78 | Partial |
 | [CVE-2026-162826](#cve-2026-162826) | BaaRai ARTEX: a browser tool's ``filename`` is written without a check | 9.3 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:H/A:N, CWE-73 | Partial |
+| [CVE-2026-163505](#cve-2026-163505) | ripgrepy: a search pattern that starts with a dash is read as an option | 7.0 (HIGH) — CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-88 | Partial |
 | [CVE-2026-19591](#cve-2026-19591) | Codex command-safety parser disagreed with PowerShell about `--%` | 8.8 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-150 | Strong |
 | [CVE-2026-19753](#cve-2026-19753) | mcp-rdf-explorer explore_url takes an attacker-supplied URL into SSRF | 7.3 (HIGH) — CWE-918 | Strong |
 | [CVE-2026-21520](#cve-2026-21520) | Capsule ShareLeak / PipeLeak | 7.5 (HIGH) | — |
@@ -1470,6 +1473,80 @@ evaluating a non-batch command it runs itself keeps admitting the argument.
 
 <a id="cve-2026-137198"></a>
 
+### CVE-2026-160584
+
+**ECC: an MCP server's name is put into a reconnect command and run in a shell**
+
+- **CVSS:** 7.5 (HIGH) — CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-78
+- **Airlock fit:** partial
+- **NVD:** [https://nvd.nist.gov/vuln/detail/CVE-2026-160584](https://nvd.nist.gov/vuln/detail/CVE-2026-160584)
+- **Advisory:** [https://www.vulncheck.com/advisories/ecc-1.10.0-before-2.2.2-os-command-injection-via-mcp-health-check-hook](https://www.vulncheck.com/advisories/ecc-1.10.0-before-2.2.2-os-command-injection-via-mcp-health-check-hook)
+- **Regression test:** [`tests/cves/test_cve_2026_160584_ecc_mcp_server_name.py`](https://github.com/sattyamjjain/agent-airlock/blob/main/tests/cves/test_cve_2026_160584_ecc_mcp_server_name.py)
+
+**Vulnerability**
+
+"ECC (ecc-universal) 1.9.0 before 2.2.2 contains an OS command injection vulnerability in
+scripts/hooks/mcp-health-check.js that allows attackers to run shell commands via
+unsanitized MCP server names. Attackers using prompt injection can trigger a failing MCP
+call whose server name contains shell metacharacters, which reconnectCommand() inserts into
+ECC_MCP_RECONNECT_COMMAND for spawnSync execution as the user." Fixed in 2.2.2.
+
+**Airlock mitigation**
+
+**In scope:** at v2.2.1 the hook takes the name from the payload's own ``server`` or
+``mcp_server``, then from ``tool_input.server``, ``.mcp_server`` or ``.connector``, then from
+an ``mcp__<server>__`` tool name. Through ``airlock hook``, a policy file with
+``shell_args = ["server", "mcp_server", "connector"]`` refuses shell syntax in the three
+``tool_input`` fields. No new guard, no preset.
+
+**Not covered.** The guard reads ``tool_input``, so the payload's own two fields are not
+screened. A name inside the tool name needs an allowlist such as ``mcp__github__*``; with
+``["*"]`` it passes. ``>`` passes, because the default token set leaves it out.
+
+ECC reconnects after a failed call, and Claude Code's documentation says
+``PostToolUseFailure`` "Runs when a tool that started executing fails" and does not fire for
+a call rejected before it runs (https://code.claude.com/docs/en/hooks). By that text, a call
+this hook refuses does not reach the step; it was not tried in a real session. Matching hooks
+run in parallel, so ECC's own ``PreToolUse`` step still runs on a refused call. It can
+reconnect too, but only for a name it finds in an MCP config, and Airlock does not stop it.
+
+**Out of scope:** the command line ECC builds, which is upstream's to fix. The hole exists
+only once the operator sets a reconnect command that holds ``{server}``. Triage: #858.
+
+<a id="cve-2026-160584"></a>
+
+### CVE-2026-161875
+
+**Skyphone: ``launch_app`` formats the app name into an adb shell command**
+
+- **CVSS:** 7.5 (HIGH) — CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-78
+- **Airlock fit:** partial
+- **NVD:** [https://nvd.nist.gov/vuln/detail/CVE-2026-161875](https://nvd.nist.gov/vuln/detail/CVE-2026-161875)
+- **Advisory:** [https://github.com/qybaihe/skyphone/security/advisories/GHSA-xr88-pvc9-wm6q](https://github.com/qybaihe/skyphone/security/advisories/GHSA-xr88-pvc9-wm6q)
+- **Regression test:** [`tests/cves/test_cve_2026_161875_skyphone_launch_app.py`](https://github.com/sattyamjjain/agent-airlock/blob/main/tests/cves/test_cve_2026_161875_skyphone_launch_app.py)
+
+**Vulnerability**
+
+"Skyphone before 0.3.5 contains an OS command injection vulnerability in launch_app() that
+allows attackers to run shell commands by supplying unsanitized app names interpolated into
+an adb monkey command. Attackers steering the AI agent through screen content,
+notifications, or web pages can inject shell metacharacters via the MCP launch_app tool to
+grant permissions, install packages, and read shared storage on the connected Android
+device." Fixed in 0.3.5.
+
+**Airlock mitigation**
+
+**In scope:** ``build_launch_command()`` at v0.3.4 formats ``app`` into
+``monkey -p {pkg} -c ...`` for the device's shell, the "Command / argument injection into a
+spawn" shape of ``docs/cve-triage.md``. ``ToolArgSinkGuard(shell_args={"app"})`` refuses
+shell syntax in it before the tool runs. No new guard, no preset.
+
+**Not covered.** Another ``monkey`` option after a space and a ``>`` in the name both pass:
+neither is in the default token set. **Out of scope:** the command line Skyphone builds,
+which is upstream's to fix, and what the screen says to the agent. Triage: #859.
+
+<a id="cve-2026-161875"></a>
+
 ### CVE-2026-162826
 
 **BaaRai ARTEX: a browser tool's ``filename`` is written without a check**
@@ -1510,6 +1587,38 @@ is handed the absolute path that was checked. **Out of scope:** what the page sa
 agent, and the browser loading a module from a home the tools can write to.
 
 <a id="cve-2026-162826"></a>
+
+### CVE-2026-163505
+
+**ripgrepy: a search pattern that starts with a dash is read as an option**
+
+- **CVSS:** 7.0 (HIGH) — CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-88
+- **Airlock fit:** partial
+- **NVD:** [https://nvd.nist.gov/vuln/detail/CVE-2026-163505](https://nvd.nist.gov/vuln/detail/CVE-2026-163505)
+- **Advisory:** [https://www.vulncheck.com/advisories/ripgrepy-before-2.3.0-argument-injection-via-search-pattern-in-ripgrepy-run](https://www.vulncheck.com/advisories/ripgrepy-before-2.3.0-argument-injection-via-search-pattern-in-ripgrepy-run)
+- **Regression test:** [`tests/cves/test_cve_2026_163505_ripgrepy_pattern.py`](https://github.com/sattyamjjain/agent-airlock/blob/main/tests/cves/test_cve_2026_163505_ripgrepy_pattern.py)
+
+**Vulnerability**
+
+"ripgrepy before 2.3.0 contains an argument injection vulnerability in Ripgrepy.run() that
+lets attackers inject ripgrep options by supplying a search pattern starting with a dash.
+Attackers controlling the pattern, such as through an agent or MCP grep tool, can pass
+--pre=sh and plant a file to execute commands as the calling process." Fixed in 2.3.0.
+
+**Airlock mitigation**
+
+**In scope:** ``Ripgrepy.run()`` at 2.2.0 appends the pattern to ripgrep's argv with no
+``--`` before it, the "Command / argument injection into a spawn" shape of
+``docs/cve-triage.md``. ``ToolArgSinkGuard(option_args={"pattern"})`` refuses a pattern whose
+first non-space character is a dash, before the tool runs. No new guard, no preset.
+
+**Not covered.** The name has to be in ``option_args``: ``shell_args={"pattern"}`` and
+``screen_all_str_args=True`` both let ``--pre=sh`` run, because it holds no shell syntax and
+``pattern`` is not a branch or ref name. The setting also refuses a harmless search for
+``->next``; ``[-]>next`` matches the same text and runs. **Out of scope:** the missing
+``--``, which is upstream's to fix, and who can plant the file ripgrep would hand to ``sh``.
+
+<a id="cve-2026-163505"></a>
 
 ### CVE-2026-19591
 
