@@ -32,13 +32,19 @@ depends_on "python@3.15"
 pypi_packages exclude_packages: "pydantic"
 ```
 
-The closure pip resolves for agent-airlock 0.17.0 to 1.3.14 (whose core dependency is still pydantic alone) is pydantic, pydantic-core,
+The closure pip resolves for agent-airlock 0.17.0 to 1.3.15 (whose core dependency is still pydantic alone) is pydantic, pydantic-core,
 annotated-types, typing-extensions and typing-inspection, which are exactly the pydantic
 formula's own packages; with `exclude_packages: "pydantic"`, `brew update-python-resources`
 has no resource block left to generate. Installing an extra (`[mcp]`, `[crypto]`, ...)
 into the formula's virtualenv is not supported; use pip for those.
 
 ## Checked
+
+On 2 January 2027 (macOS, Apple Silicon, Homebrew 7.0.24), 1.3.15 from the local tap (the
+sdist was uploaded 2027-01-01T12:16Z): `brew upgrade --build-from-source` built it from the
+sdist (the command took 33 seconds) and pydantic was imported from the pydantic formula's
+prefix. `brew test`, `brew audit --strict --formula` and `brew style` passed, and
+`brew update-python-resources --print-only` printed no resource block.
 
 On 28 December 2026 (macOS, Apple Silicon, Homebrew 7.0.22), 1.3.14 from the local tap (the
 sdist was uploaded 2026-12-27T05:53Z): `brew upgrade --build-from-source` built it from the
