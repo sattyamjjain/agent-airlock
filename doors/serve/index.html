@@ -7794,8 +7794,7 @@ as UTF-8 bytes naming an absolute path with no surrounding whitespace, control c
 (C0, DEL or C1) or <code>..</code> segment; any other is 400, so the client sees why. This holds on
 every route since 1.3.10. With neither, a relative path that a path check needs (a
 filesystem policy, a policy engine's <code>paths</code>) is refused as <code>relative_path</code>: the service
-runs in a directory of its own, which says nothing about the client's. <code>airlock-hook
---cwd</code> sends the header, as UTF-8.</p>
+runs in a directory of its own, which says nothing about the client's. <code>airlock-hook --cwd</code> sends the header, as UTF-8.</p>
 <p>Serve reads that directory in its own file system. When it cannot see it (a container that
 does not mount the project), a relative path is read as written under it and the links on
 its way are not read: Airlock checks links only in a file system it can see, so mount the

@@ -8436,8 +8436,7 @@ base directory, else the working directory), and a refusal names the path as sen
 other than <code>localhost</code>, one the two readers read differently) is refused, and so is a value
 step 3 cannot read at all, under a soft-blocking honeypot too: the call gets a refusal
 (<code>uninspectable_argument</code>, naming the argument), never an error. Outside an argument with
-the <code>path</code> role or a path-named key, text with whitespace right after <code>file:</code> (<code>File:
-report.pdf attached</code>) is prose, not a URI: a WHATWG client would open it only under a
+the <code>path</code> role or a path-named key, text with whitespace right after <code>file:</code> (<code>File: report.pdf attached</code>) is prose, not a URI: a WHATWG client would open it only under a
 directory named by that whitespace, never the path written after it.</p>
 <p>That check is not atomic. <code>validate_path</code> checks a path as it resolves when the check runs
 and holds nothing open, so a component swapped between the check and the tool's own

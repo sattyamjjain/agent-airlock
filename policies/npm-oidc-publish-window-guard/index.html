@@ -8231,8 +8231,7 @@ Return None when the registry does not have that release and raise when you cann
 <p>A full npm packument carries every version's metadata. vite's was 39,064,262 bytes on
 2026-12-13, over the 32 MiB the lookup read before 1.1.0, so every vite version was an
 unknown publish time and the preset refused it. The lookup now reads up to 128 MiB, and a
-larger answer is refused with the limit in the reason (<code>registry document over 134217728
-bytes</code>). Reading one that large holds a few hundred MB while it is parsed.</p>
+larger answer is refused with the limit in the reason (<code>registry document over 134217728 bytes</code>). Reading one that large holds a few hundred MB while it is parsed.</p>
 <ul>
 <li><strong>What is looked up.</strong> Each registry spec the lists did not refuse, in the registry its
   syntax names, else the one <code>installs_from</code> names, else both (the younger release is
@@ -8272,8 +8271,7 @@ argument. Until 0.10.37 the guard read only <code>package</code>, <code>version<
 2026-11-27) written as <code>pip install</code> or <code>uvx</code> reached no list and no release-age check.</p>
 <p>The guard now reads <code>command</code>, <code>cmd</code> and <code>argv</code> too. A string is a shell line, split and
 followed through its wrappers (<code>cd x &amp;&amp; ...</code>, <code>sudo</code>, <code>env</code>, <code>sh -c</code>, <code>python -m pip</code>;
-since 1.3.10 also a Python named by a path or a free-threaded name, <code>.venv/bin/python -m
-pip</code>, or spelled another way: in another case, with a Windows suffix, path or drive letter,
+since 1.3.10 also a Python named by a path or a free-threaded name, <code>.venv/bin/python -m pip</code>, or spelled another way: in another case, with a Windows suffix, path or drive letter,
 as the windowed or a debug build, or through the <code>py</code> launcher, <code>py -3.12 -m pip</code>) the way
 <a href="../../guide/shell-commands/"><code>ShellCommandPolicy</code></a> reads it; a list of strings is one argv;
 a bare <code>command</code> beside an <code>args</code> list (an MCP server launch,
@@ -8352,8 +8350,7 @@ resolves to. It runs after the lists and before the release-age check:</p>
   log. <code>unknown_malware_status="deny"</code> refuses it as <code>DENY_MALWARE_STATUS_UNKNOWN</code>.</li>
 <li><strong>The preset.</strong> <code>npm_oidc_publish_window_guard_defaults()</code> builds the OSV lookup whenever it
   builds the registry lookup (the release-age check on and no <code>release_time_lookup</code> of your
-  own). <code>malware_lookup="off"</code> turns it off; a callable <code>(kind, name, version) -&gt; advisory ids
-  or None</code> replaces it, for a mirror or an internal feed. A caller with its own
+  own). <code>malware_lookup="off"</code> turns it off; a callable <code>(kind, name, version) -&gt; advisory ids or None</code> replaces it, for a mirror or an internal feed. A caller with its own
   <code>release_time_lookup</code> gets no OSV lookup unless it passes one: an unpinned spec is then
   resolved only by a lookup that has a <code>release(kind, name, version)</code> method, as the shipped
   one does. When <code>"osv"</code> builds no lookup for one of those reasons the preset logs
@@ -8405,15 +8402,13 @@ not read PyPI requirements. Set check_dependencies_for_malware=False to turn it 
 <li><strong>A version spelled loosely.</strong> npm installs 0.39.8 for <code>00.39.8</code> or <code>0.39.8+b</code>; when the
   registry does not list the spelling, the check also reads the release npm installs.</li>
 <li><strong>A manifest it cannot read.</strong> With the shipped registry lookup, a version whose manifest
-  could not be read, or a registry that did not answer, is an unknown status too (<code>neither
-  the lists nor the malware lookup were applied to the dependencies of x@1.0.0</code>). A lookup of
+  could not be read, or a registry that did not answer, is an unknown status too (<code>neither the lists nor the malware lookup were applied to the dependencies of x@1.0.0</code>). A lookup of
   your own with a <code>release()</code> has the manifests it carries read, and one that raises is
   reported, but a manifest it leaves out is not; the guard logs <code>oidc_publish_window_dependency_malware_check_off</code> once per
   process to say so.</li>
 <li><strong>More than 64 pins.</strong> The cap is per call, across every package it names. The rest are
   not asked, though the lists still apply to them, and their status is unknown: a note
-  (<code>malware lookup asked about the first 64 pinned dependencies of x@1.0.0; 6 more were not
-  asked; snapshot as of 2026-11-20</code>, naming each package whose pins went unasked) under <code>unknown_malware_status="allow"</code>, <code>DENY_MALWARE_STATUS_UNKNOWN</code> under
+  (<code>malware lookup asked about the first 64 pinned dependencies of x@1.0.0; 6 more were not asked; snapshot as of 2026-11-20</code>, naming each package whose pins went unasked) under <code>unknown_malware_status="allow"</code>, <code>DENY_MALWARE_STATUS_UNKNOWN</code> under
   <code>"deny"</code>. Pins are asked in the order the call names packages, then manifest order, so a
   publisher who lists 64 pins before a listed one, or a command that names 64 pins' worth
   of other packages first, gets a note, not a refusal, under the default <code>"allow"</code>.</li>
@@ -8525,8 +8520,7 @@ Since 0.19.0 the preset turns on two checks:</p>
   than <code>latest</code>. It reads the default version's manifest (a source there refuses the call)
   and, from the same packument, every listed release's dependency specs: when another
   release names a source outside the registry, the range may install it, so its status is
-  unknown and follows <code>unknown_release_age</code> with the note <code>... names a range or tag the guard
-  does not resolve, and x@1.0.0, a release the registry lists, depends on ...</code>. A package
+  unknown and follows <code>unknown_release_age</code> with the note <code>... names a range or tag the guard does not resolve, and x@1.0.0, a release the registry lists, depends on ...</code>. A package
   none of whose releases names one (lodash) is admitted. Pin an exact version to have only
   its own manifest read.</li>
 <li><strong>Allowed hosts.</strong> <code>allowed_source_hosts=frozenset({"git.yourco.example"})</code> admits a source

@@ -7778,8 +7778,7 @@ every tool unless that is set), or a bare <code>"*"</code> on it, as <code>STRIC
 without anyone deciding to admit it. <code>airlock policy coverage</code> lists every <code>@Airlock</code> tool of a module and fails
 when one is admitted only that way. Run it in CI the way you would fail on an unclassified
 route.</p>
-<p>Here <code>POLICY</code> is <code>SecurityPolicy(allowed_tools=["read_file", "*"], denied_tools=["delete_*"],
-escalate_tools={"wire_*": "moves money"})</code>:</p>
+<p>Here <code>POLICY</code> is <code>SecurityPolicy(allowed_tools=["read_file", "*"], denied_tools=["delete_*"], escalate_tools={"wire_*": "moves money"})</code>:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="gp">$ </span>airlock<span class="w"> </span>policy<span class="w"> </span>coverage<span class="w"> </span>--module<span class="w"> </span>myapp.tools<span class="w"> </span>--policy<span class="w"> </span>myapp.policy:POLICY
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="go">policy coverage of myapp.tools under myapp.policy:POLICY (4 tools)</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="go">  denied               delete_all  denied_tools: delete_*</span>

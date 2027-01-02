@@ -7987,8 +7987,7 @@ check on that one function:</p>
 <h2 id="not-a-pre_hook">Not a <code>pre_hook</code><a class="headerlink" href="#not-a-pre_hook" title="Permanent link">&para;</a></h2>
 <p>agno runs a tool's <code>pre_hook</code> before the tool and catches what it raises. It re-raises
 only its own <code>AgentRunException</code> (<code>StopAgentRun</code>, <code>RetryAgentRun</code>) and
-<code>RunCancelledException</code>; anything else, a <code>PermissionError</code> included, is logged as <code>Error in
-pre-hook callback</code> and the tool runs anyway (<code>FunctionCall._handle_pre_hook</code> in agno 3.3.1;
+<code>RunCancelledException</code>; anything else, a <code>PermissionError</code> included, is logged as <code>Error in pre-hook callback</code> and the tool runs anyway (<code>FunctionCall._handle_pre_hook</code> in agno 3.3.1;
 agno-agi/agno#11404, open). A permission check there does not stop the call.</p>
 <h2 id="audit">Audit<a class="headerlink" href="#audit" title="Permanent link">&para;</a></h2>
 <p>The audit log goes where <code>AirlockConfig.audit_log_path</code> says, one record per decision. A

@@ -8425,8 +8425,7 @@ its own. Since 0.10.41:</p>
 <li>What the pin does not reach: a sandboxed tool (it resolves elsewhere); a thread the tool
   starts itself, <code>loop.run_in_executor</code> with a plain function, a subprocess; uvloop and
   clients with their own DNS stack (<code>aiodns</code>, a proxy); a connection a pool opened before the
-  call. Nor does it reach a tool Airlock decides on but does not run: the doors (<code>airlock
-  serve</code>, <code>check</code>, the hooks, <code>airlock run</code>) and the adapters built on <code>DecisionEngine</code> (LiteLLM, Strands,
+  call. Nor does it reach a tool Airlock decides on but does not run: the doors (<code>airlock serve</code>, <code>check</code>, the hooks, <code>airlock run</code>) and the adapters built on <code>DecisionEngine</code> (LiteLLM, Strands,
   Agent Framework, Haystack, Semantic Kernel, Agno, LlamaIndex, DSPy) answer before the host
   makes the call, so the host resolves the name again. Those are the airgap's limits too.</li>
 </ul>

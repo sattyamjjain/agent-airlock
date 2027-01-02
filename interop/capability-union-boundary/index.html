@@ -7798,8 +7798,7 @@ permitted</strong>.</p>
 <a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>                                  <span class="nb">frozenset</span><span class="p">({</span><span class="n">CapabilityCategory</span><span class="o">.</span><span class="n">NETWORK_EGRESS</span><span class="p">})))</span>
 </code></pre></div>
 <ul>
-<li><code>grant_lease(agent_id, lease, *, boundaries=(EXFILTRATION_BOUNDARY,), override=None,
-  decision_log=None)</code> — issues the lease after the union check; raises
+<li><code>grant_lease(agent_id, lease, *, boundaries=(EXFILTRATION_BOUNDARY,), override=None, decision_log=None)</code> — issues the lease after the union check; raises
   <code>CapabilityUnionDeniedError</code> on a crossing (deny-by-default).</li>
 <li><code>revoke_lease(agent_id, lease_id)</code> — drops a held lease so it no longer counts toward the
   union.</li>

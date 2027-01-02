@@ -8125,8 +8125,7 @@ findings, as in 0.19.3. coloredlogs' line imports coloredlogs, which imports hum
 start-up; a namespace line puts a module in <code>sys.modules</code> that another distribution's code
 can then be loaded into (a line naming a regular package, a dotted name another directory
 provides, a name a meta-path finder serves). No content and ownership check rules that
-out, so neither is recognised. Accept one you trust with <code>AirlockConfig(
-startup_hook_allowlist={"coloredlogs.pth": "&lt;sha256&gt;"})</code>: the file name and the SHA-256 of
+out, so neither is recognised. Accept one you trust with <code>AirlockConfig( startup_hook_allowlist={"coloredlogs.pth": "&lt;sha256&gt;"})</code>: the file name and the SHA-256 of
 its content.</p>
 <p>Two more conditions hold for all of them, because a wheel could ship a file of the same
 name and content together with a module of its own:</p>

@@ -8057,8 +8057,7 @@ the bundle), it exits 127, so on Codex, Gemini CLI, Augment and Devin the launch
 <h2 id="what-it-does-not-check">What it does not check<a class="headerlink" href="#what-it-does-not-check" title="Permanent link">&para;</a></h2>
 <p>It reads the files you name, not what the host will merge from other locations: a user
 or project file can add hooks of its own, or switch hooks off from a file you did not name
-(Claude Code's <code>disableAllHooks</code> in another settings file, Codex's <code>[features] hooks =
-false</code> in <code>config.toml</code>, Gemini CLI's <code>/hooks disable</code>), and only the host's managed
+(Claude Code's <code>disableAllHooks</code> in another settings file, Codex's <code>[features] hooks = false</code> in <code>config.toml</code>, Gemini CLI's <code>/hooks disable</code>), and only the host's managed
 settings (for example Claude Code's <code>allowManagedHooksOnly</code>) stop that. It does not check a
 hook's <code>matcher</code>, so a hook scoped to some tools passes; the timeout of a Codex, Gemini
 CLI, Augment or Devin hook (Codex's and Gemini CLI's pages do not say what a timeout does

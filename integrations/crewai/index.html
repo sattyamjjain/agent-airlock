@@ -7823,8 +7823,7 @@ and closes <a href="https://github.com/sattyamjjain/agent-airlock/issues/5">issu
 <h2 id="why-an-adapter-not-just-airlock">Why an adapter (not just <code>@Airlock()</code>)<a class="headerlink" href="#why-an-adapter-not-just-airlock" title="Permanent link">&para;</a></h2>
 <p>CrewAI v1.14.4 (2026-04-30) added native MCP server support and a
 <code>litellm</code> SSTI bump — that's the floor where the tool-call surface
-this adapter binds to became stable. With one <code>wrap_crew(crew,
-policy=...)</code> call, every Agent's tool registry and every task-level
+this adapter binds to became stable. With one <code>wrap_crew(crew, policy=...)</code> call, every Agent's tool registry and every task-level
 <code>Task(tools=[...])</code> override is walked and Airlock-decorated. Users
 no longer have to remember the <code>@framework_decorator</code> over
 <code>@Airlock()</code> rule themselves.</p>

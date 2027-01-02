@@ -7828,8 +7828,7 @@ is refused. <code>InterruptApprovals</code> puts it to a human with LangGraph's 
 <a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="n">approvals</span> <span class="o">=</span> <span class="n">InterruptApprovals</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="n">ledger</span><span class="p">)</span>  <span class="c1"># key: 16+ bytes, kept outside the checkpoints</span>
 <a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="n">wrap</span> <span class="o">=</span> <span class="n">airlock_wrap_tool_call</span><span class="p">(</span><span class="n">policy</span><span class="p">,</span> <span class="n">approvals</span><span class="o">=</span><span class="n">approvals</span><span class="p">)</span>
 </code></pre></div>
-<p>The graph pauses with <code>{"airlock_approval": {"tool", "rule", "reason", "arguments",
-"binding", "seal"}}</code> as the interrupt's value. On a yes, resume with
+<p>The graph pauses with <code>{"airlock_approval": {"tool", "rule", "reason", "arguments", "binding", "seal"}}</code> as the interrupt's value. On a yes, resume with
 <code>Command(resume=approvals.approve(value))</code>; on a no, with anything else.</p>
 <p>The approval is bound to the call that asked: its thread, the checkpoint its task belongs to
 (<code>checkpoint_ns</code> and <code>checkpoint_map</code>), the tool call id, the tool and a digest of its

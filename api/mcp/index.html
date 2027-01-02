@@ -8909,8 +8909,7 @@ checks on it. <code>Context</code> has neither <code>client_info</code> nor <cod
 <code>extract_metadata</code> returns <code>{}</code>.</p>
 <h3 id="report_progress">report_progress<a class="headerlink" href="#report_progress" title="Permanent link">&para;</a></h3>
 <p><code>MCPAirlock(report_progress=True)</code>, and so <code>secure_tool</code>, sends two notifications through
-the tool's FastMCP <code>Context</code>, whatever its parameter is called: <code>(0, 100, "Starting
-&lt;tool&gt;...")</code> before the call and <code>(100, 100, "Completed &lt;tool&gt;")</code> after it, as
+the tool's FastMCP <code>Context</code>, whatever its parameter is called: <code>(0, 100, "Starting &lt;tool&gt;...")</code> before the call and <code>(100, 100, "Completed &lt;tool&gt;")</code> after it, as
 <code>(progress, total, message)</code>. A client receives them only when it asked for progress. An
 async tool always sends them; a sync tool sends them on FastMCP 3.x and later, which run it
 in a worker thread, and none on 2.x, which runs it on the event loop's own thread. Until

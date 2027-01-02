@@ -9053,8 +9053,7 @@ For Agent Framework, use the adapter: <a href="../integrations/microsoft-agent-f
 <hr />
 <h2 id="llamaindex-integration">LlamaIndex Integration<a class="headerlink" href="#llamaindex-integration" title="Permanent link">&para;</a></h2>
 <p>LlamaIndex provides tools for RAG and agent workflows. Since 0.18.0 the adapter
-<code>agent_airlock.integrations.llamaindex</code> guards any <code>BaseTool</code> (<code>pip install
-"agent-airlock[llama-index]"</code>): a refused call comes back as <code>ToolOutput(is_error=True)</code> and
+<code>agent_airlock.integrations.llamaindex</code> guards any <code>BaseTool</code> (<code>pip install "agent-airlock[llama-index]"</code>): a refused call comes back as <code>ToolOutput(is_error=True)</code> and
 the tool does not run. Full page: <a href="../integrations/llamaindex/">LlamaIndex</a>.</p>
 <h3 id="guarded-tools">Guarded tools<a class="headerlink" href="#guarded-tools" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">llama_index.core.agent.workflow</span><span class="w"> </span><span class="kn">import</span> <span class="n">FunctionAgent</span>

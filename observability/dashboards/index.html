@@ -7917,8 +7917,7 @@ other boundaries:</p>
 </code></pre></div>
 <h2 id="grafana">Grafana<a class="headerlink" href="#grafana" title="Permanent link">&para;</a></h2>
 <p>Import <code>deploy/dashboards/grafana/agent-airlock.json</code> into Grafana (its dashboard import
-screen, or the HTTP API's <code>POST /api/dashboards/db</code> with <code>{"dashboard": ..., "overwrite":
-true}</code>). It asks for a Prometheus data source (<code>$datasource</code>) and a tool filter (<code>$tool</code>,
+screen, or the HTTP API's <code>POST /api/dashboards/db</code> with <code>{"dashboard": ..., "overwrite": true}</code>). It asks for a Prometheus data source (<code>$datasource</code>) and a tool filter (<code>$tool</code>,
 from <code>label_values(airlock_tool_calls_total, gen_ai_tool_name)</code>), and has ten panels:
 guarded calls, refused calls, the refusal ratio, calls that raised or wrote no record,
 calls per second by decision, refusals per second by block reason, the most refused tools,

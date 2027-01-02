@@ -7823,9 +7823,7 @@ origin or a bare host (an optional <code>*.</code> and port, no path, <code>;</c
 match <code>--ui-domain</code> globs when given. See
 <a href="../../guide/agent-actions/#mcp-apps-in-airlock-run">agent actions</a>.</p>
 <h2 id="in-a-container">In a container<a class="headerlink" href="#in-a-container" title="Permanent link">&para;</a></h2>
-<p><code>--container IMAGE</code> runs the server with Docker instead: <code>docker run -i --rm --network none
---read-only --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 IMAGE
-[ARGS...]</code>. A server that needs the network gets one with <code>--container-network NAME</code>.</p>
+<p><code>--container IMAGE</code> runs the server with Docker instead: <code>docker run -i --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 IMAGE [ARGS...]</code>. A server that needs the network gets one with <code>--container-network NAME</code>.</p>
 <h2 id="what-it-does-not-see">What it does not see<a class="headerlink" href="#what-it-does-not-see" title="Permanent link">&para;</a></h2>
 <p>The proxy reads the stdio transport only: a server reached over HTTP needs a gateway in
 front of it. It checks the arguments a call carries, not what

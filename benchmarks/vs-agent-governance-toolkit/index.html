@@ -7939,8 +7939,7 @@ because no other part of a call is read as the action.</p>
 <li><code>MCPGateway</code> as
    <a href="https://github.com/microsoft/agent-governance-toolkit/blob/v5.0.0/docs/tutorials/07-mcp-security-gateway.md">tutorial 07</a>'s
    "production" example builds it, with the allowlist in place of the example's:
-   <code>GovernancePolicy(name="production", allowed_tools=&lt;allowlist&gt;, max_tool_calls=50,
-   blocked_patterns=[r";\s*(rm|del)\b"])</code>, <code>denied_tools=["execute_code", "shell"]</code>,
+   <code>GovernancePolicy(name="production", allowed_tools=&lt;allowlist&gt;, max_tool_calls=50, blocked_patterns=[r";\s*(rm|del)\b"])</code>, <code>denied_tools=["execute_code", "shell"]</code>,
    <code>sensitive_tools=["deploy", "delete_repo"]</code>, <code>enable_builtin_sanitization=True</code> (its
    built-in SSN, card-number and shell-injection patterns). A fresh gateway per case, so the
    call budget never decides.</li>

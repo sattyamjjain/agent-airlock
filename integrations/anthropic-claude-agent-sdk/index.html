@@ -7839,8 +7839,7 @@ as they were. On every call:</p>
      directory under <code>/memory/</code>: an empty or path-like id raises
      <code>AutoMemoryTenantIdError</code> at construction.</li>
 <li><code>build_task_budget_headers</code> + <code>build_output_config</code> — the Messages
-     API task budget, <code>output_config={"task_budget": {"type": "tokens",
-     "total": N, "remaining": M}}</code> with the <code>task-budgets-2026-03-13</code> beta
+     API task budget, <code>output_config={"task_budget": {"type": "tokens", "total": N, "remaining": M}}</code> with the <code>task-budgets-2026-03-13</code> beta
      (<code>total</code> at least 20,000). The adapter's
      <code>task_budget_request_kit(remaining=...)</code> returns both, for a request
      you build with <code>client.beta.messages.create</code>. Through the SDK itself,

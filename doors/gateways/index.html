@@ -7775,8 +7775,7 @@ passes untouched) and is configured by a flag only:</p>
 <a href="https://github.com/docker/mcp-gateway/blob/4b5180c5ba8e1b456c53b36b7f90f17964131a16/pkg/interceptors/interceptors.go"><code>4b5180c5</code></a>,
 the same at v0.44.3):</p>
 <ul>
-<li><strong>The request</strong> is the Go struct marshalled as it is: <code>{"Session": {}, "Params":
-  {"name": ..., "arguments": {...}}, "Extra": null}</code>. A lowercase <code>params</code> (proposed in
+<li><strong>The request</strong> is the Go struct marshalled as it is: <code>{"Session": {}, "Params": {"name": ..., "arguments": {...}}, "Extra": null}</code>. A lowercase <code>params</code> (proposed in
   docker/mcp-gateway PR #577) is read too.</li>
 <li><strong>No output</strong> lets the call run. <strong>Any output</strong> is read as the tool's result and
   returned instead of calling the tool, so Airlock refuses with

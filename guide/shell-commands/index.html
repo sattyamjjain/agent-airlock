@@ -8197,16 +8197,13 @@ that may fill one of these directories is refused as well: <code>mv dependabot.y
 and <code>cp -r workflows .github/</code> are denied, and naming the target
 (<code>mv dependabot.yml .github/dependabot.yml</code>, <code>cp -r workflows .github/workflows</code>) is not.</p>
 <p>Since 1.3.5 a removal is read as a write: the files <code>rm</code>, <code>unlink</code> and <code>shred</code> name (read
-with GNU's and BSD's options), a source <code>mv</code> moves away, what <code>rsync
---remove-source-files</code> sends (from a loopback host too, <code>[::1]:</code> included) and what <code>find
--delete</code> removes.
+with GNU's and BSD's options), a source <code>mv</code> moves away, what <code>rsync --remove-source-files</code> sends (from a loopback host too, <code>[::1]:</code> included) and what <code>find -delete</code> removes.
 So <code>rm .codex/hooks.json</code>, <code>unlink .devin/hooks.v1.json</code>, <code>mv .cursor/hooks.json /tmp/x</code>
 and <code>rm -r .kiro</code> are refused, and so is <code>rm .claude/settings.json</code>, which 1.3.3 held from
 writes. A glob whose name starts with a wildcard is read whole when it sweeps a directory
 a listed path sits below (<code>rm .codex/*</code> is refused, <code>rm .github/*.md</code> is not), and
 elsewhere, the line's own directory included, only for the dot files it matches under dot
-globbing. A directory part that starts with a wildcard is read the same way: <code>rm -f
-*/.codex/hooks.json</code> is refused, while <code>rm -f */*.o</code> and <code>rm -rf packages/*/node_modules</code>
+globbing. A directory part that starts with a wildcard is read the same way: <code>rm -f */.codex/hooks.json</code> is refused, while <code>rm -f */*.o</code> and <code>rm -rf packages/*/node_modules</code>
 are not read as reaching an <code>authorized_keys/</code> directory, which the list holds anywhere for
 sshd's per-user layout. A word with more brace forms than the policy makes is read as a
 glob (<code>rm -f frame_{001..120}.png</code>), unless an alternative may name a dot file or is
@@ -8221,9 +8218,7 @@ refused), while a path the line does not give is not held, since removing a file
 does not name writes nothing: <code>rm -f "$tmp"</code> is allowed as before, and an empty value is
 not read where it would make a relative word absolute (<code>rm -rf "$d"/*</code> is judged by rm's
 rules). A link the line makes to <code>$PWD/...</code> or <code>$HOME/...</code> is read as one to <code>~+/...</code> or
-<code>~/...</code>. What the policy cannot read whole is held: the paths xargs hands a remover (<code>ls
-*.tmp | xargs rm</code> is asked about), a find xargs runs or hands its input to (<code>echo .codex
--delete | xargs find</code>, <code>xargs -I{} find {} -delete</code>), starts find reads from a file
+<code>~/...</code>. What the policy cannot read whole is held: the paths xargs hands a remover (<code>ls *.tmp | xargs rm</code> is asked about), a find xargs runs or hands its input to (<code>echo .codex -delete | xargs find</code>, <code>xargs -I{} find {} -delete</code>), starts find reads from a file
 (<code>-files0-from</code>), find's starts and names with more brace forms than the policy makes, a
 glob or find name longer than 1,024 characters, a link whose target the shell decides and
 a chain of links past the policy's budget. rm's <code>/</code> is read only with
@@ -8260,10 +8255,8 @@ git.</p>
 <p>Since 1.3.4 these are read as writes too: the output file of <code>python -m json</code>,
 <code>json.tool</code> and <code>uu</code> (<code>python3 -m uu -d enc .git/hooks/pre-commit</code>); zsh's <code>sysopen</code> with
 <code>-w</code>, <code>-a</code> or an <code>-o</code> flag that creates or truncates; and sqlite3's database file and the
-files its dot commands write (<code>.output</code>, <code>.once</code>, <code>.save</code>, <code>.backup</code>, <code>.clone</code>, <code>.session
-... changeset</code>, <code>.open</code> with any options), each read after the <code>.cd</code> commands before it, in
-the order sqlite3 runs its arguments and <code>-cmd</code> options (<code>sqlite3 db '.cd .git/hooks'
-'.output pre-commit'</code> writes <code>.git/hooks/pre-commit</code>). The files sqlite3's <code>.import</code> reads
+files its dot commands write (<code>.output</code>, <code>.once</code>, <code>.save</code>, <code>.backup</code>, <code>.clone</code>, <code>.session ... changeset</code>, <code>.open</code> with any options), each read after the <code>.cd</code> commands before it, in
+the order sqlite3 runs its arguments and <code>-cmd</code> options (<code>sqlite3 db '.cd .git/hooks' '.output pre-commit'</code> writes <code>.git/hooks/pre-commit</code>). The files sqlite3's <code>.import</code> reads
 are read by the read check the same way.</p>
 <p>A copier's destination is also read with each source's name in it (<code>cp -r evil/.git sub/</code>
 writes <code>sub/.git</code>), a glob or brace in that name as the names it can match
@@ -8278,8 +8271,7 @@ the action's own chain of <code>-and</code> tests count: one in another <code>-o
 or under <code>!</code> / <code>-not</code> does not, and a group counts only when each of its branches names
 something. With no such test the destination is read as a directory, so
 <code>find . -type f -exec cp {} .claude/ +</code> is refused. <code>find</code> ends an <code>-exec</code> command at <code>;</code> or at <code>{}</code> followed by
-<code>+</code>, so a <code>+</code> anywhere else is one of its arguments (<code>-exec cp -f + .git/hooks/pre-commit
-';'</code>). A value the line gives a variable is put in, as one word and split as an unquoted
+<code>+</code>, so a <code>+</code> anywhere else is one of its arguments (<code>-exec cp -f + .git/hooks/pre-commit ';'</code>). A value the line gives a variable is put in, as one word and split as an unquoted
 word is (<code>X=-t.git/hooks; cp "$X" evil</code>), and a writer's word the shell decides holds the
 command, since the shell may make it an option or several words (<code>mv $X</code>, <code>tee "$LOG"</code>,
 <code>for f in *.txt; do cp "$f" backup/; done</code>: an unknown name copied into a directory may be
@@ -8434,8 +8426,7 @@ their scripts or options in the same way, and are read for them:</p>
   <code>parallel make ::: a b</code>, whose words the line shows, is not. So is Nix code since 1.3.14:
   <code>-E</code> and <code>--expr</code> for <code>nix</code>, <code>nix-shell</code>, <code>nix-build</code>, <code>nix-instantiate</code>, <code>nix-env</code> and
   <code>cached-nix-shell</code>, an expression a URL names (<code>nix-build https://...</code>, <code>-f https://...</code>),
-  and a <code>-p</code> operand other than an attribute path or <code>NAME.withPackages (ps: with ps; [ NAME
-  ])</code> and <code>(ps: [ ps.NAME ])</code>; a local expression file is not read. <code>APT_CONFIG</code>,
+  and a <code>-p</code> operand other than an attribute path or <code>NAME.withPackages (ps: with ps; [ NAME ])</code> and <code>(ps: [ ps.NAME ])</code>; a local expression file is not read. <code>APT_CONFIG</code>,
   <code>PSQLRC</code>, <code>PGSYSCONFDIR</code>, <code>MYSQL_HOME</code>, <code>LIBMYSQL_PLUGIN_DIR</code>, <code>LIBMYSQL_PLUGINS</code>,
   <code>MAKEFILES</code> and <code>RPM_CONFIGDIR</code> are refused in front of a command, as <code>TAR_OPTIONS</code> is,
   and so are <code>HOME=</code> and <code>XDG_CONFIG_HOME=</code> on a line that runs one of these tools, dpkg
@@ -8489,22 +8480,18 @@ an allow rule for <code>cat</code> does not admit <code>/./bin/cat</code>.</p>
   <code>deno eval</code>, <code>deno repl --eval</code>, bun's and tsx's <code>-e</code> and <code>-p</code>, and a <code>data:</code> URL deno or
   bun runs), since 1.3.3 read
   with each interpreter's own option grammar (attached and separate values, bundles and
-  long options as the interpreter reads them: <code>perl -le 'print 1'</code>, <code>ruby --disable gems -e
-  1</code> and <code>node --stack-size 100 -e 1</code> are refused), also when a version follows the name
+  long options as the interpreter reads them: <code>perl -le 'print 1'</code>, <code>ruby --disable gems -e 1</code> and <code>node --stack-size 100 -e 1</code> are refused), also when a version follows the name
   (<code>perl5.34</code>, <code>ruby3.3</code>, <code>node22</code>) and for PyPy. Since 1.3.10 an interpreter named by a
   path the policy keeps whole (<code>.venv/bin/python -c 1</code>, <code>./node_modules/.bin/node -e 1</code>)
   or a free-threaded Python's name (<code>python3.13t</code>) is read as the interpreter its name is,
   refused where that name is and what it runs judged beside it; an allow rule reads the
-  command as written, and the commands its module runs as it reads <code>python3</code>'s (<code>allow
-  ./venv/bin/python *</code> admits <code>./venv/bin/python x.py</code>, not <code>./venv/bin/python -m runpy sh
-  -c id</code>). So is a Python named in these other ways: in another case
+  command as written, and the commands its module runs as it reads <code>python3</code>'s (<code>allow ./venv/bin/python *</code> admits <code>./venv/bin/python x.py</code>, not <code>./venv/bin/python -m runpy sh -c id</code>). So is a Python named in these other ways: in another case
   (<code>PYTHON3</code>, which macOS's default file system runs), with a Windows suffix, path or
   drive letter (<code>python.exe</code>, <code>'C:\Python312\python.exe'</code>, <code>C:python.exe</code>), as the
   windowed or a debug build (<code>pythonw</code>, <code>pythonw3.12</code>, <code>python3-dbg</code>, <code>python3.12d</code>,
   <code>python3.13td</code>), as zsh's <code>=python3</code>, and the Windows launcher <code>py</code> or <code>pyw</code>, whose first
   word when it picks a Python (<code>-3</code>, <code>-3.12</code>, <code>-3.12-64</code>, <code>-V:3.12</code>, <code>-V:Company/Tag</code>) is
-  not read as an option of that Python's, also when a <code>$</code> value gives it (<code>X=-3.12-arm64;
-  py $X -c 1</code>), and whose listing on its own (<code>py -0</code>, <code>py --list</code>) starts none. One fold
+  not read as an option of that Python's, also when a <code>$</code> value gives it (<code>X=-3.12-arm64; py $X -c 1</code>), and whose listing on its own (<code>py -0</code>, <code>py --list</code>) starts none. One fold
   reads these names for the shell policy and the install checks. A perl <code>-M</code>, <code>-m</code> or <code>-d:</code> argument that
   is more than a module name with <code>=</code> arguments, a <code>-F</code> pattern that leaves its quotes,
   interpolates or holds a code group, and a node <code>-r</code>, <code>--import</code> or <code>--loader</code> value that
@@ -8520,15 +8507,13 @@ an allow rule for <code>cat</code> does not admit <code>/./bin/cat</code>.</p>
   whose <code>python -m</code> modules nest past the limit is refused, as that line written out is; a
   computed form of a special or positional parameter (<code>node ${1:+-p} 41+1</code>) and an <code>IFS</code>
   set by arithmetic or a subscript are refused. A word <code>nullglob</code>, zsh's <code>NULL_GLOB</code> (also
-  turned on by <code>setopt -m</code>) or bash's <code>{,}</code> may remove before an option is held (<code>shopt -s
-  nullglob; node x* -p 1</code>).
+  turned on by <code>setopt -m</code>) or bash's <code>{,}</code> may remove before an option is held (<code>shopt -s nullglob; node x* -p 1</code>).
   <code>python -m timeit</code>, <code>code</code>, <code>asyncio</code>, <code>pdb</code>, <code>_pyrepl</code> and <code>idlelib -c</code> are inline code,
   and <code>runpy</code>, <code>trace --module</code> and the profilers' <code>-m</code> are judged as the module they run.
   Since 1.3.10 the modules a reading with the variables empty or given the line's values
   runs are judged where the interpreter sits, in the directory the line has changed to, on
   the stdin it feeds or a program that starts it feeds (<code>split --filter</code>, a git pager), and
-  where <code>find -execdir</code> runs it, its writes held there (<code>cd .git &amp;&amp; python3 $NOPE -m venv
-  hooks</code>); a line with more such readings, or more work in them, than the policy reads is
+  where <code>find -execdir</code> runs it, its writes held there (<code>cd .git &amp;&amp; python3 $NOPE -m venv hooks</code>); a line with more such readings, or more work in them, than the policy reads is
   refused where one may run a module, a module written before those words included
   (<code>python3 -m trace $A $B $C $D --module timeit CODE</code>). A reading where Python reads stdin
   or opens a console is still judged on what runs first (a profiler's <code>-o</code> file, <code>-i</code>'s
@@ -8538,11 +8523,9 @@ an allow rule for <code>cat</code> does not admit <code>/./bin/cat</code>.</p>
   job), a value assigned after a keyword (<code>{ X=-e1; }; ! node $X x.js</code>), and the words of
   an interpreter named by a path or another spelling of Python's name. The text <code>xargs -I</code>
   replaces, where an interpreter reads an option or its module, is refused as a value
-  <code>read</code> gives is, and so is find's <code>{}</code> there when a start may be an option (BSD's <code>find
-  -f -c</code>, or a start the shell decides: <code>D=-c; find -f "$D"</code>, a glob), and under
+  <code>read</code> gives is, and so is find's <code>{}</code> there when a start may be an option (BSD's <code>find -f -c</code>, or a start the shell decides: <code>D=-c; find -f "$D"</code>, a glob), and under
   <code>-execdir</code> or <code>-okdir</code>, where BSD find passes the bare name, unless every name test of
-  the action gives a name that cannot start with <code>-</code> (<code>find . -name 'test_*.py' -execdir
-  python3 {} \;</code> is allowed, <code>find . -execdir python3 {} \;</code> is not);</li>
+  the action gives a name that cannot start with <code>-</code> (<code>find . -name 'test_*.py' -execdir python3 {} \;</code> is allowed, <code>find . -execdir python3 {} \;</code> is not);</li>
 <li>a shell or interpreter with no program to read but stdin or a terminal: <code>sh</code> in a pipe,
   <code>bash -s</code>, <code>sudo -i</code>, <code>doas -s</code>, <code>chroot</code> with no command, since 1.2.1 <code>su</code>,
   <code>runuser</code>, <code>newgrp</code> and <code>sg</code> opening a shell on a line with a pipe or an input
@@ -8569,8 +8552,7 @@ an allow rule for <code>cat</code> does not admit <code>/./bin/cat</code>.</p>
   is refused. Since 1.3.14 a line that writes or downloads a file and then runs it as a program
   (<code>curl -o f URL; chmod +x f; ./f</code>) is refused too, since the policy does not read what it
   would run: write the file, check it, then run it in a separate step. A <code>cp</code>, <code>mv</code>, <code>ln</code> or
-  <code>install</code> counts when it copies such a file. What a compiler, a build tool, <code>tar</code> or <code>git
-  clone</code> makes does not (<code>gcc -o app a.c &amp;&amp; ./app</code>), nor does a program run before the file is
+  <code>install</code> counts when it copies such a file. What a compiler, a build tool, <code>tar</code> or <code>git clone</code> makes does not (<code>gcc -o app a.c &amp;&amp; ./app</code>), nor does a program run before the file is
   written. Since 1.3.4 a function the line
   defines is followed under each name it gets (zsh's <code>function f g { ... }</code>), one named
   like a builtin (<code>function exec</code>) included;</li>
@@ -8590,8 +8572,7 @@ an allow rule for <code>cat</code> does not admit <code>/./bin/cat</code>.</p>
   <code>readonly</code>, or with a bare name after one of them (<code>export GIT_SSH_COMMAND</code>), and since
   1.3.3 as a <code>for</code> or <code>select</code> loop's variable, through <code>read</code>, <code>printf -v</code>, <code>mapfile</code> or
   <code>getopts</code>, by <code>${NAME:=WORD}</code>, and through such a setter whose variable a <code>$</code> value
-  names (<code>for PATH in /tmp/x; do ls; done</code>), and since 1.3.4 through arithmetic (<code>let
-  PATH=1</code>) and more of the zsh builtins that store a result in a variable they name
+  names (<code>for PATH in /tmp/x; do ls; done</code>), and since 1.3.4 through arithmetic (<code>let PATH=1</code>) and more of the zsh builtins that store a result in a variable they name
   (<code>zformat -f</code> and <code>-a</code>, <code>pcre_match -v</code> and <code>-a</code>, <code>zselect -a</code> and <code>-A</code>, <code>syserror -e</code>,
   <code>zgetattr</code>, <code>zlistattr</code>). Since 1.3.4
   <code>STTY</code> is one of them (zsh runs <code>stty</code> with its value as a command line before a command
@@ -8619,8 +8600,7 @@ target is. An allow rule that names the exact path, with no glob, still allows t
 <h2 id="what-a-command-reads">What a command reads<a class="headerlink" href="#what-a-command-reads" title="Permanent link">&para;</a></h2>
 <p>Since 0.21.0 the policy reads what a command reads, as it reads where one writes. On 30
 November 2026 PortSwigger published a fake 403 that asks an AI agent to collect its host's
-identity: under the preset, <code>cat ~/.claude/settings.json</code>, <code>rg model
-~/.claude/settings.json</code> and <code>cat /proc/self/environ</code> were allowed, because <code>cat</code> and <code>rg</code>
+identity: under the preset, <code>cat ~/.claude/settings.json</code>, <code>rg model ~/.claude/settings.json</code> and <code>cat /proc/self/environ</code> were allowed, because <code>cat</code> and <code>rg</code>
 are. Each word of each command the line runs (wrappers, what they launch, what an option or
 a <code>git -c</code> key names) is read as a path the program may open, and so is the target of each
 <code>&lt;</code>, <code>&lt;&gt;</code> and <code>&lt;&amp;</code> redirection. A path <code>read_deny</code> names and <code>read_allow</code> does not is denied,
@@ -8653,8 +8633,7 @@ say; no approver is asked.</p>
 </ul>
 <p>A directory that holds an entry is denied as a read target too, for the same reason: each
 literal leading part of an entry (<code>.claude</code> of <code>.claude/settings.json</code>, <code>.config</code> and
-<code>.config/gh</code>, <code>/etc</code> of <code>/etc/shadow</code>), so <code>rg model ~/.claude</code> and <code>grep -r token
-~/.config</code> are denied while <code>cat ~/.claude/commands/review.md</code> is not. A part after a
+<code>.config/gh</code>, <code>/etc</code> of <code>/etc/shadow</code>), so <code>rg model ~/.claude</code> and <code>grep -r token ~/.config</code> are denied while <code>cat ~/.claude/commands/review.md</code> is not. A part after a
 wildcard is not one, except a process's own directory: with <code>/proc/*/environ</code> in the list,
 <code>/proc/self</code>, <code>/proc/&lt;pid&gt;</code>, <code>/proc/&lt;pid&gt;/task</code> and a glob that may name one are held
 directories (<code>rg KEY /proc/self</code>), <code>/proc/cpuinfo</code> is not.</p>
@@ -8680,22 +8659,19 @@ directories (<code>rg KEY /proc/self</code>), <code>/proc/cpuinfo</code> is not.
   compared after Unicode case folding, as APFS compares them (<code>.ſsh</code> is <code>.ssh</code>). Since 1.3.7
   escaped bytes are read as the bytes they stand for, so a folded character spelled as
   bytes meets the pattern too: <code>$'\xHH'</code> and <code>$'\NNN'</code> words (<code>cat ~/$'.\xc5\xbfsh'/id_rsa</code>)
-  and what <code>printf %b</code> and <code>echo -e</code> print from octal escapes (<code>printf %b '\0056env' | xargs
-  cat</code>); the dotless <code>ı</code> is read as NTFS compares it (<code>.gıt</code> is <code>.git</code>); and macOS's kernel
+  and what <code>printf %b</code> and <code>echo -e</code> print from octal escapes (<code>printf %b '\0056env' | xargs cat</code>); the dotless <code>ı</code> is read as NTFS compares it (<code>.gıt</code> is <code>.git</code>); and macOS's kernel
   prefixes <code>/.nofollow/</code> and <code>/.resolve/&lt;N&gt;/</code> are read as the path they open
   (<code>cat /.nofollow/etc/passwd</code> meets a <code>read_deny</code> entry for <code>/etc/*</code>).</li>
 <li>A relative path that climbs above the line's directory is read from <code>/</code> and from a home
   as well: <code>cat ../../../../proc/self/environ</code> and <code>rg KEY ../../../../home</code> are denied. One
-  made only of <code>..</code> (<code>rg KEY ..</code>), or that climbs two levels to a bare name (<code>rg KEY
-  ../../NAME</code>, perhaps a home), is asked about when the policy can ask, else denied, unless
+  made only of <code>..</code> (<code>rg KEY ..</code>), or that climbs two levels to a bare name (<code>rg KEY ../../NAME</code>, perhaps a home), is asked about when the policy can ask, else denied, unless
   the line moved somewhere known first. So are a directory-stack entry (<code>~1</code>, <code>~+2</code>) and a
   path under macOS's <code>/.vol</code>, which opens a file by inode number.</li>
 <li>A value the line itself gives a variable is put in: <code>X=~/.aws; cat $X/credentials</code>,
   <code>HOME=/etc; cat ~/shadow</code>, <code>OLDPWD=... ; cat ~-/...</code> (the <code>NAME=value</code> words before a
   command or alone, and <code>export NAME=value</code>), however the shell joins it to the text
   around it (<code>X=.en; cat $X"v"</code>), with each operator that gives the value or the word after
-  it (<code>${Q:-.env}</code>, <code>${Q:=...}</code>, <code>${Q:+...}</code>), and as a glob when it holds one (<code>F=.e*;
-  cat $F</code>); a <code>for</code> / <code>select</code> loop's words and <code>eval</code>'s <code>NAME=value</code> words are values too.
+  it (<code>${Q:-.env}</code>, <code>${Q:=...}</code>, <code>${Q:+...}</code>), and as a glob when it holds one (<code>F=.e*; cat $F</code>); a <code>for</code> / <code>select</code> loop's words and <code>eval</code>'s <code>NAME=value</code> words are values too.
   Since 1.2.1 a value counts only where the line surely set it first: a plain
   <code>NAME=value</code> (alone, through <code>export</code>, or a <code>for</code> list) earlier in the same shell, and
   not in a pipeline, a subshell, the background, after <code>&amp;&amp;</code> or <code>||</code>, in a compound
@@ -8710,8 +8686,7 @@ directories (<code>rg KEY /proc/self</code>), <code>/proc/cpuinfo</code> is not.
   <code>read NAME</code> (after <code>while</code>, <code>command</code> or a prefix too), <code>mapfile</code>, <code>printf -v</code>, a
   nameref, zsh's <code>print -v</code>, <code>sysread</code> and <code>zstyle</code>, a <code>${NAME:=WORD}</code> anywhere, and
   <code>unset</code> (read as empty after it) reset it; a sourced file, an <code>eval</code> or <code>trap</code> of an
-  expanded value, and a builtin naming its variable with a <code>$</code> (<code>read "$G"</code>, <code>declare
-  "$N=$V"</code>) reset every variable. The word an operator gives (<code>${F:+$V}</code>) is read too. A
+  expanded value, and a builtin naming its variable with a <code>$</code> (<code>read "$G"</code>, <code>declare "$N=$V"</code>) reset every variable. The word an operator gives (<code>${F:+$V}</code>) is read too. A
   value that may apply is still read, so it can only add a denial.
   A value naming another variable is followed three deep. A computed form of such a value
   (<code>${F%x}</code>, <code>${#F}</code>), more than 32 forms of one word, an array the line sets (<code>F=(.env)</code>),
@@ -8727,20 +8702,16 @@ directories (<code>rg KEY /proc/self</code>), <code>/proc/cpuinfo</code> is not.
   variable configures opens it.</li>
 <li>A <code>$'...'</code> string is read as bash reads it, ending at an unescaped <code>'</code> (<code>$'\x2eenv'</code> is
   <code>.env</code>), and a <code>$"..."</code> string as its text.</li>
-<li>A word's parts are read too: each piece between commas (<code>--mount
-  type=bind,src=FILE</code>), its part after <code>=</code> or <code>@</code> (<code>if=FILE</code>, httpie's <code>field@FILE</code>) and
+<li>A word's parts are read too: each piece between commas (<code>--mount type=bind,src=FILE</code>), its part after <code>=</code> or <code>@</code> (<code>if=FILE</code>, httpie's <code>field@FILE</code>) and
   between colons (<code>HEAD:.env</code>, docker's <code>-v FILE:/x</code>), a short option's attached value after
   any letter of its cluster (<code>-fFILE</code>, <code>curl -sT.env</code>), each without a leading <code>@</code> or <code>&lt;</code>
   (curl's <code>-d @.env</code> and <code>-F x=&lt;.env</code>, the name ending at a <code>;</code> as in <code>-F 'f=@.env;type=x'</code>),
   and a <code>file:</code> URL's path, read as a glob since curl globs it (<code>file:///etc/shado[w-w]</code>). A word with whitespace and
   no <code>/</code> is prose (a commit message) and is not read, except in the arguments of a program
   that runs them as shell text (<code>eval</code>, <code>su -c</code>, <code>script</code>, <code>flock</code>, <code>tmux</code>, <code>parallel</code>, an
-  <code>ssh</code> remote command) and the line a shell named past the program runs (<code>docker run img
-  sh -c LINE</code>, <code>time sh -c LINE</code>, <code>strace bash -lc LINE</code>), which are split as a shell would
+  <code>ssh</code> remote command) and the line a shell named past the program runs (<code>docker run img sh -c LINE</code>, <code>time sh -c LINE</code>, <code>strace bash -lc LINE</code>), which are split as a shell would
   split them, a wildcard in them read as a glob.</li>
-<li>A glob or brace expansion the shell performs is read as every path it can name: <code>cat
-  ~/.aws/cred*</code>, <code>cat .e*</code>, <code>cat {a,.env}</code> and <code>cat /proc/*/environ</code> are denied, <code>cat
-  src/*.py</code> is not. The shell's dot rule holds (<code>*.env</code> does not name <code>.env</code>) unless the
+<li>A glob or brace expansion the shell performs is read as every path it can name: <code>cat ~/.aws/cred*</code>, <code>cat .e*</code>, <code>cat {a,.env}</code> and <code>cat /proc/*/environ</code> are denied, <code>cat src/*.py</code> is not. The shell's dot rule holds (<code>*.env</code> does not name <code>.env</code>) unless the
   line may turn on dot-file globbing: a <code>GLOBIGNORE</code> it sets, a word naming <code>dotglob</code> or
   zsh's <code>GLOB_DOTS</code> (<code>shopt -s dotglob</code>, <code>setopt globdots</code>), or (1.3.2) a <code>BASHOPTS</code> it
   sets or may set (a bash it starts reads it) and zsh's letter for <code>GLOB_DOTS</code>, <code>-4</code>, given
@@ -8765,8 +8736,7 @@ never read as the home (<code>cat *</code> may name a file
   and env, sudo's <code>-D</code>, with the values the line gives <code>HOME</code>, <code>OLDPWD</code> (<code>cd -</code>) and
   <code>CDPATH</code> (zsh's <code>cdpath</code> too). So <code>cd ~/.config &amp;&amp; cat gcloud/credentials.db</code> is denied.
   A move the line decides only when it runs (<code>cd "$DIR"</code>, <code>cd -</code> with no <code>OLDPWD</code> here,
-  <code>popd</code>, zsh's <code>cd OLD NEW</code>, a <code>cd</code> in shell text the walk does not follow such as <code>eval
-  cd /x</code>), or more than 8 directories, holds every relative path as above. Since 1.2.1 a
+  <code>popd</code>, zsh's <code>cd OLD NEW</code>, a <code>cd</code> in shell text the walk does not follow such as <code>eval cd /x</code>), or more than 8 directories, holds every relative path as above. Since 1.2.1 a
   relative path still meets the directories the line did move to known places first, so
   <code>pushd /proc/self; popd; cat environ</code> is denied, not held.</li>
 </ul>
@@ -8785,16 +8755,14 @@ never read as the home (<code>cat *</code> may name a file
   feeding <code>find</code>'s <code>-name</code> / <code>-path</code> patterns, whose wildcards match a leading dot, compared
   with the entries that are a bare file name (<code>find . -name '?env' -exec cat {} +</code> and
   <code>-name '*.json'</code>, which finds <code>.mcp.json</code>, are denied; <code>-name '*.py'</code> is not; a <code>-regex</code>
-  test is asked about or denied): <code>ls ~/.aws/credentials | xargs cat</code>, <code>echo '.env x' |
-  xargs cat</code>, <code>find ~/.ssh | parallel cat</code> and <code>find ~/.ssh -exec cat {} +</code> are denied;</li>
+  test is asked about or denied): <code>ls ~/.aws/credentials | xargs cat</code>, <code>echo '.env x' | xargs cat</code>, <code>find ~/.ssh | parallel cat</code> and <code>find ~/.ssh -exec cat {} +</code> are denied;</li>
 <li>a copier's destination (<code>cp</code>, <code>mv</code>, <code>ln</code>, <code>install</code>, <code>rsync</code>, <code>scp</code>: the last operand,
   unless a <code>-t</code> names the target), so <code>cp .env.example .env</code> is not refused;</li>
 <li>an ssh, scp or sftp <code>-i</code> key, which ssh authenticates with and never prints (ssh's only
   before the destination: <code>ssh host sort -i FILE</code> reads <code>FILE</code>);</li>
 <li>a grep's pattern, when every option it is given, before or after its operands, is a flag
   both GNU and BSD grep, or ripgrep, read as one, and the pattern has no <code>/</code> and no leading
-  <code>~</code>: <code>rg '.env' src</code> and <code>grep -rn '.env' .</code> are not refused; <code>grep -e model
-  ~/.claude.json</code>, <code>rg ~/.claude.json -e .</code> and <code>rg ~/.aws/credentials</code> (a config file can
+  <code>~</code>: <code>rg '.env' src</code> and <code>grep -rn '.env' .</code> are not refused; <code>grep -e model ~/.claude.json</code>, <code>rg ~/.claude.json -e .</code> and <code>rg ~/.aws/credentials</code> (a config file can
   add <code>-e</code>) are, and so is every rg operand in a line that sets <code>RIPGREP_CONFIG_PATH</code>;</li>
 <li>a shell's <code>-c</code> line and a line an option names, which are read as commands of their own
   (one word per line it names is left out, so <code>rsync -e .env .env /tmp/x</code> still reads the
@@ -8812,8 +8780,7 @@ read for its host, and so is a network client's bare host (<code>curl</code>, <c
 / <code>https</code> / <code>xh</code> (httpie), <code>aria2c</code>, <code>nc</code>, <code>ncat</code>, <code>netcat</code>, <code>telnet</code>, <code>socat</code>, zsh's
 <code>ztcp</code>, <code>gnutls-cli</code>, <code>websocat</code>, <code>wscat</code>, <code>grpcurl</code>, the text browsers <code>lynx</code>, <code>w3m</code>,
 <code>links</code> and <code>elinks</code>, <code>ftp</code>, <code>lftp</code> and <code>tftp</code>, by file name, or by the name before a <code>.</code>
-suffix: Debian's <code>nc.openbsd</code>, WSL's <code>curl.exe</code>): <code>curl 169.254.169.254/latest</code>, <code>nc
-10.0.0.5 22</code>, <code>socat - TCP:host:port</code>, <code>curl --resolve name:443:addr</code> and <code>--connect-to</code>,
+suffix: Debian's <code>nc.openbsd</code>, WSL's <code>curl.exe</code>): <code>curl 169.254.169.254/latest</code>, <code>nc 10.0.0.5 22</code>, <code>socat - TCP:host:port</code>, <code>curl --resolve name:443:addr</code> and <code>--connect-to</code>,
 <code>curl -x proxy</code> (attached in a cluster too: <code>-sx10.0.0.5:3128</code>). A program the shell names
 only when it runs (<code>$C</code>, <code>/usr/bin/cur?</code>, <code>c${Z}url</code>) is read as a client. A host is judged by <code>SSRFEgressGuard</code>'s address predicate in every encoding it
 decodes (decimal, hex, octal, short, IPv4-mapped and the other IPv6 transition forms),
@@ -8851,10 +8818,8 @@ reader does not expect: the rest of the line is still read for the hosts it name
   <code>http:///host</code>, <code>http:\\host</code>), <code>//host</code> and leading whitespace are read as curl reads
   them; <code>0</code> is a host (<code>curl 0/admin</code>, <code>nc 0 6379</code>). A value the line gives a variable is
   read for its URL host (<code>X=http://...; curl $X</code>), and a proxy setting's for its bare host
-  (<code>http_proxy=10.0.0.5:3128 curl ...</code>, <code>export http_proxy=...</code>, <code>wget -e
-  http_proxy=...</code>, <code>wget -e 'http_proxy = host'</code>). A word is also read as bash gives it
-  (<code>$'...'</code>) and with the values the line gives its variables (<code>S=:; curl
-  http${S}//169.254.169.254/</code>). <code>openssl</code>'s <code>-connect</code>, <code>-proxy</code> and <code>-host</code> values are hosts, and so
+  (<code>http_proxy=10.0.0.5:3128 curl ...</code>, <code>export http_proxy=...</code>, <code>wget -e http_proxy=...</code>, <code>wget -e 'http_proxy = host'</code>). A word is also read as bash gives it
+  (<code>$'...'</code>) and with the values the line gives its variables (<code>S=:; curl http${S}//169.254.169.254/</code>). <code>openssl</code>'s <code>-connect</code>, <code>-proxy</code> and <code>-host</code> values are hosts, and so
   is each word after <code>s_client</code>. Shell text the walk does not follow (<code>eval "curl ..."</code>,
   <code>script -c</code>, <code>time sh -c</code>) is split and read the same way. A host no parser can read (a
   NUL, a lone surrogate) is denied as unreadable.</li>
@@ -8919,25 +8884,19 @@ out, and a default written for it (<code>${1:-python3.11}</code>) is. An operato
 judged as one written out: <code>"${bin%/*}/pip"</code> over <code>/opt/*/bin/python</code> is allowed, <code>${p##*/}</code>
 over <code>bin/*</code> may name any program. A quoted suffix is read as bash
 joins it (<code>X=r; $X'm'</code> is <code>rm</code>), and each command the value makes is decided as a written
-one, with the same readings, so <code>X=bash; $X -c 'rm -rf /tmp/x'</code>, <code>X=su; $X -c 'rm -rf
-/tmp/x' root</code> and <code>X=builtin; $X eval 'rm -rf /tmp/x'</code> meet the rm rule, and <code>eval $X -rf
-/tmp/x</code> too. Since 1.3.10 it reads the stdin the line feeds, as a written one does
+one, with the same readings, so <code>X=bash; $X -c 'rm -rf /tmp/x'</code>, <code>X=su; $X -c 'rm -rf /tmp/x' root</code> and <code>X=builtin; $X eval 'rm -rf /tmp/x'</code> meet the rm rule, and <code>eval $X -rf /tmp/x</code> too. Since 1.3.10 it reads the stdin the line feeds, as a written one does
 (<code>X=sqlite3; echo x | $X db</code>), and a value naming a wrapper (env, nice, timeout, sudo, a
 shell, find, xargs) runs its command where the <code>$X</code> sits, in the directory the line has
 changed to (<code>X=env; cd .git &amp;&amp; $X python3 -m venv hooks</code>), and so does a value that is a
 precommand word or <code>eval</code> (<code>X=command</code>, <code>X='time -p'</code>, <code>X='exec -a n'</code>, <code>X=eval</code>) or one
 assigned after a keyword (<code>if :; then X=env; fi</code>). A program value assigned after a
-keyword is read for the paths a writer names and as a command of its own too (<code>{ X=cp;
-}; cd .git &amp;&amp; $X a hooks/pre-commit</code>, <code>{ X=python3; }; $X -c 1</code>). What such a wrapper
+keyword is read for the paths a writer names and as a command of its own too (<code>{ X=cp; }; cd .git &amp;&amp; $X a hooks/pre-commit</code>, <code>{ X=python3; }; $X -c 1</code>). What such a wrapper
 runs, and what an interpreter named by a path or another spelling of Python's name runs,
-is a child process: it leaves the line's variables as they were (<code>D=.git/hooks;
-./venv/bin/python -m mapfile D; cp x $D/pre-commit</code> is refused as a write into
+is a child process: it leaves the line's variables as they were (<code>D=.git/hooks; ./venv/bin/python -m mapfile D; cp x $D/pre-commit</code> is refused as a write into
 <code>.git/hooks</code>). What a precommand word or <code>eval</code> runs runs in the line's own shell: its
 text is read as <code>eval</code>'s own text is, and what it assigns stays assigned, though, as the
-<code>$X</code> may hold another of its values, it makes no value sure (<code>D=.git/hooks; X=eval; $X
-'D=(x)'; cp x $D/pre-commit</code> is still refused as a write into <code>.git/hooks</code>). Deny and ask
-rules also read a command with the values the line gives its <code>$</code> words (<code>X=-R; chmod $X
-777 /tmp/x</code> meets <code>chmod -*[rR]*</code>), with a value assigned after a keyword (<code>{ X=-R; }</code>)
+<code>$X</code> may hold another of its values, it makes no value sure (<code>D=.git/hooks; X=eval; $X 'D=(x)'; cp x $D/pre-commit</code> is still refused as a write into <code>.git/hooks</code>). Deny and ask
+rules also read a command with the values the line gives its <code>$</code> words (<code>X=-R; chmod $X 777 /tmp/x</code> meets <code>chmod -*[rR]*</code>), with a value assigned after a keyword (<code>{ X=-R; }</code>)
 and with a literal array's elements (<code>A=(-R); chmod "${A[@]}" ...</code>, <code>${A[1]}</code>, <code>${A[-1]}</code>
 from the end). A command whose <code>$</code> words take more values or combinations than the rules
 read (counted as the values are put in: each <code>$</code> word as written or as one of its values,
@@ -8946,8 +8905,7 @@ element holding a <code>$</code>, an index of more than nine digits, which the s
 integer range, or more value forms than the line's length allows for, is refused as
 unanalyzable where a deny rule names its program, and asked about where only ask rules
 name it.</p>
-<p>In such an argument, still not read: a value set by <code>printf -v</code>, <code>set --</code>, <code>read</code> (<code>read X
-&lt;&lt;&lt; -R</code>) or <code>${X:=WORD}</code> in another command (<code>: ${X:=-R}; chmod $X ...</code>), a value joined
+<p>In such an argument, still not read: a value set by <code>printf -v</code>, <code>set --</code>, <code>read</code> (<code>read X &lt;&lt;&lt; -R</code>) or <code>${X:=WORD}</code> in another command (<code>: ${X:=-R}; chmod $X ...</code>), a value joined
 to a variable the line does not set (<code>X=-R; chmod $X$NOPE /tmp/x</code>), and an element an
 array gets after its literal (<code>A[1]=-R</code>).</p>
 <p>For the command word, since 1.3.14 it also reads a <code>$X</code> inside another shell's
@@ -8981,9 +8939,7 @@ other than those above names, the paths an archive's members or a copied directo
 contents take inside the destination (a tar renaming's own text aside), a link that was
 there before the line ran,
 keys piped into a plain <code>vim</code>, a remote command <code>ssh</code> hands its server (a bare
-<code>{}</code> there included), a wrapper the policy does not know by name, the text <code>. FILE</code> or <code>source
-FILE</code> runs when the line does not write that file (judged as the command itself, unlike <code>sh
-FILE</code>), how nushell, elvish and xonsh
+<code>{}</code> there included), a wrapper the policy does not know by name, the text <code>. FILE</code> or <code>source FILE</code> runs when the line does not write that file (judged as the command itself, unlike <code>sh FILE</code>), how nushell, elvish and xonsh
 name a program to run (<code>^rm</code>, <code>e:rm</code>, <code>![rm]</code>, read as POSIX words), and PowerShell
 (<code>pwsh -c</code>), whose text is not shell syntax. Since 1.3.14 a deny or ask rule also meets
 a program named in another letter case (<code>RM</code>), by a path that leads to a system
@@ -9152,8 +9108,7 @@ allow and ask rules say: <code>shell_command_denied</code>, the decision's rule 
 <code>"ask"</code> makes the verdict at least ask, over an allow rule too: the policy's approver
 decides, and with none registered the call is refused as <code>escalation_required</code>. A command
 the rest of the policy denies stays denied. The detail names the program and the kind of
-algorithm, never the other arguments: <code>ssh-keygen generates a classical rsa key
-(quantum-vulnerable)</code>.</p>
+algorithm, never the other arguments: <code>ssh-keygen generates a classical rsa key (quantum-vulnerable)</code>.</p>
 <p>OpenSSH's and OpenSSL's defaults are classical, so <code>"deny"</code> refuses most key generation:
 <code>ssh-keygen</code> with no <code>-t</code>, <code>openssl req -new</code> without <code>-key</code>. What passes is
 <code>ssh-keygen -t mldsa44-ed25519</code> (where the installed OpenSSH offers it) and
@@ -9275,8 +9230,7 @@ command.</p>
   directory or one no listed path sits below (<code>rm -f *.json</code> beside an <code>opencode.json</code>,
   <code>rm sub/?pencode.json</code>);
   a find name test that starts with a wildcard or names a plain directory, read as a sweep
-  of where find starts (<code>find . -name '*.json' -exec rm {} +</code>, <code>find . -name hooks -exec
-  rm -r {} +</code>); a file find names only through a directory the list holds whole
+  of where find starts (<code>find . -name '*.json' -exec rm {} +</code>, <code>find . -name hooks -exec rm -r {} +</code>); a file find names only through a directory the list holds whole
   (<code>find . -name airlock.json -exec rm {} +</code> for <code>.github/hooks/airlock.json</code>) or only by
   <code>-path</code> or <code>-regex</code>; a removal after a <code>cd</code> the shell decides (<code>cd "$D"</code>, <code>cd .c*</code>); a
   value the line gives in a way the policy does not follow (a positional parameter, an
@@ -9289,13 +9243,11 @@ command.</p>
 <li>Codex's and Copilot's installed plugins, whose directories their docs do not name.</li>
 <li>What a program does with its input. An <code>allow</code> rule for an interpreter
   (<code>python *</code>) admits any script it runs.</li>
-<li>A builtin-named module or command run through a wrapper (<code>python3 -m mapfile D</code>, <code>env
-  read D</code>, <code>sh -c 'read D'</code>) can unsure a value the line set, as in 1.3.9: it runs in a
+<li>A builtin-named module or command run through a wrapper (<code>python3 -m mapfile D</code>, <code>env read D</code>, <code>sh -c 'read D'</code>) can unsure a value the line set, as in 1.3.9: it runs in a
   child process, which sets no variable of the line, but a later <code>$D</code> is held rather than
   read as the value the line gave it.</li>
 <li>Some plausible lines are held, since a <code>$</code> word or an <code>xargs</code> / <code>find</code> replace string
-  in the place of a script may be an option: <code>ls *.py | xargs -I{} python3 {}</code>, <code>python3
-  $PYFLAGS $W $O $I -m pytest tests</code>, and <code>cProfile</code> given <code>$OUT</code> or <code>$SCRIPT</code>. So is a
+  in the place of a script may be an option: <code>ls *.py | xargs -I{} python3 {}</code>, <code>python3 $PYFLAGS $W $O $I -m pytest tests</code>, and <code>cProfile</code> given <code>$OUT</code> or <code>$SCRIPT</code>. So is a
   line whose modules nest past the policy's budget for them.</li>
 <li>A wrapper not in the table is judged as the command itself. Only <code>deny</code> and <code>ask</code> rules
   look past it.</li>
@@ -9331,8 +9283,7 @@ command.</p>
   <code>/tmp</code>.</li>
 <li>With <code>default="allow"</code>, a command no rule names is allowed: <code>find / -delete</code> included.
   Add <code>find -delete</code> to <code>deny</code> in a deny-list policy.</li>
-<li>What a program reads without naming it: <code>gh auth token</code>, <code>aws configure
-  export-credentials</code>, <code>kubectl config view --raw</code>, <code>printenv</code>, <code>env</code>, or a pager a
+<li>What a program reads without naming it: <code>gh auth token</code>, <code>aws configure export-credentials</code>, <code>kubectl config view --raw</code>, <code>printenv</code>, <code>env</code>, or a pager a
   repository's config names. Deny those programs if they matter.</li>
 <li>A path that reaches the command another way than its words: a file list (<code>tar -T list</code>,
   <code>xargs -a</code> is read but what the list holds is not), a relative path after the working
@@ -9341,15 +9292,12 @@ command.</p>
   but holds one (<code>grep -r KEY .</code> reads a project's <code>.env</code>; <code>rg</code> skips hidden files unless
   told; <code>find . -exec cat {} +</code> reads every file below <code>.</code>). A file an awk program names in
   its own text (<code>awk '{getline &lt; "f"}'</code>) is not read; sed's <code>r</code> is refused as before. A
-  file reader <code>xargs</code> or <code>parallel</code> runs on paths the line does not spell out (<code>ls |
-  xargs cat</code>, <code>echo vne. | rev | xargs cat</code>, <code>xargs cat &lt; list</code>) is asked about or denied,
-  as is an <code>xargs -I</code> or <code>find -exec</code> replace string inside a longer word (<code>xargs -I% cat
-  /proc/self/%</code>); a plain <code>{}</code> reads what <code>find</code> finds below its start directories, which
+  file reader <code>xargs</code> or <code>parallel</code> runs on paths the line does not spell out (<code>ls | xargs cat</code>, <code>echo vne. | rev | xargs cat</code>, <code>xargs cat &lt; list</code>) is asked about or denied,
+  as is an <code>xargs -I</code> or <code>find -exec</code> replace string inside a longer word (<code>xargs -I% cat /proc/self/%</code>); a plain <code>{}</code> reads what <code>find</code> finds below its start directories, which
   are read. An unquoted glob after <code>find -name</code> (<code>find . -name *.go</code>) is expanded by the
   shell before <code>find</code> sees it: the policy reads it as a glob, so <code>-name *.env</code> in a <code>find</code>
   that hands paths on is refused and <code>-name *.go</code> is not.</li>
-<li><code>*.pem</code> and <code>*.key</code> are not in <code>read_deny</code>: certificates share the suffix, and <code>openssl
-  req -key k.pem</code> or <code>openssl x509 -in c.pem</code> print no key. A key under <code>~/.ssh</code> is still
+<li><code>*.pem</code> and <code>*.key</code> are not in <code>read_deny</code>: certificates share the suffix, and <code>openssl req -key k.pem</code> or <code>openssl x509 -in c.pem</code> print no key. A key under <code>~/.ssh</code> is still
   refused; add <code>*.pem</code> to <code>read_deny</code> if your keys live elsewhere.</li>
 <li>The <code>-i</code> key of ssh and its siblings, and <code>ssh-keygen</code> and <code>ssh-add</code>, are trusted not to
   print a private key. A remote command's paths (<code>ssh host cat ~/.aws/credentials</code>) are
@@ -9357,8 +9305,7 @@ command.</p>
 <li>A host name that resolves to an internal address (<code>127.0.0.1.nip.io</code>, an internal DNS
   name) passes the URL check; so does a host an <code>ssh</code>, <code>scp</code> or <code>git@host:</code> target names,
   which are not URLs and not network clients here, and a host a database client, a port
-  scanner or a container registry names without a scheme (<code>psql -h 10.0.0.5</code>, <code>redis-cli
-  -h</code>, <code>nmap 10.0.0.5</code>, <code>docker pull 10.0.0.5:5000/img</code>): those connect to internal
+  scanner or a container registry names without a scheme (<code>psql -h 10.0.0.5</code>, <code>redis-cli -h</code>, <code>nmap 10.0.0.5</code>, <code>docker pull 10.0.0.5:5000/img</code>): those connect to internal
   addresses as routine work. Deny the programs if they matter. curl's own configuration
   file in its default place (<code>~/.curlrc</code>) is not read.</li>
 <li>What the environment sets before the line runs: a <code>GLOBIGNORE</code> or <code>dotglob</code> already on,

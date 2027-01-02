@@ -7668,8 +7668,7 @@ open it. <code>@argument_roles</code> (0.14.0) says what each argument is:</p>
 nested in it; <code>url</code> forces the check on a top-level string, <code>path</code> on a top-level string and
 the items of its lists, and other nested values are read by shape. An argument with no role
 is read by shape, as before. The decorator may sit above or below <code>@Airlock</code>. Prose that
-starts with a directory's name and holds a URL further on (<code>src/core.py: ... see
-https://x.io</code>) is read as a path when it has no role, so give such an argument <code>free_text</code>.
+starts with a directory's name and holds a URL further on (<code>src/core.py: ... see https://x.io</code>) is read as a path when it has no role, so give such an argument <code>free_text</code>.
 A policy engine's <code>paths</code> fact reads a <code>path</code> argument the same way, except that bytes are
 no fact there (<a href="../external-policies/">external policies</a>).</p>
 <p>Since 1.3.0 <code>path_segment</code> covers an ID a tool pastes into an API path. mcp-atlassian's

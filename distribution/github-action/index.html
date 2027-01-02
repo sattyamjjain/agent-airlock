@@ -7921,8 +7921,7 @@ carries one <code>invocations</code> entry holding every scan's notifications, w
 <ul>
 <li><code>actions/setup-python</code> with <code>update-environment: false</code>, so the job's own Python is left
   as it was.</li>
-<li>A new virtualenv under <code>$RUNNER_TEMP</code>, and <code>pip install --only-binary=:all:
-  agent-airlock==VERSION</code>: wheels only, so no package's build code runs. The action then
+<li>A new virtualenv under <code>$RUNNER_TEMP</code>, and <code>pip install --only-binary=:all: agent-airlock==VERSION</code>: wheels only, so no package's build code runs. The action then
   checks the version it imported.</li>
 <li>Every action it uses is pinned to a commit SHA with its release tag in a comment
   (<code>actions/setup-python</code> v7.1.0, <code>github/codeql-action/upload-sarif</code> v4.39.5), and every

@@ -7838,8 +7838,7 @@ serialises an absent field differently is not drifting. Key order never matters.
 <h2 id="storing-pins">Storing pins<a class="headerlink" href="#storing-pins" title="Permanent link">&para;</a></h2>
 <p><code>guard.pins</code> is <code>{tool name: (digest, pin version)}</code>. Store it, and load it back with
 <code>guard.pin(name, digest, pin_version=...)</code>.</p>
-<p>A digest made before 0.10.29 is a version 1 digest. <code>canonical_digest(definition,
-pin_version=1)</code> reproduces it, and <code>pin(name, digest, pin_version=1)</code> loads it so it
+<p>A digest made before 0.10.29 is a version 1 digest. <code>canonical_digest(definition, pin_version=1)</code> reproduces it, and <code>pin(name, digest, pin_version=1)</code> loads it so it
 verifies as before, ignoring annotations and the output schema. A pin loaded from a digest
 has no stored definition, so drift from it cannot say which field moved:
 <code>changed_fields</code> is empty and the detail says <code>unknown</code>.</p>

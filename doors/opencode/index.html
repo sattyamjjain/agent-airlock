@@ -7798,8 +7798,7 @@ and <code>~/.config/kilo/plugin/</code>, and plugins listed in <code>plugin</cod
 <code>["package", {options}]</code> form). Without either, it reports <code>opencode</code>: the call is read the
 same way, but its pins and audit records carry the other host's name.</p>
 <h2 id="what-airlock-reads-and-answers">What Airlock reads and answers<a class="headerlink" href="#what-airlock-reads-and-answers" title="Permanent link">&para;</a></h2>
-<p>The plugin writes <code>{"hook_event_name": "tool.execute.before", "tool", "args",
-"sessionID", "callID", "agent", "cwd"}</code> to the hook's stdin (fields the host does not
+<p>The plugin writes <code>{"hook_event_name": "tool.execute.before", "tool", "args", "sessionID", "callID", "agent", "cwd"}</code> to the hook's stdin (fields the host does not
 give are left out) and:</p>
 <table>
 <thead>

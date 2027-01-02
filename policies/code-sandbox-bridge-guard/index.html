@@ -7835,8 +7835,7 @@ reachable is exposed.</p>
   (any number of <code>!</code>) and its cast <code>&lt;any&gt;Deno</code> included, with comments allowed beside the name
   (<code>Deno/**/.run</code>, <code>const D = /* c */ Deno</code>). A member reached across whitespace
   (<code>Deno. readTextFileSync</code>, <code>Deno. Command('id')</code>) is refused when code follows it, or when it
-  is lowercase and no word follows it on its line, as in a sentence (<code>It runs on Deno. It is
-  fast</code> and <code>print("Hello from Deno. Bye")</code> pass; <code>Deno. run instanceof Function</code> is refused). <code>typeof Deno</code>, the word followed by another word on its
+  is lowercase and no word follows it on its line, as in a sentence (<code>It runs on Deno. It is fast</code> and <code>print("Hello from Deno. Bye")</code> pass; <code>Deno. run instanceof Function</code> is refused). <code>typeof Deno</code>, the word followed by another word on its
   line (<code>Node, Deno and Bun</code>) and a quoted name that is not an index (<code>print('Deno')</code>) pass.</li>
 <li><strong>Node bridge</strong>: <code>process.binding</code>, <code>process._linkedBinding</code>, <code>process.dlopen</code> and
   <code>process.getBuiltinModule</code>, called or not, optional (<code>?.(</code>) or computed
@@ -7922,8 +7921,7 @@ the sandbox (a name the program computes, <code>globalThis['De'.concat('no')]</c
 see through is a string it cannot screen. Pieces that are all literals
 (<code>globalThis["De" + "no"]</code>) are joined and read since 0.19.3. A loader, module or global
 object reached through a value is out of reach too: a call's result
-(<code>__import__('importlib').import_module</code>), a variable (<code>const g = globalThis;
-g.child_process</code>), a module imported under another name (<code>import pkgutil as p</code>), a
+(<code>__import__('importlib').import_module</code>), a variable (<code>const g = globalThis; g.child_process</code>), a module imported under another name (<code>import pkgutil as p</code>), a
 dictionary key, an f-string field with a format spec. A literal name is read in the forms
 1.3.7 lists above; one unpacked (<code>eval(*['__import__'])</code>), indexed, formatted or passed
 through a call (<code>eval(str('__import__'))</code>, <code>''.join([...])</code>), <code>compile(source=...)</code> given by
@@ -7978,8 +7976,7 @@ draft and 0.19.2 both admitted (a loader call inside an f-string's field or <cod
 <code>#</code> comment before the bracket, <code>__import__.__call__</code>, <code>resolve_name</code> handed on, a stray
 quote in <code>${user}'s</code> shifting which quotes pair up, <code>((fs)).readFileSync</code>, <code>} = fs)</code>,
 <code>globalThis['global'].fs</code>, <code>sys.modules</code> copied, <code>https.get</code>), found the draft refusing
-everyday code (fsspec's <code>fs.chmod</code>, a parameter named <code>import_module</code>, <code>__all__ =
-['import_module']</code>, a set <code>{'Deno'}</code>, OpenTelemetry's <code>"dns.lookup.duration"</code>), and found
+everyday code (fsspec's <code>fs.chmod</code>, a parameter named <code>import_module</code>, <code>__all__ = ['import_module']</code>, a set <code>{'Deno'}</code>, OpenTelemetry's <code>"dns.lookup.duration"</code>), and found
 three of its rules reading a long value in quadratic time (<code>"returna." * n</code> took 31.7 s at
 200,000 characters). A scan of installed packages found import machinery that passes
 <code>find_spec</code>, <code>load_module</code> and <code>run_module</code> around refused too. With the siblings found while

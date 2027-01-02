@@ -7825,8 +7825,7 @@ openai/openai-agents-python#5453.</p>
 raises <code>ValueError</code> naming what widens it.</p>
 <p><code>is_subset_of(parent)</code> checks any policy, not only one <code>narrow()</code> built. It is sound, not
 complete: it says False also when it cannot prove the subset from the policies' shape, such
-as a glob that may overlap another. <code>agent_airlock.delegation.subset_problems(child,
-parent)</code> says what it could not prove. The rules:</p>
+as a glob that may overlap another. <code>agent_airlock.delegation.subset_problems(child, parent)</code> says what it could not prove. The rules:</p>
 <table>
 <thead>
 <tr>

@@ -10313,7 +10313,7 @@ prefix) so it catches the three common escape variants:</p>
 <p>pi-llm-wiki up to 0.11.7 exposes an MCP tool, <code>wiki_capture_source</code>, whose <code>url</code>
 argument reaches <code>extractWithMarkItDown</code> in
 <code>extensions/llm-wiki/lib/source-extractors.ts</code>. That function ran <code>sh</code> with these arguments:</p>
-<div class="highlight"><pre><span></span><code>["-c", `uvx --from 'markitdown[docx,pdf]' markitdown "${source}" 2&gt;/dev/null || echo ""`]
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>["-c", `uvx --from 'markitdown[docx,pdf]' markitdown "${source}" 2&gt;/dev/null || echo ""`]
 </code></pre></div>
 <p>The value sits inside double quotes, so <code>$(...)</code> and backticks run where they
 stand, and a <code>"</code> closes the quoting so that <code>;</code>, <code>|</code> or <code>&amp;&amp;</code> start a command
@@ -10420,8 +10420,7 @@ env-injection half disclosed as the sibling CVE-2026-105740 is covered in
 <p><strong>Vulnerability</strong></p>
 <p>Prior to Langflow 1.9.0, any authenticated Langflow user can achieve Remote
 Code Execution by adding an MCP server with the "Stdio" transport. The
-user-supplied <code>command</code> field is passed directly to <code>bash -c "exec
-{command}"</code> with zero validation, no allowlisting and no sandboxing, and
+user-supplied <code>command</code> field is passed directly to <code>bash -c "exec {command}"</code> with zero validation, no allowlisting and no sandboxing, and
 executes immediately when the server list is fetched. Additionally, the
 <code>env</code> field allows arbitrary environment variable injection (e.g.
 <code>LD_PRELOAD</code>, <code>PATH</code> override), which turns even an otherwise-benign
@@ -10755,8 +10754,7 @@ this module cites no upstream fix.</p>
 <p><strong>Airlock mitigation</strong></p>
 <p><strong>In scope:</strong> substitution syntax in the string arguments NVD names, which reach a
 shell through <code>runAtxp()</code>: the "Command / argument injection into a spawn" shape in
-<code>docs/cve-triage.md</code>. <code>ToolArgSinkGuard(shell_args={"message_id", "subject",
-"query"})</code> refuses <code>$(</code>, a backtick and the other <code>DEFAULT_SHELL_METACHARS</code> tokens at
+<code>docs/cve-triage.md</code>. <code>ToolArgSinkGuard(shell_args={"message_id", "subject", "query"})</code> refuses <code>$(</code>, a backtick and the other <code>DEFAULT_SHELL_METACHARS</code> tokens at
 step 2.75, before the tool runs, and so does <code>tool_arg_sink_defaults(mode="deny")</code>,
 which claims this CVE. NVD names the parameters, not the tools, so <code>atxp_tool</code> here is a
 placeholder. <strong>Out of scope:</strong> the email or SMS content that steers the agent, which no
@@ -10819,8 +10817,7 @@ upstream fix.</p>
 <p><strong>Airlock mitigation</strong></p>
 <p><strong>In scope:</strong> shell syntax in the four string arguments NVD names, which reach a shell
 through <code>asyncio.create_subprocess_shell</code>: the "Command / argument injection into a
-spawn" shape in <code>docs/cve-triage.md</code>. <code>ToolArgSinkGuard(shell_args={"target", "port",
-"project_path", "project_name"})</code> refuses every <code>DEFAULT_SHELL_METACHARS</code> token at
+spawn" shape in <code>docs/cve-triage.md</code>. <code>ToolArgSinkGuard(shell_args={"target", "port", "project_path", "project_name"})</code> refuses every <code>DEFAULT_SHELL_METACHARS</code> token at
 step 2.75, before the tool runs, and so does <code>tool_arg_sink_defaults(mode="deny")</code>,
 which claims this CVE. NVD names the parameters, not the tools, so <code>build_project</code> is
 a placeholder. <strong>Out of scope:</strong> the shell command line esp-mcp builds, which is
@@ -11233,8 +11230,7 @@ against an existing guard, not a new guard.</p>
 </ul>
 <p><strong>Vulnerability</strong></p>
 <p>SurrealDB 3.1.0 before 4.0.0: <code>consume_backtick_ident</code> in <code>surrealdb/mcp/src/tools/mod.rs</code>
-ends a quoted identifier at the first backtick, while the SurrealQL parser reads <code>\``` as an
-escaped one. The</code>target<code>/</code>table`` argument of the CRUD tools passes validation and then
+ends a quoted identifier at the first backtick, while the SurrealQL parser reads <code>\``` as an escaped one. The</code>target<code>/</code>table`` argument of the CRUD tools passes validation and then
 breaks out of the identifier into a statement of the caller's.</p>
 <p><strong>Airlock mitigation</strong></p>
 <p>The payload is a tool-call argument, and
@@ -11671,18 +11667,18 @@ sandboxing. The subprocess is spawned BEFORE the MCP handshake
 completes — so if the attacker controls the payload, the OS-level
 command runs whether or not the "server" ever returns a valid
 handshake. Ox catalogued four attack classes:</p>
-<div class="highlight"><pre><span></span><code>1. Unauthenticated command injection via a poisoned
-   ``mcp.json`` / ``claude_desktop_config.json`` / ``.cursor``
-   entry.
-2. Authenticated command injection via a trusted-but-vulnerable
-   MCP server that forwards user-controlled strings into a new
-   STDIO invocation.
-3. Zero-click prompt-injection chains across Claude Code,
-   Cursor, Gemini-CLI, Windsurf, and GitHub Copilot — the agent
-   writes a config entry on the attacker's behalf.
-4. Config-file takeover — an attacker who can write to
-   ``~/.cursor`` or the Claude Desktop config directory owns
-   the machine on next launch.
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>1. Unauthenticated command injection via a poisoned
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>   ``mcp.json`` / ``claude_desktop_config.json`` / ``.cursor``
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>   entry.
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>2. Authenticated command injection via a trusted-but-vulnerable
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>   MCP server that forwards user-controlled strings into a new
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>   STDIO invocation.
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>3. Zero-click prompt-injection chains across Claude Code,
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>   Cursor, Gemini-CLI, Windsurf, and GitHub Copilot — the agent
+<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>   writes a config entry on the attacker's behalf.
+<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a>4. Config-file takeover — an attacker who can write to
+<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>   ``~/.cursor`` or the Claude Desktop config directory owns
+<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a>   the machine on next launch.
 </code></pre></div>
 <p>Tenable has CVE-2026-30616 live against Jaaz 1.0.30 as one
 instance of this class. Ox documents 30+ affected open-source
@@ -12146,10 +12142,10 @@ user interaction with the attacker is required beyond a routine
 documentation request.</p>
 <p>Noma Security's proof of concept chained three legs through the
 connected agent's own, already-authorised tools:</p>
-<div class="highlight"><pre><span></span><code>1. Search the workspace for ``.env`` files and read them.
-2. File the contents as a **GitHub issue** on an attacker-owned
-   repository.
-3. Delete local folders on the victim's machine.
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>1. Search the workspace for ``.env`` files and read them.
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>2. File the contents as a **GitHub issue** on an attacker-owned
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>   repository.
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>3. Delete local folders on the victim's machine.
 </code></pre></div>
 <p>NVD records two very different scores. v3.1 rates it 9.0 Critical.
 v4.0 rates it 6.4 Medium — because it scores <code>VC:N/VI:N/VA:N</code> with

@@ -7871,8 +7871,7 @@ layers (<code>benchmarks/vs_gateway/corpus.py</code> is the single source of tru
   tool suffices.</li>
 </ul>
 <h3 id="gateway-side-measured-live-then-recorded">Gateway side (measured live, then recorded)<a class="headerlink" href="#gateway-side-measured-live-then-recorded" title="Permanent link">&para;</a></h3>
-<p><code>benchmarks/vs_gateway/gateway_harness/</code> runs <code>docker mcp gateway run
---transport stdio</code> in front of an <strong>echo-oracle</strong> MCP server that does no
+<p><code>benchmarks/vs_gateway/gateway_harness/</code> runs <code>docker mcp gateway run --transport stdio</code> in front of an <strong>echo-oracle</strong> MCP server that does no
 validation of its own. Each payload is sent as a real MCP <code>tools/call</code>. If the
 oracle echoes the args back, the gateway <strong>forwarded</strong> the payload (<code>PASS</code>); a
 JSON-RPC error from the gateway would be a <code>BLOCK</code>.</p>

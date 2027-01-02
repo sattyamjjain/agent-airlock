@@ -7855,14 +7855,12 @@ dependency from one, refused. Since 0.19.3 the same OSV answer's other advisorie
   <code>python3 -m runpy sh -c 'npx -y x; node -e 1'</code>, is a line the check cannot follow) and an
   <code>env</code> or <code>sudo</code> in front of the command that sets <code>PATH</code>, <code>PYTHONPATH</code>, <code>PYTHONUSERBASE</code> or <code>HOME</code>
   (what the installed-command check follows) are read as before; any other loading variable
-  there (<code>LD_PRELOAD</code>, <code>NODE_OPTIONS</code>), or such an assignment anywhere else (<code>time env
-  PATH=...</code>, inside a shell line or <code>watch</code>), refuses the launch, and so does a program
+  there (<code>LD_PRELOAD</code>, <code>NODE_OPTIONS</code>), or such an assignment anywhere else (<code>time env PATH=...</code>, inside a shell line or <code>watch</code>), refuses the launch, and so does a program
   <code>xargs</code> or <code>find</code> names from its input (<code>xargs -a names.txt -I{} {} serve</code>). Behind a wrapper it does not know (<code>time</code>, <code>xargs</code>), the
   installed-command check still walks an <code>env</code>, <code>sudo</code>, <code>nice</code> or <code>timeout</code> it finds.</p>
 <h2 id="installed-commands">Installed commands<a class="headerlink" href="#installed-commands" title="Permanent link">&para;</a></h2>
 <p>Since 0.19.3 a command that fetches nothing is checked by the installed package it runs.
-<code>zotero-mcp-server</code> 0.18.1 was a compromised PyPI release whose payload ran on <code>zotero-mcp
-serve</code>, not at install (<a href="https://osv.dev/vulnerability/MAL-2026-21771">MAL-2026-21771</a>); until
+<code>zotero-mcp-server</code> 0.18.1 was a compromised PyPI release whose payload ran on <code>zotero-mcp serve</code>, not at install (<a href="https://osv.dev/vulnerability/MAL-2026-21771">MAL-2026-21771</a>); until
 0.19.3 that launch started unchecked. Airlock reads the command through <code>env</code> (its
 assignments, <code>-i</code>, <code>-u</code>, <code>-P</code>, <code>-C</code>, <code>-S</code>), <code>sudo</code>, <code>doas</code>, <code>timeout</code>, <code>nice</code>, <code>nohup</code>,
 <code>setsid</code> and <code>stdbuf</code>, with the <code>PATH</code>, <code>PYTHONPATH</code> and working directory the command will

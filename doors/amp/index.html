@@ -7929,8 +7929,7 @@ do).</p>
 <h2 id="what-airlock-reads-and-answers">What Airlock reads and answers<a class="headerlink" href="#what-airlock-reads-and-answers" title="Permanent link">&para;</a></h2>
 <p>The event Amp passes to <code>tool.call</code> carries <code>tool</code>, <code>input</code>, <code>toolUseID</code> and <code>thread</code>, and
 the handler must return a result (<a href="https://ampcode.com/docs/plugin-api">plugin API</a>). The
-plugin writes <code>{"hook_event_name": "tool.call", "tool", "input", "toolUseID", "thread":
-{"id"}}</code> to the hook's stdin and returns:</p>
+plugin writes <code>{"hook_event_name": "tool.call", "tool", "input", "toolUseID", "thread": {"id"}}</code> to the hook's stdin and returns:</p>
 <table>
 <thead>
 <tr>

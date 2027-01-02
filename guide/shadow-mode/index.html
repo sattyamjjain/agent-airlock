@@ -7968,8 +7968,7 @@ all but <code>sh -s --</code> and its kin (<code>sh -s x --</code>, <code>bash -
 <p>A program word the shell decides as it runs is read the same way: a command substitution
 or backticks (<code>$(true) sh</code>, where an empty one leaves the next word the program), a <code>$</code>
 word with no value the line surely gives (<code>$E sh</code>, <code>$SHELL</code>, <code>"$0"</code>, a positional
-parameter), and the input <code>find</code> or <code>xargs</code> puts in place of a word (<code>find ... -exec {}
-\;</code>). On a line that feeds stdin any of them may be a shell that reads what the line feeds,
+parameter), and the input <code>find</code> or <code>xargs</code> puts in place of a word (<code>find ... -exec {} \;</code>). On a line that feeds stdin any of them may be a shell that reads what the line feeds,
 so it is refused as unreadable; on any line the words after it are read as the command it
 may run (<code>$(true) sh -c 'echo id | sh'</code>). With nothing fed, or a value the line gives, it
 stays waivable (<code>$(which python3) x.py</code>, <code>X=grep; echo $(date) | $X a</code>).</p>
@@ -7979,11 +7978,9 @@ program in another spelling (<code>SH</code>), one a glob, a brace or an alias n
 <p>A variable that holds what stdin gave, or a value naming one, is a script the policy does
 not see when eval, trap, alias, a shell's <code>-c</code> text or a program word runs it: one <code>read</code>,
 <code>mapfile</code>, <code>readarray</code> or zsh's <code>vared</code> sets (their default <code>REPLY</code> and <code>MAPFILE</code> too), or a
-command substitution's output on a line that feeds stdin (<code>echo id | { read x; eval "$x";
-}</code>, <code>while read x; do sh -c "$x"; done &lt; list</code>). Shown or passed as an argument
+command substitution's output on a line that feeds stdin (<code>echo id | { read x; eval "$x"; }</code>, <code>while read x; do sh -c "$x"; done &lt; list</code>). Shown or passed as an argument
 (<code>read x &lt;&lt;&lt; hi; echo "$x"</code>, <code>... | while read f; do wc -l "$f"; done</code>) it stays waivable.</p>
-<p>A file the line writes a heredoc body or a here-string into (<code>cat &gt; f &lt;&lt;'EOF'</code>, <code>tee f &lt;&lt;&lt;
-...</code>) and then runs or sources (<code>sh f</code>, <code>. ./f</code>, <code>./f</code>) is read as the script it is, so a part the
+<p>A file the line writes a heredoc body or a here-string into (<code>cat &gt; f &lt;&lt;'EOF'</code>, <code>tee f &lt;&lt;&lt; ...</code>) and then runs or sources (<code>sh f</code>, <code>. ./f</code>, <code>./f</code>) is read as the script it is, so a part the
 policy cannot read there is refused. A file the line writes and then sources (<code>. ./f</code>), runs
 by a path (<code>curl -o f URL; ./f</code>), hands a shell as its script (<code>curl -o f URL; sh f</code>,
 <code>sudo bash f</code>) or as its startup file (<code>bash --rcfile f -i</code>, <code>BASH_ENV=f bash -c :</code>) is
@@ -8068,8 +8065,7 @@ command only prints a shell's setup, as one of these does:</p>
 </tr>
 </tbody>
 </table>
-<p>The program may be named or given by an absolute path (<code>eval "$(/opt/homebrew/bin/brew
-shellenv)"</code>), and literal words may follow its setup words (<code>eval "$(pyenv init - bash)"</code>).
+<p>The program may be named or given by an absolute path (<code>eval "$(/opt/homebrew/bin/brew shellenv)"</code>), and literal words may follow its setup words (<code>eval "$(pyenv init - bash)"</code>).
 A <code>$</code>, a quote, a further substitution, a pipe, a <code>;</code> or a line break in the substitution
 refuses the line, and so does a relative path (<code>./brew shellenv</code>). Arithmetic
 (<code>eval "$((1 + 2))"</code>) and text in single quotes, which the shell does not expand before eval

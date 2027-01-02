@@ -7734,8 +7734,7 @@ guard has a <code>SecurityPolicy</code> field of its own, that field set:</p>
   amplification ledgers); a frozen policy gives a frozen copy. Attaching the same preset
   twice is refused (two guards with one id).</li>
 <li>A preset file or pack attaches every entry that can with
-  <code>preset_loader.compose_policy(loaded, policy)</code> or <code>PackInstaller().install(manifest)
-  .attach(policy)</code>; pass <code>unattachable="skip"</code> to log and skip the rest.</li>
+  <code>preset_loader.compose_policy(loaded, policy)</code> or <code>PackInstaller().install(manifest) .attach(policy)</code>; pass <code>unattachable="skip"</code> to log and skip the rest.</li>
 </ul>
 <p>Attaching a preset that checks another surface raises <code>PresetNotAttachable</code>, naming
 where it plugs in instead.</p>
