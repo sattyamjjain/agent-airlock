@@ -75,6 +75,7 @@ catalog and the tests stay in lockstep.
 | [CVE-2026-162826](#cve-2026-162826) | BaaRai ARTEX: a browser tool's ``filename`` is written without a check | 9.3 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:H/A:N, CWE-73 | Partial |
 | [CVE-2026-163493](#cve-2026-163493) | mcp-server-starrocks: ``query_and_plotly_chart`` evaluates ``plotly_expr`` | 7.5 (HIGH) — CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-95 | Partial |
 | [CVE-2026-163505](#cve-2026-163505) | ripgrepy: a search pattern that starts with a dash is read as an option | 7.0 (HIGH) — CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-88 | Partial |
+| [CVE-2026-163973](#cve-2026-163973) | Data-Analysis-Agent: a request with no login registers a stdio MCP server | 9.8 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H, CWE-306 | Partial |
 | [CVE-2026-19591](#cve-2026-19591) | Codex command-safety parser disagreed with PowerShell about `--%` | 8.8 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-150 | Strong |
 | [CVE-2026-19753](#cve-2026-19753) | mcp-rdf-explorer explore_url takes an attacker-supplied URL into SSRF | 7.3 (HIGH) — CWE-918 | Strong |
 | [CVE-2026-21520](#cve-2026-21520) | Capsule ShareLeak / PipeLeak | 7.5 (HIGH) | — |
@@ -1689,6 +1690,39 @@ first non-space character is a dash, before the tool runs. No new guard, no pres
 ``--``, which is upstream's to fix, and who can plant the file ripgrep would hand to ``sh``.
 
 <a id="cve-2026-163505"></a>
+
+### CVE-2026-163973
+
+**Data-Analysis-Agent: a request with no login registers a stdio MCP server**
+
+- **CVSS:** 9.8 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H, CWE-306
+- **Airlock fit:** partial
+- **NVD:** [https://nvd.nist.gov/vuln/detail/CVE-2026-163973](https://nvd.nist.gov/vuln/detail/CVE-2026-163973)
+- **Advisory:** [https://www.vulncheck.com/advisories/CVE-2026-163973](https://www.vulncheck.com/advisories/CVE-2026-163973)
+- **Regression test:** [`tests/cves/test_cve_2026_163973_data_analysis_agent_mcp_registration.py`](https://github.com/sattyamjjain/agent-airlock/blob/main/tests/cves/test_cve_2026_163973_data_analysis_agent_mcp_registration.py)
+
+**Vulnerability**
+
+"Data-Analysis-Agent before 1.7.2 contains an unauthenticated remote code execution
+vulnerability that allows network attackers to launch stdio MCP servers via POST
+/api/mcp/servers without credentials. Attackers can register an allowlisted interpreter like
+python3 -m webbrowser with a malicious BROWSER environment variable to execute shell commands
+as the application user." Fixed in 1.7.2.
+
+**Airlock mitigation**
+
+**Out of scope:** the missing login. Airlock does not see the HTTP request.
+
+**In scope:** the stdio config the request registers, the same split as CVE-2026-147689. At
+v1.7.1 ``add_server()`` in ``api/mcp.py`` takes ``command``, ``args`` and ``env`` from the
+JSON body, and the app's own allowlist holds ``python3``. ``McpSubprocessArgInjectionGuard``
+refuses that command when the host checks the config before it spawns and its allowlist does
+not hold ``python3``. No new guard, and the preset does not claim this CVE.
+
+**Not covered.** An interpreter on the allowlist runs whatever its arguments name.
+Triage: #869.
+
+<a id="cve-2026-163973"></a>
 
 ### CVE-2026-19591
 
